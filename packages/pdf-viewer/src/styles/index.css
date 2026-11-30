@@ -1,0 +1,5 @@
+/* @inkvero/pdf-viewer/style.css: the shared base, then the viewer's own rules. */
+@import '../../../core/src/styles/base.css';
+@import '../../../core/src/styles/page.css';
+@import '../../../core/src/styles/comments.css';
+@import './viewer.css';

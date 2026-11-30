@@ -1,0 +1,8 @@
+@inkvero/pdf-viewer
+Copyright 2026 The Inkvero Authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Its run-time dependency pdfjs-dist (PDF.js, Mozilla Foundation and contributors, Apache License 2.0) is installed
+from npm under its own licence and is not part of this package; `inkvero-copy-assets` copies its worker and data
+files (which carry their own licences, listed in the PDF.js distribution) into the host application.

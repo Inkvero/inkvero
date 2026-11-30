@@ -1,0 +1,64 @@
+/* The viewer's own layout. Scoped under .inkvero-viewer, the class of its root element. */
+.inkvero-viewer .ui-topbar { gap: 4px 10px; }
+.inkvero-viewer .ui-workspace { position: relative; }
+.inkvero-viewer .ui-viewer-scroll {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 24px;
+  background: var(--inkvero-workspace);
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+  outline: none;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+}
+.inkvero-viewer .ui-viewer-scroll:focus-visible { box-shadow: inset 0 0 0 2px var(--inkvero-accent); }
+.inkvero-viewer .ui-viewer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 100%;
+  color: var(--inkvero-ink-2);
+  text-align: center;
+}
+.inkvero-viewer .ui-viewer-empty p { margin: 0; max-width: 420px; overflow-wrap: anywhere; }
+.inkvero-viewer .ui-sidebar { width: 200px; }
+.inkvero-viewer .ui-side-pane { flex: 1 1 160px; }
+
+/* ---- pages */
+.inkvero-viewer .page {
+  position: relative;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / .16), 0 6px 20px rgb(15 23 42 / .1);
+}
+.inkvero-viewer .page .page-canvas { position: absolute; left: 0; top: 0; display: block; }
+.inkvero-viewer .page .layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.inkvero-viewer .page .link { position: absolute; z-index: 2; display: block; border-radius: 2px; }
+.inkvero-viewer .page .link:hover { background: rgb(108 76 246 / .12); outline: 1px solid rgb(108 76 246 / .45); }
+.inkvero-viewer .page .flash {
+  position: absolute;
+  pointer-events: none;
+  outline: 2px solid var(--inkvero-accent);
+  background: color-mix(in srgb, var(--inkvero-accent) 14%, transparent);
+  animation: inkvero-flash 1.6s ease-out forwards;
+}
+@keyframes inkvero-flash { 0%, 60% { opacity: 1; } 100% { opacity: 0; } }
+
+/* ---- narrow viewers: the sidebar becomes a drawer over the pages */
+@media (max-width: 640px) {
+  .inkvero-viewer .ui-sidebar { position: absolute; z-index: 35; top: 0; bottom: 0; left: 0; box-shadow: var(--inkvero-shadow); }
+  .inkvero-viewer .ui-viewer-scroll { padding: 12px 8px; }
+  .inkvero-viewer .ui-search input { width: 90px; }
+}
+@media (pointer: coarse) {
+  .inkvero-viewer .ui-btn { height: 36px; }
+  .inkvero-viewer .ui-btn.icon { width: 36px; }
+  .inkvero-viewer .ui-btn.small { width: 32px; height: 32px; }
+  .inkvero-viewer .ui-input, .inkvero-viewer .ui-search { height: 36px; }
+  .inkvero-viewer .ui-outline-item { height: 36px; }
+  .inkvero-viewer .ui-side-switch button { height: 36px; }
+}

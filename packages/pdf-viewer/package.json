@@ -1,0 +1,78 @@
+{
+  "name": "@inkvero/pdf-viewer",
+  "version": "0.1.0",
+  "description": "A read-only PDF viewer React component: pages, zoom, search, text selection, thumbnails, bookmarks, comments, print and download. Runs entirely in the browser.",
+  "license": "Apache-2.0",
+  "author": "Afzal Ahmad",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Inkvero/inkvero",
+    "directory": "packages/pdf-viewer"
+  },
+  "bugs": {
+    "url": "https://github.com/Inkvero/inkvero/issues"
+  },
+  "homepage": "https://github.com/Inkvero/inkvero/tree/main/packages/pdf-viewer#readme",
+  "keywords": [
+    "react",
+    "pdf",
+    "pdf-viewer",
+    "viewer",
+    "pdfjs",
+    "document",
+    "react-component"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "inkvero-copy-assets": "./bin/copy-assets.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown && node ../../scripts/build-css.mjs src/styles/index.css dist/style.css .inkvero .inkvero-viewer",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.5.438"
+  },
+  "devDependencies": {
+    "@inkvero/core": "0.1.0",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsdown": "0.23.7",
+    "vitest": "5.1.2"
+  }
+}
