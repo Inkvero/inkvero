@@ -1,0 +1,12 @@
+@inkvero/pdf-editor
+Copyright 2026 The Inkvero Authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This package redistributes the Liberation Sans, Liberation Serif and Liberation Mono 2.1.5 fonts (fonts/):
+Digitized data copyright (c) 2010 Google Corporation with Reserved Font Arimo, Tinos and Cousine;
+Copyright (c) 2012 Red Hat, Inc. with Reserved Font Name Liberation. They are licensed under the SIL Open Font
+License 1.1, see fonts/LICENSE-Liberation.txt.
+
+Its run-time dependencies (pdfjs-dist, pdf-lib, @pdf-lib/fontkit, tesseract.js, node-forge) are installed from
+npm under their own licences and are not part of this package.

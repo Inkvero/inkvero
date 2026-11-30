@@ -1,0 +1,12 @@
+/* The comment / reply editor and its actions (editor only). */
+/* the comment / reply editor (AnnotUI.tsx TextPopover) */
+.inkvero-editor .ui-annot-pop {
+  position: fixed; z-index: 50; display: flex; flex-direction: column; gap: 6px; width: 300px; padding: 8px;
+  border: 1px solid var(--inkvero-line-strong); border-radius: 10px; background: var(--inkvero-chrome); box-shadow: var(--inkvero-shadow);
+  font-size: 12px; white-space: normal; user-select: text;
+}
+.inkvero-editor .ui-annot-pop label { display: flex; align-items: center; gap: 6px; color: var(--inkvero-ink-2); }
+.inkvero-editor .ui-annot-pop label input { flex: 1; }
+.inkvero-editor .ui-annot-pop textarea { width: 100%; box-sizing: border-box; min-height: 60px; resize: vertical; font: inherit; }
+.inkvero-editor .ui-annot-pop small { color: var(--inkvero-ink-2); font-size: 10px; }
+.inkvero-editor .ui-comment .acts { display: flex; gap: 8px; }

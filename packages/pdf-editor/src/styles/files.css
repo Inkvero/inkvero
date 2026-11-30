@@ -1,0 +1,19 @@
+/* Split (in the Extract panel) and Export as images: additions to the .ui-extract panel look. */
+.inkvero-editor .ui-extract { max-height: calc(100% - 120px); overflow: auto; }
+.inkvero-editor .ui-extract > * { flex: none; }
+.inkvero-editor .ui-files-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding: 0; border: 0; }
+.inkvero-editor .ui-files-row legend { float: left; width: 100%; margin-bottom: 2px; padding: 0; font-size: 12px; }
+.inkvero-editor .ui-files-row label { display: flex; align-items: center; gap: 5px; }
+.inkvero-editor .ui-extract input[type='radio'],
+.inkvero-editor .ui-extract input[type='range'] { margin: 0; accent-color: var(--inkvero-accent); }
+.inkvero-editor .ui-extract input:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero-editor .ui-files-row input[type='range'] { flex: 1; min-width: 0; }
+.inkvero-editor .ui-files-quality { min-width: 3.2em; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+.inkvero-editor .ui-extract textarea.ui-input { height: auto; min-height: 4.4em; padding: 5px 8px; line-height: 1.4; resize: vertical; }
+.inkvero-editor .ui-files-list {
+  max-height: 8.5em; margin: 0; padding: 4px 8px; overflow: auto; list-style: none;
+  border: 1px solid var(--inkvero-line); border-radius: 5px; font-size: 12px;
+}
+.inkvero-editor .ui-files-list li { display: flex; justify-content: space-between; gap: 8px; }
+.inkvero-editor .ui-files-list span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.inkvero-editor .ui-files-list small { flex: none; color: var(--inkvero-ink-2); }

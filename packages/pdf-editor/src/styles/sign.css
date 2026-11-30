@@ -1,0 +1,37 @@
+/* ---- certificate signatures: Download signed dialog (SignDialog.tsx), Signed chip + popover (SignedChip.tsx) ---- */
+.inkvero-editor .ui-sign { width: min(460px, 100%); max-height: calc(100% - 32px); overflow-y: auto; }
+.inkvero-editor .ui-sign .ui-sign-file { height: auto; padding: 4px; }
+.inkvero-editor .ui-sign-cert { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; padding: 6px 8px; border-radius: 6px; background: var(--inkvero-accent-soft); font-size: 12px; }
+.inkvero-editor .ui-sign-cert dt { color: var(--inkvero-ink-2); }
+.inkvero-editor .ui-sign-cert dd { margin: 0; overflow-wrap: anywhere; }
+.inkvero-editor .ui-sign-warn { padding: 6px 8px; border-left: 3px solid var(--inkvero-danger); border-radius: 4px; background: var(--inkvero-danger-soft); font-size: 12px; }
+.inkvero-editor .ui-sign-warn svg { vertical-align: -2px; color: var(--inkvero-danger); }
+.inkvero-editor .ui-sign-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.inkvero-editor .ui-sign-place { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 6px 8px 8px; border: 1px solid var(--inkvero-line); border-radius: 6px; font-size: 13px; }
+.inkvero-editor .ui-sign-place legend { padding: 0 4px; font-size: 12px; }
+.inkvero-editor .ui-sign-place label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.inkvero-editor .ui-sign-place .ui-input { height: 26px; }
+.inkvero-editor .ui-sign-page { width: 48px; }
+.inkvero-editor .ui-sign-note { color: var(--inkvero-ink-2); font-size: 12px; }
+.inkvero-editor .ui-signed { position: relative; display: inline-flex; flex: none; }
+.inkvero-editor .ui-signed-chip {
+  display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px;
+  border: 1px solid var(--inkvero-line-strong); border-radius: 10px; background: #fff;
+  color: var(--inkvero-ink-2); font: inherit; font-size: 11px; cursor: pointer;
+}
+.inkvero-editor .ui-signed-chip.valid { border-color: rgb(40 130 80 / 0.5); color: rgb(30 110 65); }
+.inkvero-editor .ui-signed-chip.invalid { border-color: var(--inkvero-danger); color: var(--inkvero-danger); }
+.inkvero-editor .ui-signed-pop {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 1040;
+  display: flex; flex-direction: column; gap: 8px; width: min(360px, 90vw); padding: 10px 12px;
+  border: 1px solid var(--inkvero-line-strong); border-radius: 10px; background: #fff; box-shadow: var(--inkvero-shadow);
+  color: var(--inkvero-ink); font-size: 12px; white-space: normal;
+}
+.inkvero-editor .ui-signed-pop h4 { margin: 0; font-size: 13px; }
+.inkvero-editor .ui-signed-pop ul { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.inkvero-editor .ui-signed-pop li { display: flex; flex-direction: column; gap: 2px; padding-left: 8px; border-left: 3px solid var(--inkvero-line-strong); }
+.inkvero-editor .ui-signed-pop li.valid { border-left-color: rgb(40 130 80); }
+.inkvero-editor .ui-signed-pop li.invalid { border-left-color: var(--inkvero-danger); }
+.inkvero-editor .ui-signed-pop b { overflow-wrap: anywhere; }
+.inkvero-editor .ui-signed-pop small { color: var(--inkvero-ink-2); }
+.inkvero-editor .ui-signed-pop p { margin: 0; color: var(--inkvero-ink-2); }

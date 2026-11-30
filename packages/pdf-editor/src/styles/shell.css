@@ -1,0 +1,247 @@
+/* The editor's own chrome (panels, properties bar, recovery banner, touch and small-window rules). */
+.inkvero-editor .ui-app { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
+/* find & replace: a non-modal panel hanging under its button */
+.inkvero-editor .ui-find {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 8px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 300px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--inkvero-line);
+  border-radius: var(--inkvero-radius-lg);
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+}
+.inkvero-editor .ui-find header { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.inkvero-editor .ui-find .ui-find-field { display: grid; grid-template-columns: 82px 1fr; align-items: center; color: var(--inkvero-ink-2); }
+.inkvero-editor .ui-find-field .ui-input { color: var(--inkvero-ink); }
+.inkvero-editor .ui-find fieldset { display: flex; gap: 14px; margin: 0; padding: 0; border: 0; }
+.inkvero-editor .ui-find fieldset label,
+.inkvero-editor .ui-find-options label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+.inkvero-editor .ui-find-options { display: flex; gap: 14px; }
+.inkvero-editor .ui-find-method { display: grid; grid-template-columns: 1fr 1fr; }
+.inkvero-editor .ui-find-method .ui-btn { height: 28px; border-radius: 0; }
+.inkvero-editor .ui-find-method .ui-btn:first-child { border-radius: 6px 0 0 6px; }
+.inkvero-editor .ui-find-method .ui-btn:last-child { margin-left: -1px; border-radius: 0 6px 6px 0; }
+.inkvero-editor .ui-find-method .ui-btn[aria-pressed='true'] { position: relative; border-color: var(--inkvero-accent); }
+.inkvero-editor .ui-find input[type='checkbox'],
+.inkvero-editor .ui-find input[type='radio'] { margin: 0; accent-color: var(--inkvero-accent); }
+.inkvero-editor .ui-find input:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero-editor .ui-find footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; }
+.inkvero-editor .ui-find-status { font-variant-numeric: tabular-nums; }
+.inkvero-editor .ui-find p { margin: 0; color: var(--inkvero-ink-2); font-size: 12px; }
+/* deskew: a non-modal panel floating over the viewer */
+.inkvero-editor .ui-deskew {
+  position: absolute;
+  z-index: 40;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--inkvero-line);
+  border-radius: var(--inkvero-radius-lg);
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+}
+.inkvero-editor .ui-deskew header { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.inkvero-editor .ui-deskew p { margin: 0; color: var(--inkvero-ink-2); font-size: 12px; min-height: 2.6em; }
+.inkvero-editor .ui-deskew-row { display: flex; align-items: center; gap: 6px; }
+.inkvero-editor .ui-deskew-row input[type='range'] { flex: 1; min-width: 0; accent-color: var(--inkvero-accent); }
+.inkvero-editor .ui-deskew-row .ui-input { width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
+.inkvero-editor .ui-deskew input:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero-editor .ui-deskew-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.inkvero-editor .ui-deskew-actions .ui-btn { flex: none; }
+.inkvero-editor .ui-deskew hr { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--inkvero-line); }
+.inkvero-editor .ui-deskew-choice { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.inkvero-editor .ui-deskew-choice label { display: flex; align-items: center; gap: 6px; }
+/* deskew: the draw-a-line gesture over the current page */
+.inkvero-editor .deskew-draw { position: absolute; inset: 0; z-index: 30; cursor: crosshair; touch-action: none; }
+.inkvero-editor .deskew-draw svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.inkvero-editor .deskew-draw line { stroke: var(--inkvero-accent); stroke-width: 2; stroke-linecap: round; }
+.inkvero-editor .deskew-draw line.short { stroke-dasharray: 4 4; }
+.inkvero-editor .deskew-draw text { font: 600 12px var(--inkvero-font); fill: var(--inkvero-accent); paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+/* extract pages: same corner and look as the deskew panel */
+.inkvero-editor .ui-extract {
+  position: absolute;
+  z-index: 40;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--inkvero-line);
+  border-radius: var(--inkvero-radius-lg);
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+}
+.inkvero-editor .ui-extract header { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.inkvero-editor .ui-extract-field { display: flex; flex-direction: column; gap: 4px; }
+.inkvero-editor .ui-extract-field .ui-input { width: 100%; }
+.inkvero-editor .ui-extract p { margin: 0; color: var(--inkvero-ink-2); font-size: 12px; min-height: 2.6em; }
+.inkvero-editor .ui-extract p.bad { color: var(--inkvero-danger); }
+.inkvero-editor .ui-extract-actions { display: flex; gap: 6px; }
+/* OCR: same corner and look as the deskew panel */
+.inkvero-editor .ui-ocr {
+  position: absolute;
+  z-index: 40;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 320px;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--inkvero-line);
+  border-radius: var(--inkvero-radius-lg);
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+}
+.inkvero-editor .ui-ocr header { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.inkvero-editor .ui-ocr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; padding: 0; border: 0; }
+.inkvero-editor .ui-ocr-row legend { float: left; width: 100%; margin-bottom: 2px; padding: 0; font-size: 12px; }
+.inkvero-editor .ui-ocr-row label,
+.inkvero-editor .ui-ocr-check { display: flex; align-items: center; gap: 5px; }
+.inkvero-editor .ui-ocr input { accent-color: var(--inkvero-accent); margin: 0; }
+.inkvero-editor .ui-ocr input:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero-editor .ui-ocr p { margin: 0; color: var(--inkvero-ink-2); font-size: 12px; min-height: 2.6em; }
+.inkvero-editor .ui-ocr-actions { display: flex; gap: 6px; }
+/* ---- properties bar ------------------------------------------------------ */
+.inkvero-editor .ui-props {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 14px;
+  height: 42px;
+  padding: 0 10px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  border-bottom: 1px solid var(--inkvero-line);
+  background: var(--inkvero-chrome-2);
+  white-space: nowrap;
+  user-select: none;
+}
+.inkvero-editor .ui-props > * { flex: none; }
+.inkvero-editor .ui-props > strong { min-width: 82px; font-weight: 600; }
+.inkvero-editor .ui-props .ui-btn:hover:not(:disabled):not([aria-pressed='true']) { background: #fff; }
+.inkvero-editor .ui-labelled { display: flex; align-items: center; gap: 6px; color: var(--inkvero-ink-2); }
+.inkvero-editor .ui-labelled .ui-input { color: var(--inkvero-ink); }
+.inkvero-editor .ui-props > .ui-labelled.grow { flex: 0 1 340px; min-width: 200px; }
+.inkvero-editor .ui-labelled.grow .ui-input { flex: 1; }
+.inkvero-editor .ui-number { width: 62px; }
+.inkvero-editor .ui-field-name { width: 130px; }
+.inkvero-editor .ui-segment { display: flex; gap: 2px; }
+.inkvero-editor .ui-color {
+  width: 34px;
+  height: 28px;
+  padding: 3px;
+  border: 1px solid var(--inkvero-line-strong);
+  border-radius: 6px;
+  background: var(--inkvero-field);
+  cursor: pointer;
+}
+.inkvero-editor .ui-color::-webkit-color-swatch-wrapper { padding: 0; }
+.inkvero-editor .ui-color::-webkit-color-swatch { border: 1px solid rgb(0 0 0 / 0.15); border-radius: 2px; }
+.inkvero-editor .ui-color::-moz-color-swatch { border: 1px solid rgb(0 0 0 / 0.15); border-radius: 2px; }
+.inkvero-editor .ui-color.empty { background: linear-gradient(to top right, #fff 45%, var(--inkvero-danger) 47% 53%, #fff 55%); }
+.inkvero-editor .ui-color.empty::-webkit-color-swatch { opacity: 0; }
+.inkvero-editor .ui-color.empty::-moz-color-swatch { opacity: 0; }
+.inkvero-editor .ui-props-actions { display: flex; gap: 2px; margin-left: auto; }
+/* Recovery banner (Recover.tsx): non-modal, top centre, above the pages but below the busy overlay. */
+.inkvero-editor .ui-recover {
+  position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 900;
+  display: flex; align-items: center; gap: 10px;
+  max-width: min(640px, calc(100% - 32px)); padding: 8px 10px 8px 12px;
+  border: 1px solid var(--inkvero-line-strong); border-left: 4px solid var(--inkvero-accent); border-radius: 10px;
+  background: #fff; box-shadow: var(--inkvero-shadow); font-size: 13px;
+}
+.inkvero-editor .ui-recover > svg { flex: none; color: var(--inkvero-accent-strong); }
+.inkvero-editor .ui-recover > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.inkvero-editor .ui-recover .ui-btn { flex: none; }
+.inkvero-editor .ui-recover.quiet { border-left-color: var(--inkvero-line-strong); color: var(--inkvero-ink-2); font-size: 12px; }
+/* ---- touch screens and small windows (touch.ts, touchUI.ts) ------------------------------------------------- */
+/* the viewer scrolls with one finger; a pinch is the app's zoom (touchUI.ts usePinchZoom), never the browser's */
+.inkvero-editor #viewer { touch-action: pan-x pan-y; overscroll-behavior: contain; }
+.inkvero-editor .ui-props { overscroll-behavior-x: contain; }
+/* thumbnails: a long press picks a page up (Thumbs.tsx), not the browser's picture menu */
+.inkvero-editor .ui-thumb { -webkit-touch-callout: none; }
+.inkvero-editor .ui-thumb.lifted .ui-thumb-body { background: var(--inkvero-accent-soft); box-shadow: var(--inkvero-shadow); transform: scale(1.04); }
+/* panels pinned bottom-right stay above the on-screen keyboard (--kb, touchUI.ts useKeyboardInset) and scroll
+   inside rather than run off a short screen */
+.inkvero-editor .ui-app :is(.ui-deskew, .ui-extract, .ui-ocr, .ui-decor) {
+  bottom: calc(24px + var(--kb, 0px));
+  max-height: calc(100% - 120px - var(--kb, 0px));
+  overflow-y: auto;
+}
+.inkvero-editor .ui-toasts { bottom: calc(16px + var(--kb, 0px)); }
+.inkvero-editor .ui-modal-backdrop { padding-bottom: calc(16px + var(--kb, 0px)); }
+.inkvero-editor .ui-modal-backdrop > [role='dialog'] { max-height: 100%; overflow-y: auto; }
+.inkvero-editor .ui-menu { max-height: calc(100dvh - 110px); overflow-y: auto; }
+/* sidebar: a toggle on windows up to 1024 px; below 800 px a drawer over the pages, closed unless opened */
+.inkvero-editor .ui-side-toggle { display: none; }
+@media (max-width: 1024px) {
+  .inkvero-editor .ui-btn.ui-side-toggle { display: inline-flex; }
+  .inkvero-editor .ui-workspace.side-closed > .ui-sidebar { display: none; }
+}
+@media (max-width: 799px) {
+  .inkvero-editor .ui-workspace { position: relative; }
+  .inkvero-editor .ui-workspace > .ui-sidebar {
+    display: none;
+    position: absolute;
+    z-index: 35;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    max-width: calc(100% - 48px);
+    box-shadow: var(--inkvero-shadow);
+  }
+  .inkvero-editor .ui-workspace.side-open > .ui-sidebar { display: flex; }
+  .inkvero-editor #viewer { padding: 12px 8px; }
+  .inkvero-editor .ui-brand { display: none; }
+}
+@media (max-width: 799px), (max-height: 500px) {
+  .inkvero-editor .ui-app :is(.ui-deskew, .ui-extract, .ui-ocr, .ui-decor) {
+    right: 8px;
+    bottom: calc(8px + var(--kb, 0px));
+    width: min(380px, calc(100% - 16px));
+    max-height: calc(100% - 16px - var(--kb, 0px));
+  }
+  .inkvero-editor .ui-search-status { min-width: 0; }
+}
+/* a finger is the main pointer (tablets, phones): controls of at least 36 px */
+@media (pointer: coarse) {
+  .inkvero-editor .ui-btn { height: 36px; }
+  .inkvero-editor .ui-btn.icon { width: 36px; }
+  .inkvero-editor .ui-btn.small { width: 32px; height: 32px; }
+  .inkvero-editor .ui-btn.large { height: 40px; }
+  .inkvero-editor .ui-input { height: 36px; }
+  .inkvero-editor .ui-search { height: 36px; }
+  .inkvero-editor .ui-color { width: 40px; height: 36px; }
+  .inkvero-editor .ui-props { height: 50px; }
+  .inkvero-editor .ui-menu button { height: 40px; }
+  .inkvero-editor .ui-tabs button { height: 40px; }
+  .inkvero-editor .ui-tool { height: 54px; }
+  .inkvero-editor .ui-side-switch button { height: 36px; }
+  .inkvero-editor .ui-outline-item { height: 36px; }
+  .inkvero-editor .ui-outline-item .twisty { width: 28px; height: 32px; }
+  .inkvero-editor .ui-outline-bar button { height: 36px; }
+  .inkvero-editor .ui-outline-note button { padding: 8px; }
+  .inkvero-editor .ui-find-method .ui-btn { height: 36px; }
+  .inkvero-editor .ui-app .ui-sign-inks button { width: 32px; height: 32px; }
+  .inkvero-editor .ui-find input[type='checkbox'],
+  .inkvero-editor .ui-find input[type='radio'],
+  .inkvero-editor .ui-ocr input[type='checkbox'],
+  .inkvero-editor .ui-ocr input[type='radio'] { width: 20px; height: 20px; }
+}
+
+/* the root takes focus on a press inside it (PdfEditor.tsx), so its shortcuts reach it; no ring for that */
+.inkvero-editor:focus { outline: none; }

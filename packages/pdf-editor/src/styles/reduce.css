@@ -1,0 +1,8 @@
+/* "Download reduced size…" dialog (ReduceDialog.tsx); the frame is the password dialog's. */
+.inkvero-editor .ui-reduce { width: min(420px, 100%); }
+.inkvero-editor .ui-reduce-presets { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; }
+.inkvero-editor .ui-reduce-presets legend { margin-bottom: 4px; padding: 0; font-size: 12px; }
+.inkvero-editor .ui-reduce-preset { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border: 1px solid var(--inkvero-line-strong); border-radius: 6px; cursor: pointer; font-size: 13px; }
+.inkvero-editor .ui-reduce-preset.on { border-color: var(--inkvero-accent); background: var(--inkvero-accent-soft); }
+.inkvero-editor .ui-reduce-preset input { margin: 3px 0 0; accent-color: var(--inkvero-accent); }
+.inkvero-editor .ui-reduce-preset small { font-size: 12px; }

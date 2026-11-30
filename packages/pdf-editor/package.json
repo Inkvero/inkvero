@@ -1,0 +1,100 @@
+{
+  "name": "@inkvero/pdf-editor",
+  "version": "0.1.0",
+  "description": "A PDF editor React component: edit text, fill and create forms, annotate, redact, rearrange pages, OCR, passwords and digital signatures. Runs entirely in the browser.",
+  "license": "Apache-2.0",
+  "author": "Afzal Ahmad",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Inkvero/inkvero",
+    "directory": "packages/pdf-editor"
+  },
+  "bugs": {
+    "url": "https://github.com/Inkvero/inkvero/issues"
+  },
+  "homepage": "https://github.com/Inkvero/inkvero/tree/main/packages/pdf-editor#readme",
+  "keywords": [
+    "react",
+    "pdf",
+    "pdf-editor",
+    "editor",
+    "forms",
+    "annotations",
+    "redaction",
+    "ocr",
+    "pdfjs",
+    "pdf-lib",
+    "react-component"
+  ],
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "inkvero-copy-assets": "./bin/copy-assets.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "fonts",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsdown && node ../../scripts/build-css.mjs src/styles/index.css dist/style.css .inkvero .inkvero-editor",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-dom": ">=18",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/deu": "^1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@tesseract.js-data/eng": {
+      "optional": true
+    },
+    "@tesseract.js-data/deu": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
+    "node-forge": "^1.4.4",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@inkvero/core": "0.1.0",
+    "@testing-library/react": "16.3.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.0.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsdown": "0.23.7",
+    "vitest": "5.1.2",
+    "@tesseract.js-data/deu": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@types/node-forge": "1.3.14"
+  }
+}

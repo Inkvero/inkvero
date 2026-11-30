@@ -1,0 +1,45 @@
+/* Header / footer and watermark: the layer on each page (DecorLayer) and the two panels (Decor). */
+.inkvero-editor .decor-layer { position: absolute; left: 0; top: 0; display: block; pointer-events: none; overflow: hidden; }
+/* a watermark behind the page content, as it looks on white paper (see DecorLayer) */
+.inkvero-editor .decor-layer.behind { mix-blend-mode: multiply; }
+/* weight and spacing are fixed (bold / italic come inline): the thumbnail of the current page is set in bold around it */
+.inkvero-editor .decor-layer text {
+  white-space: pre; font-weight: 400; font-style: normal; letter-spacing: normal; font-kerning: none;
+  user-select: none; -webkit-user-select: none;
+}
+/* same corner and look as the deskew, extract and OCR panels */
+.inkvero-editor .ui-decor {
+  position: absolute;
+  z-index: 40;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 380px;
+  max-height: calc(100% - 120px);
+  overflow: auto;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--inkvero-line);
+  border-radius: var(--inkvero-radius-lg);
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+}
+.inkvero-editor .ui-decor header { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.inkvero-editor .ui-decor p { margin: 0; color: var(--inkvero-ink-2); font-size: 12px; min-height: 2.6em; }
+.inkvero-editor .ui-decor p.bad { color: var(--inkvero-danger); }
+.inkvero-editor .ui-decor-slots { display: grid; grid-template-columns: auto repeat(3, minmax(0, 1fr)); align-items: center; gap: 6px; }
+.inkvero-editor .ui-decor-slots .ui-input { width: 100%; }
+.inkvero-editor .ui-decor-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.inkvero-editor .ui-decor-row .ui-btn { flex: none; height: 26px; }
+.inkvero-editor .ui-decor-row input[type='range'] { flex: 1; min-width: 0; accent-color: var(--inkvero-accent); }
+.inkvero-editor .ui-decor-row output { width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.inkvero-editor .ui-decor input:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero-editor .ui-decor input[aria-invalid='true'] { border-color: var(--inkvero-danger); }
+.inkvero-editor .ui-decor-check { display: flex; align-items: center; gap: 5px; }
+.inkvero-editor .ui-decor-check input { margin: 0; accent-color: var(--inkvero-accent); }
+.inkvero-editor .ui-decor-picture { width: 40px; height: 30px; object-fit: contain; border: 1px solid var(--inkvero-line); border-radius: 3px; }
+.inkvero-editor .ui-decor-actions { display: flex; gap: 6px; }
+.inkvero-editor .ui-decor-actions .ui-btn.danger { margin-left: auto; }
+/* "Header & footer…" is wider than a palette column: palette labels may take a second line */
+.inkvero-editor .ui-tool > span { white-space: normal; text-align: center; }

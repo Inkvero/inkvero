@@ -1,0 +1,69 @@
+/* The signature dialog (SignatureDialog.tsx), on the shared modal backdrop. */
+.inkvero-editor .ui-sign {
+  display: flex; flex-direction: column; gap: 10px;
+  width: min(560px, 100%); max-height: 100%; overflow-y: auto;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--inkvero-line); border-radius: var(--inkvero-radius-lg);
+  background: #fff; box-shadow: var(--inkvero-shadow);
+}
+.inkvero-editor .ui-sign:focus { outline: none; }
+.inkvero-editor .ui-sign > * { flex: none; }
+.inkvero-editor .ui-sign header { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.inkvero-editor .ui-sign header svg { color: var(--inkvero-accent-strong); }
+.inkvero-editor .ui-sign header button { margin-left: auto; }
+.inkvero-editor .ui-sign header button svg { color: inherit; }
+.inkvero-editor .ui-sign p { margin: 0; }
+.inkvero-editor .ui-sign-small { font-size: 12px; }
+.inkvero-editor .ui-sign-problem { color: var(--inkvero-danger); font-size: 12px; }
+.inkvero-editor .ui-sign input[type='checkbox'],
+.inkvero-editor .ui-sign input[type='range'] { margin: 0; accent-color: var(--inkvero-accent); }
+.inkvero-editor .ui-sign input:focus-visible,
+.inkvero-editor .ui-sign-use:focus-visible,
+.inkvero-editor .ui-sign-faces button:focus-visible,
+.inkvero-editor .ui-sign-inks button:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero-editor .ui-sign-saved {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px;
+  max-height: 124px; margin: 4px 0 0; padding: 2px; overflow-y: auto; list-style: none;
+}
+.inkvero-editor .ui-sign-saved li { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.inkvero-editor .ui-sign-use {
+  flex: 1; min-width: 0; height: 52px; padding: 4px;
+  border: 1px solid var(--inkvero-line-strong); border-radius: 6px; background: #fff; cursor: pointer;
+}
+.inkvero-editor .ui-sign-use:hover { border-color: var(--inkvero-accent); background: var(--inkvero-accent-soft); }
+.inkvero-editor .ui-sign-use img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.inkvero-editor .ui-sign-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+/* the pad keeps the canvas's proportions; the rule to sign on is not part of the drawing */
+.inkvero-editor .ui-sign-pad {
+  display: block; width: 100%; aspect-ratio: 520 / 180;
+  border: 1px solid var(--inkvero-line-strong); border-radius: 6px;
+  background: linear-gradient(var(--inkvero-line), var(--inkvero-line)) center 76% / 86% 1px no-repeat #fff;
+  cursor: crosshair; touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.inkvero-editor .ui-sign-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 30px; }
+.inkvero-editor .ui-sign-row label,
+.inkvero-editor .ui-sign-keep { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.inkvero-editor .ui-sign-inks { display: flex; gap: 8px; }
+.inkvero-editor .ui-sign-inks button { width: 22px; height: 22px; padding: 0; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px var(--inkvero-line-strong); cursor: pointer; }
+.inkvero-editor .ui-sign-inks button[aria-checked='true'] { box-shadow: 0 0 0 2px var(--inkvero-accent); }
+.inkvero-editor .ui-sign .ui-sign-name { width: 100%; height: 30px; }
+.inkvero-editor .ui-sign-faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+.inkvero-editor .ui-sign-faces button {
+  height: 62px; min-width: 0; padding: 0 8px; overflow: hidden;
+  border: 1px solid var(--inkvero-line-strong); border-radius: 6px; background: #fff; cursor: pointer;
+}
+.inkvero-editor .ui-sign-faces button[aria-checked='true'] { border-color: var(--inkvero-accent); box-shadow: 0 0 0 1px var(--inkvero-accent); }
+.inkvero-editor .ui-sign-faces span { display: block; overflow: hidden; font-size: 30px; line-height: 2; white-space: nowrap; }
+/* a chequered ground shows what is transparent; the file input covers it all */
+.inkvero-editor .ui-sign-preview {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  height: 180px; padding: 8px; text-align: center;
+  border: 1px dashed var(--inkvero-line-strong); border-radius: 6px;
+  background: repeating-conic-gradient(#e2e8f0 0 25%, #fff 0 50%) 0 0 / 16px 16px;
+  cursor: pointer;
+}
+.inkvero-editor .ui-sign-preview:focus-within { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero-editor .ui-sign-preview input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.inkvero-editor .ui-sign-preview img { max-width: 100%; max-height: 100%; }
+.inkvero-editor .ui-sign-preview span { padding: 2px 6px; border-radius: 4px; background: #fff; }
+.inkvero-editor .ui-sign-actions { display: flex; justify-content: flex-end; gap: 6px; }

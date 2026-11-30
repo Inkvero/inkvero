@@ -1,0 +1,274 @@
+/* Page surface: objects, form widgets, selection, drafts. */
+.inkvero-editor .page {
+  --pv-accent: var(--inkvero-accent, #6c4cf6);
+  position: relative;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(15 23 42 / .16), 0 6px 20px rgb(15 23 42 / .1);
+}
+.inkvero-editor .page .layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+  /* one finger scrolls; a pinch is the app's zoom (touchUI.ts), not the browser's (and Safari drops a whole
+     declaration that names pinch-zoom) */
+  touch-action: pan-x pan-y;
+}
+/* tools that draw or act on the press take the finger; the tap tools (text, note, caret, edit text) let it scroll */
+.inkvero-editor .page .layer:not(.m-select):not(.m-deskew):not(.m-text):not(.m-note):not(.m-caret):not(.m-edittext) { touch-action: none; }
+/* "Select several" (touch.ts): a drag on the page draws a selection rectangle, over the page's text too */
+.inkvero-editor .ui-several .page .layer.m-select { touch-action: none; }
+.inkvero-editor .ui-several .page .textLayer.live :is(span, br) { pointer-events: none; }
+.inkvero-editor .page .layer.m-rect,
+.inkvero-editor .page .layer.m-ellipse,
+.inkvero-editor .page .layer.m-whiteout,
+.inkvero-editor .page .layer.m-redact,
+.inkvero-editor .page .layer.m-highlight,
+.inkvero-editor .page .layer.m-underline,
+.inkvero-editor .page .layer.m-strike,
+.inkvero-editor .page .layer.m-link,
+.inkvero-editor .page .layer.m-field,
+.inkvero-editor .page .layer.m-crop,
+.inkvero-editor .page .layer.m-line,
+.inkvero-editor .page .layer.m-arrow,
+.inkvero-editor .page .layer.m-freehand,
+.inkvero-editor .page .layer.m-check,
+.inkvero-editor .page .layer.m-note,
+.inkvero-editor .page .layer.m-caret { cursor: crosshair; }
+.inkvero-editor .page .layer.m-text,
+.inkvero-editor .page .layer.m-edittext { cursor: text; }
+/* edit-text tool: the click is being turned into a text object */
+.inkvero-editor .page.lifting .layer,
+.inkvero-editor .page.lifting .layer * { cursor: progress !important; }
+.inkvero-editor .page.lifting::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 3px;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent, var(--pv-accent), transparent) 0 0 / 40% 100% no-repeat;
+  animation: inkvero-lifting 1s linear infinite;
+}
+@keyframes inkvero-lifting { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .inkvero-editor .page.lifting::after { animation: none; background: var(--pv-accent); opacity: .5; }
+}
+.inkvero-editor .page .page-raster { position: absolute; left: 0; top: 0; overflow: hidden; background: #fff; }
+.inkvero-editor .page .page-canvas { position: absolute; left: 0; top: 0; display: block; transform-origin: 0 0; }
+/* ---- deskew preview */
+.inkvero-editor .page .pv-shift { position: absolute; left: 0; top: 0; }
+.inkvero-editor .page .skew-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to bottom, rgb(108 76 246 / .42) 0, rgb(108 76 246 / .42) calc(1px / var(--z, 1)), transparent calc(1px / var(--z, 1))),
+    linear-gradient(to right, rgb(108 76 246 / .16) 0, rgb(108 76 246 / .16) calc(1px / var(--z, 1)), transparent calc(1px / var(--z, 1)));
+  background-size: 100% 18px, 72px 100%;
+}
+/* ---- objects */
+.inkvero-editor .page .obj { position: absolute; box-sizing: border-box; pointer-events: none; }
+.inkvero-editor .page .obj.live { pointer-events: auto; cursor: move; touch-action: none; }
+.inkvero-editor .page .layer.m-text .obj-text.live,
+.inkvero-editor .page .layer.m-edittext .obj-text.live { cursor: text; }
+.inkvero-editor .page .obj.pts,
+.inkvero-editor .page .obj.pts.live { pointer-events: none; }
+.inkvero-editor .page .obj.pts.live .hit { pointer-events: stroke; cursor: move; touch-action: none; }
+.inkvero-editor .page .obj .hit { pointer-events: none; }
+.inkvero-editor .page .obj-svg { position: absolute; left: 0; top: 0; overflow: visible; display: block; }
+.inkvero-editor .page .obj-local { position: absolute; }
+.inkvero-editor .page .obj-local img { display: block; width: 100%; height: 100%; object-fit: fill; -webkit-user-drag: none; }
+.inkvero-editor .page .obj-fill { position: absolute; inset: 0; }
+.inkvero-editor .page .obj-highlight { mix-blend-mode: multiply; }
+.inkvero-editor .page .obj-text {
+  position: absolute;
+  white-space: pre;
+  box-sizing: border-box;
+  outline: none;
+  transform-origin: 50% 50%;
+}
+.inkvero-editor .page .obj-text.editing {
+  pointer-events: auto;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  caret-color: currentColor;
+}
+.inkvero-editor .page .obj-link {
+  position: absolute;
+  inset: 0;
+  border: 1px dashed #1a56db;
+  background: rgba(26, 86, 219, .07);
+}
+.inkvero-editor .page .obj-field {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid rgba(124, 58, 237, .7);
+  background: rgba(124, 58, 237, .08);
+  color: rgba(76, 29, 149, .9);
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1;
+  white-space: nowrap;
+}
+.inkvero-editor .page .obj-field span { padding: 0 3px; }
+.inkvero-editor .page .obj-field.round { border-radius: 50%; }
+.inkvero-editor .page .note-pop {
+  position: absolute;
+  z-index: 2;
+  width: 190px;
+  height: 110px;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  resize: both;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  font: 12px/1.35 Arial, Helvetica, sans-serif;
+  color: #1f2328;
+  background: #fffbe8;
+  border: 1px solid rgba(0, 0, 0, .22);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+  outline: none;
+}
+/* ---- existing PDF form fields */
+.inkvero-editor .page .fw { position: absolute; }
+.inkvero-editor .page .layer:not(.m-select) .fw { pointer-events: none; }
+.inkvero-editor .page .fw > * {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 2px;
+  border: 1px solid rgba(47, 111, 222, .35);
+  border-radius: 1px;
+  background: rgba(47, 111, 222, .08);
+  color: #111;
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1.15;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.inkvero-editor .page .fw > textarea { resize: none; padding: 1px 2px; overflow: auto; }
+.inkvero-editor .page .fw > select { padding: 0 1px; }
+.inkvero-editor .page .fw > *:hover:not(:disabled) { background: rgba(47, 111, 222, .14); }
+.inkvero-editor .page .fw > *:focus { border-color: var(--pv-accent); background: rgba(47, 111, 222, .04); box-shadow: 0 0 0 1px var(--pv-accent); }
+.inkvero-editor .page .fw > *:disabled { background: rgba(0, 0, 0, .04); border-color: rgba(0, 0, 0, .12); color: #555; }
+.inkvero-editor .page .fw > .fw-check {
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0;
+  cursor: pointer;
+}
+.inkvero-editor .page .fw > .fw-check[type='radio'] { border-radius: 50%; }
+.inkvero-editor .page .fw > .fw-check:checked {
+  background: rgba(47, 111, 222, .08) center / 78% 78% no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.4 5.4 4 8 8.8 1.8' fill='none' stroke='%23111' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+.inkvero-editor .page .fw > .fw-check[type='radio']:checked {
+  background: rgba(47, 111, 222, .08) center / 55% 55% no-repeat
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Ccircle cx='5' cy='5' r='5' fill='%23111'/%3E%3C/svg%3E");
+}
+/* ---- drafts, crop, selection */
+.inkvero-editor .page .crop-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.inkvero-editor .page .crop-box {
+  position: absolute;
+  outline: calc(1px / var(--z, 1)) dashed #fff;
+  box-shadow: 0 0 0 100000px rgba(15, 23, 42, .45);
+}
+.inkvero-editor .page .sel-box {
+  position: absolute;
+  pointer-events: none;
+  outline: calc(1.5px / var(--z, 1)) solid var(--pv-accent);
+  outline-offset: calc(1px / var(--z, 1));
+}
+.inkvero-editor .page .sel-box.thin,
+.inkvero-editor .page .sel-box.editing { outline-style: dashed; outline-width: calc(1px / var(--z, 1)); }
+.inkvero-editor .page .sel-member {
+  position: absolute;
+  pointer-events: none;
+  outline: calc(1px / var(--z, 1)) solid var(--pv-accent);
+  outline-offset: calc(1px / var(--z, 1));
+  opacity: .8;
+}
+.inkvero-editor .page .sel-group {
+  position: absolute;
+  pointer-events: none;
+  outline: calc(1.5px / var(--z, 1)) dashed var(--pv-accent);
+  outline-offset: calc(4px / var(--z, 1));
+}
+/* group-resize handles sit on the dashed outline (offset 4px outside the group's bbox) */
+.inkvero-editor .page .sel-ghandles { position: absolute; inset: calc(-4px / var(--z, 1)); pointer-events: none; }
+.inkvero-editor .page .marquee {
+  position: absolute;
+  pointer-events: none;
+  box-sizing: border-box;
+  border: calc(1px / var(--z, 1)) solid var(--pv-accent);
+  background: rgb(108 76 246 / .1);
+  background: color-mix(in srgb, var(--pv-accent), transparent 90%);
+}
+.inkvero-editor .page .sel-handle {
+  position: absolute;
+  box-sizing: border-box;
+  width: var(--hs, 8px);
+  height: var(--hs, 8px);
+  margin: calc(var(--hs, 8px) / -2) 0 0 calc(var(--hs, 8px) / -2);
+  background: #fff;
+  border: calc(1.5px / var(--z, 1)) solid var(--pv-accent);
+  border-radius: 1px;
+  pointer-events: none;
+  touch-action: none;
+}
+.inkvero-editor .page .layer.m-select .sel-handle { pointer-events: auto; }
+.inkvero-editor .page .sel-handle[data-handle='p1'],
+.inkvero-editor .page .sel-handle[data-handle='p2'] { border-radius: 50%; cursor: crosshair; }
+.inkvero-editor .page .h-nw { left: 0; top: 0; cursor: nwse-resize; }
+.inkvero-editor .page .h-n { left: 50%; top: 0; cursor: ns-resize; }
+.inkvero-editor .page .h-ne { left: 100%; top: 0; cursor: nesw-resize; }
+.inkvero-editor .page .h-e { left: 100%; top: 50%; cursor: ew-resize; }
+.inkvero-editor .page .h-se { left: 100%; top: 100%; cursor: nwse-resize; }
+.inkvero-editor .page .h-s { left: 50%; top: 100%; cursor: ns-resize; }
+.inkvero-editor .page .h-sw { left: 0; top: 100%; cursor: nesw-resize; }
+.inkvero-editor .page .h-w { left: 0; top: 50%; cursor: ew-resize; }
+/* A cropped page hides what lies outside the crop, as the exported PDF will. */
+.inkvero-editor .page.cropped { overflow: hidden; }
+/* A short message in the properties bar's hint line (PropsBar useHintMessage, e.g. the edit-text tool found no text).
+   It lives here because the page sends it; the bar itself is styled by the app shell. */
+.inkvero-editor .ui-props-message { display: inline-flex; align-items: center; gap: 6px; color: var(--inkvero-danger); }
+/* Group bar (PropsBar GroupBar): a control whose members disagree shows a neutral "mixed" state. */
+.inkvero-editor .ui-color.mixed { background: repeating-linear-gradient(135deg, #fff 0 4px, #cbd5e1 4px 8px); }
+.inkvero-editor .ui-color.mixed::-webkit-color-swatch { opacity: 0; }
+.inkvero-editor .ui-color.mixed::-moz-color-swatch { opacity: 0; }
+.inkvero-editor .ui-number.mixed::placeholder { color: var(--inkvero-ink-2); font-style: italic; }
+/* ---- touch: bigger hit areas where some pointer is a finger, without changing what is drawn. The handle's own
+   pseudo-element is the target (TOUCH_HIT in touch.ts: 40 screen px), shifted outwards so the middle of a small
+   object still moves it; a thin object gets a few px of slop all round. */
+@media (any-pointer: coarse) {
+  .inkvero-editor .page .sel-handle::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: calc(40px / var(--z, 1));
+    height: calc(40px / var(--z, 1));
+    transform: translate(calc(-50% + var(--hx, 0) * 12px / var(--z, 1)), calc(-50% + var(--hy, 0) * 12px / var(--z, 1)));
+  }
+  .inkvero-editor .page .h-nw { --hx: -1; --hy: -1; }
+  .inkvero-editor .page .h-n { --hy: -1; }
+  .inkvero-editor .page .h-ne { --hx: 1; --hy: -1; }
+  .inkvero-editor .page .h-e { --hx: 1; }
+  .inkvero-editor .page .h-se { --hx: 1; --hy: 1; }
+  .inkvero-editor .page .h-s { --hy: 1; }
+  .inkvero-editor .page .h-sw { --hx: -1; --hy: 1; }
+  .inkvero-editor .page .h-w { --hx: -1; }
+  .inkvero-editor .page .obj.live:not(.pts):not(.is-editing)::after { content: ''; position: absolute; inset: calc(-6px / var(--z, 1)); }
+}

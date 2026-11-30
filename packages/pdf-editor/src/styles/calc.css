@@ -1,0 +1,15 @@
+/* Calculate control of a text form field (CalcControl.tsx) */
+.inkvero-editor .calc-pick { position: relative; }
+.inkvero-editor .calc-pick > summary { list-style: none; cursor: pointer; display: flex; align-items: center; white-space: nowrap; }
+.inkvero-editor .calc-pick > summary::-webkit-details-marker { display: none; }
+.inkvero-editor .calc-menu {
+  position: fixed; z-index: 1000; min-width: 190px; max-height: min(260px, calc(100vh - 110px)); overflow: auto;
+  padding: 4px; border: 1px solid var(--inkvero-line); border-radius: 10px; background: #fff; box-shadow: var(--inkvero-shadow);
+}
+.inkvero-editor .calc-menu label,
+.inkvero-editor .calc-menu .calc-gone { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 4px; white-space: nowrap; }
+.inkvero-editor .calc-menu label:hover { background: var(--inkvero-accent-soft); }
+.inkvero-editor .calc-menu .calc-gone s { color: var(--inkvero-ink-2); flex: 1; }
+.inkvero-editor .calc-menu .calc-gone button { border: 0; background: none; color: var(--inkvero-danger); cursor: pointer; padding: 0 4px; }
+.inkvero-editor .calc-menu p { margin: 4px 6px; color: var(--inkvero-ink-2); }
+.inkvero-editor .calc-error { color: var(--inkvero-danger); white-space: nowrap; }

@@ -1,0 +1,13 @@
+/* @inkvero/pdf-editor/style.css: the shared base, then the editor's own rules. */
+@import '../../../core/src/styles/base.css';
+@import '../../../core/src/styles/page.css';
+@import '../../../core/src/styles/comments.css';
+@import './shell.css';
+@import './editor.css';
+@import './comments.css';
+@import './decor.css';
+@import './calc.css';
+@import './files.css';
+@import './sign.css';
+@import './signature.css';
+@import './reduce.css';
