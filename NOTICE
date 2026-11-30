@@ -1,0 +1,29 @@
+Inkvero
+Copyright 2026 The Inkvero Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes or redistributes third-party software and data:
+
+- PDF.js (pdfjs-dist), Copyright Mozilla Foundation and contributors,
+  Apache License 2.0. Its distribution also contains the Adobe CMap
+  resources (BSD-3-Clause), the Foxit standard fonts (BSD-3-Clause, PDFium
+  Authors), Liberation Sans (SIL OFL 1.1), an ICC profile (CC0 1.0), and
+  WebAssembly builds of OpenJPEG (BSD-2-Clause), the PDFium JBIG2 decoder
+  (BSD-3-Clause), qcms (MIT) and QuickJS (MIT).
+- pdf-lib, Copyright Andrew Dillon, MIT License.
+- @pdf-lib/fontkit, MIT License.
+- Tesseract.js and tesseract.js-core, Apache License 2.0. tesseract.js-core is
+  a WebAssembly build of the Tesseract OCR engine (Apache License 2.0).
+- Tesseract language data for English and German (tessdata_best, integer
+  models), Apache License 2.0, packaged as @tesseract.js-data/eng and
+  @tesseract.js-data/deu (MIT).
+- node-forge, Copyright Digital Bazaar, Inc., used under the BSD 3-Clause
+  License (node-forge is offered under BSD-3-Clause OR GPL-2.0).
+- Liberation Sans, Liberation Serif and Liberation Mono 2.1.5,
+  Digitized data copyright (c) 2010 Google Corporation with Reserved Font
+  Arimo, Tinos and Cousine; Copyright (c) 2012 Red Hat, Inc. with Reserved
+  Font Name Liberation. SIL Open Font License 1.1.
+
+The full list, with every licence and where each item ends up, is in
+docs/third-party-licenses.md.

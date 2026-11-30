@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+coverage/
+*.tgz
+
+# runtime files copied from npm packages into the dev app (npx inkvero-copy-assets: pdfjs/, fonts/, ocr/)
+apps/dev/public/inkvero/
+
+# local test documents (not ours to publish)
+samples/
+
+# logs and OS files
+*.log
+.DS_Store
+.idea/
+.vscode/
+
+# local env
+.env
+.env*

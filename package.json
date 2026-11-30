@@ -1,0 +1,32 @@
+{
+  "name": "inkvero-workspace",
+  "private": true,
+  "description": "Workspace for the Inkvero PDF viewer and PDF editor React components.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @inkvero/dev",
+    "build": "npm run build -w @inkvero/pdf-viewer && npm run build -w @inkvero/pdf-editor && npm run build -w @inkvero/dev",
+    "build:packages": "npm run build -w @inkvero/pdf-viewer && npm run build -w @inkvero/pdf-editor",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "oxlint packages apps scripts",
+    "test": "node scripts/run-tests.mjs",
+    "test:smoke": "npm test --workspaces --if-present",
+    "check:bundle": "node scripts/check-bundles.mjs",
+    "version-packages": "changeset version && npm install --package-lock-only --no-audit --no-fund",
+    "release": "npm run build && changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "3.1.0",
+    "@types/node": "26.6.11",
+    "oxlint": "1.95.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,25 @@
+# Text files are stored with LF line endings.
+* text=auto eol=lf
+
+# Binary files: never diffed or converted.
+*.pdf   binary
+*.ttf   binary
+*.otf   binary
+*.woff  binary
+*.woff2 binary
+*.pfb   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.webp  binary
+*.ico   binary
+*.wasm  binary
+*.gz    binary
+*.zip   binary
+*.p12   binary
+*.pfx   binary
+
+# Bundled third-party fonts are not counted as project code.
+**/fonts/*.ttf linguist-vendored
+**/fonts/LICENSE-* linguist-vendored
