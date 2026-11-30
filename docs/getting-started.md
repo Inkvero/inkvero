@@ -2,8 +2,6 @@
 
 This guide adds the Inkvero viewer or editor to a React app. The components run entirely in the browser: no server, no upload, no API key.
 
-> The packages are not on npm yet. Until the first release, build them from the repository (`npm ci && npm run build:packages`) and install them from the packed tarballs (`npm pack -w @inkvero/pdf-viewer`, `npm pack -w @inkvero/pdf-editor`).
-
 The full list of props, the ref handles and the events are in each package's README: [`@inkvero/pdf-viewer`](../packages/pdf-viewer/README.md), [`@inkvero/pdf-editor`](../packages/pdf-editor/README.md). This page covers the steps that are the same for both.
 
 ## 1. Install

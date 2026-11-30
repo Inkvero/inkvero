@@ -1,6 +1,6 @@
 # Contributing to Inkvero
 
-Thanks for your interest in Inkvero. Bug reports, browser and device reports, documentation fixes and code are all welcome. Before the first npm release the API is not settled yet, so please open an issue to discuss a feature before sending a pull request for it.
+Thanks for your interest in Inkvero. Bug reports, browser and device reports, documentation fixes and code are all welcome. Before 1.0 the API is not settled yet, so please open an issue to discuss a feature before sending a pull request for it.
 
 By taking part you agree to follow our [Code of Conduct](CODE_OF_CONDUCT.md). Security problems are not reported in issues: see [SECURITY.md](SECURITY.md).
 
