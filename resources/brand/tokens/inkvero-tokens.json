@@ -1,0 +1,60 @@
+{
+  "color": {
+    "primary": "#6C4CF6",
+    "primary-deep": "#6042E8",
+    "accent": "#06B6D4",
+    "highlight": "#EC4899",
+    "text": "#0F172A",
+    "subtle": "#64748B",
+    "surface": "#F1F5F9",
+    "navy": "#0E162D"
+  },
+  "gradient": {
+    "icon": {
+      "angle": 135,
+      "stops": [
+        { "offset": 0, "color": "#C455EA" },
+        { "offset": 0.18, "color": "#A852E6" },
+        { "offset": 0.5, "color": "#6846E5" },
+        { "offset": 0.72, "color": "#4153E1" },
+        { "offset": 0.88, "color": "#2A78EC" },
+        { "offset": 1, "color": "#1B90F0" }
+      ]
+    },
+    "mark": {
+      "angle": 180,
+      "stops": [
+        { "offset": 0, "color": "#7C4FF6" },
+        { "offset": 0.5, "color": "#6C4CF6" },
+        { "offset": 1, "color": "#4936C6" }
+      ]
+    }
+  },
+  "semantic": {
+    "light": {
+      "bg": "#FFFFFF",
+      "bg-subtle": "#F1F5F9",
+      "fg": "#0F172A",
+      "fg-muted": "#64748B",
+      "border": "#E2E8F0",
+      "link": "#6042E8",
+      "focus": "#6C4CF6"
+    },
+    "dark": {
+      "bg": "#0E162D",
+      "bg-subtle": "#162038",
+      "fg": "#F1F5F9",
+      "fg-muted": "#94A3B8",
+      "border": "#26324D",
+      "link": "#A08BFF",
+      "focus": "#8B72FF"
+    }
+  },
+  "font": {
+    "family": "Inter, \"Plus Jakarta Sans\", system-ui, sans-serif",
+    "wordmark": "Inter Display ExtraBold (outlined in the SVGs)"
+  },
+  "radius": {
+    "icon-tile": "25%"
+  }
+}

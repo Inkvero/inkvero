@@ -1,0 +1,56 @@
+/* Inkvero brand colors */
+:root {
+  --inkvero-primary: #6C4CF6;
+  --inkvero-primary-deep: #6042E8;
+  --inkvero-accent: #06B6D4;
+  --inkvero-highlight: #EC4899;
+  --inkvero-text: #0F172A;
+  --inkvero-subtle: #64748B;
+  --inkvero-surface: #F1F5F9;
+
+  /* Dark surface (navy of the dark app tile and the dark lockup) */
+  --inkvero-navy: #0E162D;
+
+  /* App icon gradient, top-left (0%) to bottom-right (100%) */
+  --inkvero-icon-stop-0: #C455EA;
+  --inkvero-icon-stop-18: #A852E6;
+  --inkvero-icon-stop-50: #6846E5;
+  --inkvero-icon-stop-72: #4153E1;
+  --inkvero-icon-stop-88: #2A78EC;
+  --inkvero-icon-stop-100: #1B90F0;
+  --inkvero-icon-gradient: linear-gradient(135deg, #C455EA 0%, #A852E6 18%, #6846E5 50%, #4153E1 72%, #2A78EC 88%, #1B90F0 100%);
+
+  /* Outline mark on light backgrounds, top to bottom */
+  --inkvero-mark-gradient: linear-gradient(180deg, #7C4FF6 0%, #6C4CF6 50%, #4936C6 100%);
+
+  /* Semantic aliases: light */
+  --inkvero-bg: #FFFFFF;
+  --inkvero-bg-subtle: var(--inkvero-surface);
+  --inkvero-fg: var(--inkvero-text);
+  --inkvero-fg-muted: var(--inkvero-subtle);
+  --inkvero-border: #E2E8F0;
+  --inkvero-link: var(--inkvero-primary-deep);
+  --inkvero-focus: var(--inkvero-primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --inkvero-bg: var(--inkvero-navy);
+    --inkvero-bg-subtle: #162038;
+    --inkvero-fg: #F1F5F9;
+    --inkvero-fg-muted: #94A3B8;
+    --inkvero-border: #26324D;
+    --inkvero-link: #A08BFF;
+    --inkvero-focus: #8B72FF;
+  }
+}
+
+:root[data-theme="dark"] {
+  --inkvero-bg: var(--inkvero-navy);
+  --inkvero-bg-subtle: #162038;
+  --inkvero-fg: #F1F5F9;
+  --inkvero-fg-muted: #94A3B8;
+  --inkvero-border: #26324D;
+  --inkvero-link: #A08BFF;
+  --inkvero-focus: #8B72FF;
+}
