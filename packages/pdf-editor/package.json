@@ -6,7 +6,7 @@
   "author": "Afzal Ahmad",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Inkvero/inkvero",
+    "url": "git+https://github.com/Inkvero/inkvero.git",
     "directory": "packages/pdf-editor"
   },
   "bugs": {
@@ -42,7 +42,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "inkvero-copy-assets": "./bin/copy-assets.mjs"
+    "inkvero-copy-assets": "bin/copy-assets.mjs"
   },
   "files": [
     "dist",
