@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest a new feature or an improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check the [roadmap](https://github.com/Inkvero/inkvero/blob/main/docs/roadmap.md) first: the idea may already be planned, or out of scope (for example anything that needs a server).
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - "@inkvero/pdf-editor"
+        - "@inkvero/pdf-viewer"
+        - Both
+        - The playground website
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what stops you today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How you would like it to work. For an API change, a short code example helps.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself.

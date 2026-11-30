@@ -1,0 +1,66 @@
+name: Bug report
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a problem. Please check the [known limits](https://github.com/Inkvero/inkvero/blob/main/docs/known-limits.md) first: the behaviour may already be documented.
+
+        **Security problems** (for example content that survives a redaction, or a password that can be bypassed) must not be reported here. Follow [SECURITY.md](https://github.com/Inkvero/inkvero/blob/main/SECURITY.md) instead.
+  - type: dropdown
+    id: package
+    attributes:
+      label: Package
+      options:
+        - "@inkvero/pdf-editor"
+        - "@inkvero/pdf-viewer"
+        - Both
+        - The playground website
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The package version, or the commit if you built from source.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and operating system
+      placeholder: Chrome 142 on macOS 26
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the attached PDF
+        2. Select the Redact tool and draw a box over …
+        3. Download
+        4. …
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: Sample file
+      description: |
+        If the problem depends on the document, attach a PDF that shows it (drag it into this box). Please do not attach documents with personal or confidential content; a file made to reproduce the problem is best.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console output
+      description: Errors from the browser's developer console, if any.
+      render: text

@@ -1,0 +1,53 @@
+# Dependabot version updates.
+#
+# Security updates are switched on in the repository settings and run as
+# soon as an advisory appears, independent of the schedules here. Version
+# updates run monthly, grouped so that each run opens only a few PRs.
+version: 2
+updates:
+  - package-ecosystem: npm
+    # The root lockfile covers every workspace (packages/*, apps/*).
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: deps
+    groups:
+      # All dev-dependency minor and patch updates in one PR.
+      dev-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+      # All runtime-dependency minor and patch updates in one PR.
+      production-dependencies:
+        dependency-type: production
+        update-types: [minor, patch]
+      # Major updates together in one PR, so they can be reviewed (or
+      # closed) as a set.
+      major-updates:
+        update-types: [major]
+    ignore:
+      # pdfjs-dist: the editor hides deleted annotations through a private
+      # PDF.js function (see docs/architecture.md), and the asset layout
+      # (cmaps, standard_fonts, wasm, iccs) can change between minors. Move
+      # minors and majors by hand and run the full test suite; patch
+      # releases still come through.
+      - dependency-name: pdfjs-dist
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      # tesseract.js: the editor serves its worker, WebAssembly cores and
+      # language data as assets, by file name. A major release can change
+      # that layout, so majors move by hand.
+      - dependency-name: tesseract.js
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: deps
+    groups:
+      # Every workflow action update (any semver level) in one PR.
+      github-actions:
+        patterns: ["*"]
