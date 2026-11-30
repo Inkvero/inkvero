@@ -1,0 +1,30 @@
+{
+  "name": "@inkvero/dev",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Development app: mounts the viewer and the editor from their sources.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node ../../packages/pdf-editor/bin/copy-assets.mjs public/inkvero",
+    "dev": "vite",
+    "prebuild": "node ../../packages/pdf-editor/bin/copy-assets.mjs public/inkvero",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@inkvero/pdf-editor": "0.1.0",
+    "@inkvero/pdf-viewer": "0.1.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tesseract.js-data/deu": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.0",
+    "vite": "8.4.0"
+  }
+}

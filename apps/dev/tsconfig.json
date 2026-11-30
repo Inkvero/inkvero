@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@inkvero/pdf-editor": ["../../packages/pdf-editor/src/index.ts"],
+      "@inkvero/pdf-viewer": ["../../packages/pdf-viewer/src/index.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"]
+}
