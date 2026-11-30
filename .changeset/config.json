@@ -5,8 +5,8 @@
   "changelog": "@changesets/cli/changelog",
   "commit": false,
   "format": false,
-  "fixed": [],
-  "linked": [["@inkvero/pdf-viewer", "@inkvero/pdf-editor"]],
+  "fixed": [["@inkvero/pdf-viewer", "@inkvero/pdf-editor"]],
+  "linked": [],
   "ignore": [],
   "updateInternalDependencies": "patch",
   "privatePackages": { "version": false, "tag": false }

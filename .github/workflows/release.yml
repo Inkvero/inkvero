@@ -1,14 +1,18 @@
-# Versions and publishes the packages with Changesets. See RELEASING.md.
+# Publishes to npm when a merge to main changes the package version.
 #
-# On every push to main:
-#   - while changesets are pending, opens or updates the "Version packages"
-#     pull request (versions, changelogs, lockfile);
-#   - when that pull request is merged (no changesets left), publishes every
-#     package whose version is not on npm yet, with provenance, and creates
-#     the tags and GitHub Releases.
+# npm trusted publishing (OIDC) authenticates this exact file name, so it must
+# stay `release.yml`, must not be called through workflow_call, and needs no
+# NPM_TOKEN. Provenance is attached automatically. See RELEASING.md.
 #
-# Guard: the job does nothing until the NPM_TOKEN repository secret exists,
-# so the repository can be public before the first release.
+# Two packages are published, @inkvero/pdf-viewer and @inkvero/pdf-editor.
+# They always carry the same version (`fixed` in .changeset/config.json), so
+# one `v<version>` tag and one GitHub Release cover both.
+#
+# workflow_dispatch is the recovery path: a manual run on main publishes the
+# current version of each package that is not on npm yet, even when it did not
+# change in the last commit (for example after a push whose release job failed
+# before publishing). Dispatching runs this same file, which is what trusted
+# publishing checks.
 name: Release
 
 on:
@@ -17,55 +21,65 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # git tag + GitHub Release
+  id-token: write # npm trusted publishing
 
 concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  VIEWER_DIR: packages/pdf-viewer
+  EDITOR_DIR: packages/pdf-editor
+
 jobs:
   release:
     name: Release
+    # The npm environment is limited to main as well; this keeps a dispatch
+    # from another branch from even starting.
     if: github.ref == 'refs/heads/main' && github.repository == 'Inkvero/inkvero'
     runs-on: ubuntu-latest
     environment: npm
-    permissions:
-      contents: write # version commits, tags, GitHub Releases
-      pull-requests: write # the "Version packages" pull request
-      id-token: write # npm provenance
-    env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - name: Check for the npm token
-        id: guard
-        run: |
-          if [ -n "$NPM_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "NPM_TOKEN is not set: nothing to do." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       - uses: actions/checkout@v7
-        if: steps.guard.outputs.enabled == 'true'
+        with:
+          fetch-depth: 2
 
       - uses: actions/setup-node@v7
-        if: steps.guard.outputs.enabled == 'true'
         with:
           node-version-file: .nvmrc
-          cache: npm
           registry-url: https://registry.npmjs.org
 
+      - name: Detect release (pdf-viewer)
+        id: viewer
+        run: node scripts/release-check.mjs --package "$VIEWER_DIR" --event "${{ github.event_name }}" --notes-out "$RUNNER_TEMP/notes-viewer.md"
+
+      - name: Detect release (pdf-editor)
+        id: editor
+        run: node scripts/release-check.mjs --package "$EDITOR_DIR" --event "${{ github.event_name }}" --notes-out "$RUNNER_TEMP/notes-editor.md"
+
+      - name: Same version in both packages
+        env:
+          VIEWER: ${{ steps.viewer.outputs.version }}
+          EDITOR: ${{ steps.editor.outputs.version }}
+        run: |
+          if [ "$VIEWER" != "$EDITOR" ]; then
+            echo "::error::pdf-viewer is $VIEWER and pdf-editor is $EDITOR; they are released together with one version"
+            exit 1
+          fi
+
       - name: Install
-        if: steps.guard.outputs.enabled == 'true'
+        if: steps.viewer.outputs.release == 'true' || steps.editor.outputs.release == 'true'
         run: npm ci
 
-      - name: Poppler and other test tools
-        if: steps.guard.outputs.enabled == 'true'
+      # Same as ci.yml: Poppler, libjpeg tools and unzip let the tests compare
+      # results with independent tools.
+      - name: Test tools
+        if: steps.viewer.outputs.release == 'true' || steps.editor.outputs.release == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils libjpeg-turbo-progs unzip
 
       - name: Verify (typecheck, lint, test, build, bundle check)
-        if: steps.guard.outputs.enabled == 'true'
+        if: steps.viewer.outputs.release == 'true' || steps.editor.outputs.release == 'true'
         run: |
           npm run typecheck
           npm run lint
@@ -73,17 +87,40 @@ jobs:
           npm run build
           npm run check:bundle
 
-      - name: Version pull request or publish
-        if: steps.guard.outputs.enabled == 'true'
-        uses: changesets/action@v1
-        with:
-          version: npm run version-packages
-          # npm run release = changeset publish; the packages were built above.
-          publish: npm run release
-          title: Version packages
-          commit: Version packages
-          createGithubReleases: true
+      - name: Publish @inkvero/pdf-viewer to npm
+        if: steps.viewer.outputs.release == 'true'
+        run: npm publish "./$VIEWER_DIR" --tag "${{ steps.viewer.outputs.dist-tag }}"
+
+      - name: Publish @inkvero/pdf-editor to npm
+        if: steps.editor.outputs.release == 'true'
+        run: npm publish "./$EDITOR_DIR" --tag "${{ steps.editor.outputs.dist-tag }}"
+
+      # Runs whenever the version changed (or on a manual run), not only when
+      # this run published: a re-run after a successful publish but a failed
+      # `gh release create` then still creates the tag and Release. Already
+      # there: no-op.
+      - name: Tag and GitHub Release
+        if: steps.viewer.outputs.tag == 'true' || steps.editor.outputs.tag == 'true'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: 'true'
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.editor.outputs.version }}
+          PRERELEASE: ${{ steps.editor.outputs.prerelease }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists"
+            exit 0
+          fi
+          notes="$RUNNER_TEMP/release-notes.md"
+          : > "$notes"
+          for part in viewer editor; do
+            file="$RUNNER_TEMP/notes-$part.md"
+            [ -s "$file" ] || continue
+            printf '## @inkvero/pdf-%s\n\n' "$part" >> "$notes"
+            cat "$file" >> "$notes"
+            printf '\n' >> "$notes"
+          done
+          [ -s "$notes" ] || echo "Release $VERSION." > "$notes"
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); else flags+=(--latest); fi
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" \
+            --notes-file "$notes" "${flags[@]}"
