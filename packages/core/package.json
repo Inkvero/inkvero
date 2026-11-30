@@ -1,0 +1,24 @@
+{
+  "name": "@inkvero/core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Code shared by @inkvero/pdf-viewer and @inkvero/pdf-editor. Not published: compiled into each package.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "exports": {
+    "./styles/*": "./src/styles/*",
+    "./Icon": "./src/Icon.tsx",
+    "./Logo": "./src/Logo.tsx",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "pdfjs-dist": "^6.5.438",
+    "react": ">=18"
+  }
+}

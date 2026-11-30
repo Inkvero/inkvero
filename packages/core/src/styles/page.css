@@ -1,0 +1,72 @@
+/* The page surface both components share: the document's own selectable text (pdf.js TextLayer, built at scale 1
+   inside a layer the component scales) and search hits. */
+/* ---- the document's own text (pdf.js TextLayer; rules from pdfjs-dist/web/pdf_viewer.css .textLayer).
+   Built at scale 1 inside the scaled layer, so --total-scale-factor is 1. Inert unless .live (select tool). */
+.inkvero .page .tl-clip { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; }
+.inkvero .page .textLayer {
+  --total-scale-factor: 1;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  color-scheme: only light;
+  position: absolute;
+  left: 0;
+  top: 0;
+  text-align: initial;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.inkvero .page .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  transform-origin: 0% 0%;
+  pointer-events: none;
+  cursor: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.inkvero .page .textLayer > :not(.markedContent),
+.inkvero .page .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.inkvero .page .textLayer .markedContent { display: contents; }
+.inkvero .page .textLayer.live :is(span, br) { pointer-events: auto; cursor: text; user-select: text; -webkit-user-select: text; }
+.inkvero .page .textLayer.live span[role='img'] { user-select: none; -webkit-user-select: none; cursor: default; }
+.inkvero .page .textLayer ::selection { background: rgba(0, 0, 255, .25); background: color-mix(in srgb, AccentColor, transparent 50%); color: transparent; }
+.inkvero .page .textLayer br::selection { background: transparent; }
+.inkvero .page .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.inkvero .page .textLayer.live[data-selecting] .endOfContent { top: 0; pointer-events: auto; }
+/* ---- search hits */
+.inkvero .page .search-hit {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(255, 196, 0, .32);
+  mix-blend-mode: multiply;
+}
+.inkvero .page .search-hit.on {
+  background: rgba(255, 140, 0, .5);
+  outline: 1px solid rgba(230, 110, 0, .9);
+}

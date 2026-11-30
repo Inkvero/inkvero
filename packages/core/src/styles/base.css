@@ -1,0 +1,532 @@
+/* Shared look of the Inkvero components. Every rule is scoped under .inkvero, the class both components put
+   on their root element; nothing here styles the host page. Colours are custom properties on that root. */
+.inkvero {
+  /* Theming: a host may override any of these on its own selector for the component (for example
+     `.my-app .inkvero { --inkvero-accent: #0b7a6f; }`). The package READMEs list them. */
+  /* brand palette */
+  --inkvero-primary: #6c4cf6;
+  --inkvero-primary-deep: #6042e8;
+  --inkvero-brand-accent: #06b6d4;
+  --inkvero-highlight: #ec4899;
+  --inkvero-text: #0f172a;
+  --inkvero-subtle: #64748b;
+  --inkvero-surface: #f1f5f9;
+  /* interface colours, derived from the brand palette */
+  --inkvero-accent: var(--inkvero-primary);
+  --inkvero-accent-strong: var(--inkvero-primary-deep);
+  --inkvero-accent-soft: #efecfe;
+  --inkvero-accent-hover: #f5f3ff;
+  --inkvero-ink: var(--inkvero-text);
+  --inkvero-ink-2: #56637a; /* the brand's subtle slate, one step darker so it passes 4.5:1 on the panel greys */
+  --inkvero-chrome: #f8fafc;
+  --inkvero-chrome-2: var(--inkvero-surface);
+  --inkvero-chrome-3: #e2e8f0;
+  --inkvero-line: #e2e8f0;
+  --inkvero-line-strong: #cbd5e1;
+  --inkvero-field: #fff;
+  --inkvero-workspace: #d7dde6;
+  --inkvero-danger: #b42318;
+  --inkvero-danger-soft: #fdecea;
+  --inkvero-radius: 8px;
+  --inkvero-radius-lg: 12px;
+  --inkvero-font: Inter, 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --inkvero-shadow: 0 10px 30px rgb(15 23 42 / 0.12), 0 2px 6px rgb(15 23 42 / 0.08);
+  --inkvero-shadow-sm: 0 1px 2px rgb(15 23 42 / 0.06);
+  color-scheme: light;
+
+  /* the component fills the element it is placed in */
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+  font: 13px/1.4 var(--inkvero-font);
+  letter-spacing: normal;
+  color: var(--inkvero-ink);
+  background: var(--inkvero-chrome);
+}
+.inkvero *, .inkvero *::before, .inkvero *::after { box-sizing: border-box; }
+
+.inkvero .ui-muted { color: var(--inkvero-ink-2); }
+/* ---- controls ------------------------------------------------------------ */
+.inkvero .ui-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--inkvero-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.inkvero .ui-btn:hover:not(:disabled) { background: var(--inkvero-accent-hover); border-color: var(--inkvero-line); }
+.inkvero .ui-btn:active:not(:disabled) { background: var(--inkvero-accent-soft); }
+.inkvero .ui-btn:disabled { opacity: 0.38; cursor: default; }
+.inkvero .ui-btn.icon { width: 30px; padding: 0; }
+.inkvero .ui-btn.small { width: 24px; height: 24px; border-radius: 6px; }
+.inkvero .ui-btn.outline { border-color: var(--inkvero-line-strong); background: var(--inkvero-field); box-shadow: var(--inkvero-shadow-sm); }
+.inkvero .ui-btn.toggle { border-color: var(--inkvero-line-strong); }
+.inkvero .ui-btn[aria-pressed='true'] { background: var(--inkvero-accent-soft); border-color: var(--inkvero-accent); color: var(--inkvero-accent-strong); }
+.inkvero .ui-btn.primary { background: var(--inkvero-accent); border-color: var(--inkvero-accent); color: #fff; font-weight: 600; box-shadow: 0 1px 2px rgb(76 50 200 / 0.25); }
+.inkvero .ui-btn.primary:hover:not(:disabled) { background: var(--inkvero-accent-strong); border-color: var(--inkvero-accent-strong); }
+.inkvero .ui-btn.large { height: 32px; padding: 0 18px; }
+.inkvero .ui-btn.danger:hover:not(:disabled) { background: var(--inkvero-danger-soft); border-color: #f3bbb5; color: var(--inkvero-danger); }
+.inkvero .ui-btn:focus-visible,
+.inkvero .ui-tool:focus-visible,
+.inkvero .ui-tabs button:focus-visible,
+.inkvero .ui-menu button:focus-visible,
+.inkvero .ui-dropzone:focus-visible,
+.inkvero .ui-thumb-body:focus-visible,
+.inkvero .ui-input:focus-visible,
+.inkvero .ui-color:focus-visible {
+  outline: 2px solid var(--inkvero-accent);
+  outline-offset: 1px;
+}
+.inkvero .ui-input {
+  height: 28px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid var(--inkvero-line-strong);
+  border-radius: 6px;
+  background: var(--inkvero-field);
+  color: inherit;
+  font: inherit;
+}
+.inkvero select.ui-input { padding: 0 4px; }
+/* ---- top bar ------------------------------------------------------------- */
+.inkvero .ui-topbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 46px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--inkvero-line);
+  background: var(--inkvero-chrome);
+  user-select: none;
+}
+.inkvero .ui-brand { display: flex; align-items: center; gap: 7px; color: var(--inkvero-ink); line-height: 0; }
+.inkvero .ui-brand svg { flex: none; }
+.inkvero .ui-docname {
+  display: flex;
+  flex: 1 1 60px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--inkvero-ink-2);
+}
+.inkvero .ui-docname span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inkvero .ui-docname i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--inkvero-highlight); }
+.inkvero .ui-group { display: flex; align-items: center; gap: 2px; }
+.inkvero .ui-group + .ui-group { position: relative; }
+.inkvero .ui-group + .ui-group::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 5px;
+  bottom: 5px;
+  width: 1px;
+  background: var(--inkvero-line);
+}
+.inkvero .ui-pagenum { width: 44px; text-align: center; }
+.inkvero .ui-pagecount { min-width: 30px; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.inkvero .ui-zoom { width: 52px; padding: 0; font-variant-numeric: tabular-nums; }
+.inkvero .ui-menu-anchor { position: relative; }
+.inkvero .ui-menu {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 210px;
+  padding: 4px;
+  border: 1px solid var(--inkvero-line);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+}
+.inkvero .ui-menu button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.inkvero .ui-menu button:hover { background: var(--inkvero-accent-hover); color: var(--inkvero-accent-strong); }
+.inkvero .ui-menu small { color: var(--inkvero-ink-2); }
+.inkvero .ui-search {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 30px;
+  padding: 0 3px 0 8px;
+  border: 1px solid var(--inkvero-line-strong);
+  border-radius: var(--inkvero-radius);
+  background: var(--inkvero-field);
+}
+.inkvero .ui-search:focus-within { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero .ui-search > svg { flex: none; color: var(--inkvero-ink-2); }
+.inkvero .ui-search input { width: 130px; height: 100%; padding: 0 4px; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
+.inkvero .ui-search-status { min-width: 62px; color: var(--inkvero-ink-2); font-size: 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* narrower windows: icon-only buttons keep the bar on one line (tooltips still name them) */
+@media (max-width: 1460px) {
+  .inkvero .ui-brand span,
+  .inkvero .ui-topbar .ui-btn:not(.primary) > span { display: none; }
+  .inkvero .ui-search input { width: 110px; }
+}
+.inkvero .ui-search-group { position: relative; display: flex; align-items: center; gap: 4px; }
+.inkvero .ui-topbar input { user-select: text; -webkit-user-select: text; }
+.inkvero .ui-busy .ui-btn { margin-left: 6px; cursor: default; }
+/* ---- workspace ----------------------------------------------------------- */
+.inkvero .ui-workspace { display: flex; flex: 1; min-height: 0; }
+.inkvero .ui-sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 212px;
+  min-height: 0;
+  border-right: 1px solid var(--inkvero-line);
+  background: var(--inkvero-chrome);
+  user-select: none;
+}
+.inkvero .ui-palette { display: flex; flex: 0 1 auto; flex-direction: column; min-height: 0; border-bottom: 1px solid var(--inkvero-line); }
+.inkvero .ui-tabs { display: flex; flex: none; padding: 0 6px; border-bottom: 1px solid var(--inkvero-line); }
+.inkvero .ui-tabs button {
+  flex: 1;
+  height: 32px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--inkvero-ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.inkvero .ui-tabs button:hover { color: var(--inkvero-ink); }
+.inkvero .ui-tabs button[aria-selected='true'] { border-bottom-color: var(--inkvero-accent); color: var(--inkvero-ink); font-weight: 600; }
+.inkvero .ui-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+}
+.inkvero .ui-tools-note { grid-column: 1 / -1; margin: 0 2px 2px; color: var(--inkvero-ink-2); font-size: 11px; }
+.inkvero .ui-tool {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 48px;
+  min-width: 0;
+  padding: 0 1px;
+  border: 1px solid transparent;
+  border-radius: var(--inkvero-radius);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.inkvero .ui-tool > span { letter-spacing: -0.02em; } /* "Watermark…" fits the 3-column grid in Inter and system fonts */
+.inkvero .ui-tool:hover:not(:disabled) { background: var(--inkvero-accent-hover); border-color: var(--inkvero-line); }
+.inkvero .ui-tool[aria-pressed='true'] { background: var(--inkvero-accent-soft); border-color: var(--inkvero-accent); color: var(--inkvero-accent-strong); }
+.inkvero .ui-tool:disabled { opacity: 0.38; cursor: default; }
+/* Pages / Bookmarks switch above the thumbnails or the outline */
+.inkvero .ui-side-switch { display: flex; flex: none; gap: 2px; padding: 4px 6px; border-bottom: 1px solid var(--inkvero-line); }
+.inkvero .ui-side-switch button {
+  display: flex; flex: 1; align-items: center; justify-content: center; gap: 5px; height: 26px; min-width: 0;
+  border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--inkvero-ink-2);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.inkvero .ui-side-switch button:hover { background: var(--inkvero-accent-hover); color: var(--inkvero-ink); }
+.inkvero .ui-side-switch button[aria-selected='true'] { background: var(--inkvero-accent-soft); border-color: var(--inkvero-accent); color: var(--inkvero-accent-strong); font-weight: 600; }
+.inkvero .ui-side-switch button.dim:not([aria-selected='true']) { opacity: 0.5; }
+.inkvero .ui-side-switch button:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: 1px; }
+.inkvero .ui-side-switch small { padding: 0 5px; border-radius: 8px; background: var(--inkvero-chrome-2); color: var(--inkvero-ink-2); font-size: 10px; line-height: 15px; }
+.inkvero .ui-side-pane { display: flex; flex: 1 1 160px; flex-direction: column; min-height: 0; }
+.inkvero .ui-side-pane[hidden] { display: none; }
+.inkvero .ui-outline { flex: 1 1 160px; min-height: 120px; margin: 0; padding: 4px 0; overflow: auto; list-style: none; background: var(--inkvero-chrome-2); user-select: none; -webkit-user-select: none; }
+.inkvero .ui-outline-empty { flex: 1 1 160px; margin: 0; padding: 16px 12px; background: var(--inkvero-chrome-2); color: var(--inkvero-ink-2); font-size: 12px; }
+.inkvero .ui-outline-head {
+  margin-top: 6px; padding: 4px 8px 2px; overflow: hidden; color: var(--inkvero-ink-2); font-size: 11px; font-weight: 600;
+  text-overflow: ellipsis; text-transform: none; white-space: nowrap;
+}
+.inkvero .ui-outline-item {
+  display: flex; align-items: center; gap: 2px; min-width: 0; height: 24px; padding-right: 8px;
+  border-radius: 4px; margin: 0 4px; cursor: pointer;
+}
+.inkvero .ui-outline-item:hover { background: var(--inkvero-chrome-3); }
+.inkvero .ui-outline-item:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: -2px; }
+.inkvero .ui-outline-item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inkvero .ui-outline-item .twisty { display: flex; flex: none; align-items: center; justify-content: center; width: 16px; height: 20px; color: var(--inkvero-ink-2); }
+.inkvero .ui-outline-item .twisty.none { visibility: hidden; }
+.inkvero .ui-outline-item.bold .label { font-weight: 600; }
+.inkvero .ui-outline-item.italic .label { font-style: italic; }
+.inkvero .ui-outline-item.off { color: var(--inkvero-ink-2); opacity: 0.55; cursor: default; }
+.inkvero .ui-outline-item.off:has(.twisty:not(.none)) { cursor: pointer; }
+.inkvero .ui-outline-item.cur { background: var(--inkvero-accent-soft); color: var(--inkvero-accent-strong); font-weight: 600; }
+.inkvero .ui-outline-item.sel:not(.cur) { box-shadow: inset 0 0 0 1px var(--inkvero-line); background: var(--inkvero-chrome); }
+/* drag to reorder: the insertion line (as between thumbnails) or the bookmark it would go under */
+.inkvero .ui-outline-item { position: relative; }
+.inkvero .ui-outline.dragging .ui-outline-item { cursor: grabbing; }
+.inkvero .ui-outline-item.dragged { opacity: 0.45; }
+.inkvero .ui-outline .ui-outline-item.drop-into { box-shadow: inset 0 0 0 2px var(--inkvero-accent); background: var(--inkvero-accent-soft); }
+.inkvero .ui-outline-item.drop-before::before,
+.inkvero .ui-outline-item.drop-after::after {
+  content: '';
+  position: absolute;
+  left: var(--drop-x, 4px);
+  right: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--inkvero-accent);
+  pointer-events: none;
+}
+.inkvero .ui-outline-item.drop-before::before { top: -1px; }
+.inkvero .ui-outline-item.drop-after::after { bottom: -1px; }
+.inkvero .ui-outline-rename {
+  flex: 1; min-width: 0; height: 20px; padding: 0 4px; border: 1px solid var(--inkvero-accent); border-radius: 3px;
+  background: #fff; color: var(--inkvero-ink); font: inherit; font-weight: normal; font-style: normal; user-select: text;
+}
+.inkvero .ui-outline-rename:focus { outline: none; box-shadow: 0 0 0 2px var(--inkvero-accent-soft); }
+.inkvero .ui-outline-bar { display: flex; flex: none; gap: 1px; padding: 3px 4px; border-bottom: 1px solid var(--inkvero-line); background: var(--inkvero-chrome); }
+.inkvero .ui-outline-bar button {
+  display: flex; flex: 1; align-items: center; justify-content: center; height: 24px; min-width: 0; padding: 0;
+  border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--inkvero-ink-2); cursor: pointer;
+}
+.inkvero .ui-outline-bar button:hover:not(:disabled) { background: var(--inkvero-chrome-2); border-color: var(--inkvero-line); color: var(--inkvero-ink); }
+.inkvero .ui-outline-bar button:disabled { opacity: 0.35; cursor: default; }
+.inkvero .ui-outline-bar button:focus-visible { outline: 2px solid var(--inkvero-accent); outline-offset: -1px; }
+.inkvero .ui-outline-note {
+  display: flex; flex: none; align-items: flex-start; gap: 4px; margin: 0; padding: 5px 6px 5px 8px;
+  border-bottom: 1px solid var(--inkvero-line); background: var(--inkvero-accent-soft); color: var(--inkvero-ink); font-size: 11px; line-height: 1.35;
+}
+.inkvero .ui-outline-note span { flex: 1; }
+.inkvero .ui-outline-note button { flex: none; display: flex; padding: 2px; border: 0; border-radius: 3px; background: transparent; color: var(--inkvero-ink-2); cursor: pointer; }
+.inkvero .ui-outline-note button:hover { background: rgb(0 0 0 / 0.06); color: var(--inkvero-ink); }
+.inkvero .ui-thumbs {
+  flex: 1 1 160px;
+  min-height: 120px;
+  margin: 0;
+  padding: 8px 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--inkvero-chrome-2);
+}
+.inkvero .ui-thumb { position: relative; display: flex; justify-content: center; padding: 4px 0; }
+.inkvero .ui-thumb-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px 2px;
+  border-radius: 8px;
+  color: var(--inkvero-ink-2);
+  font-size: 11px;
+  cursor: pointer;
+}
+.inkvero .ui-thumb-body:hover { background: var(--inkvero-chrome-3); }
+/* Objects layer over the raster. `.page` (from editor.css) supplies the object styles; neutralise its chrome. */
+.inkvero .thumb-surface { position: relative; }
+.inkvero .ui-thumb .thumb-objs {
+  position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none;
+  background: none; box-shadow: none;
+}
+.inkvero .ui-thumb canvas { display: block; background: #fff; box-shadow: 0 0 0 1px var(--inkvero-line-strong), 0 1px 3px rgb(15 23 42 / 0.12); }
+.inkvero .ui-thumb.active .ui-thumb-body { background: var(--inkvero-accent-soft); color: var(--inkvero-accent-strong); font-weight: 600; }
+.inkvero .ui-thumb.active canvas { box-shadow: 0 0 0 2px var(--inkvero-accent); }
+.inkvero .ui-thumb.drop-before::before,
+.inkvero .ui-thumb.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--inkvero-accent);
+}
+.inkvero .ui-thumb.drop-before::before { top: -2px; }
+.inkvero .ui-thumb.drop-after::after { bottom: -2px; }
+.inkvero #viewer {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 20px 24px;
+  background: var(--inkvero-workspace);
+  scrollbar-gutter: stable;
+  overflow-anchor: none; /* zoom anchoring is done by hand */
+  outline: none;
+}
+/* max-content + min 100% centres narrow pages while keeping wide ones fully scrollable */
+.inkvero .ui-pages { display: flex; flex-direction: column; align-items: center; gap: 16px; width: max-content; min-width: 100%; }
+.inkvero .ui-pages > * { flex: none; scroll-margin: 12px 0; }
+/* ---- welcome ------------------------------------------------------------- */
+.inkvero .ui-welcome {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+  overflow: auto;
+  background: var(--inkvero-workspace);
+  user-select: none;
+}
+.inkvero .ui-welcome-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 440px;
+  max-width: 100%;
+  margin: auto;
+  padding: 28px 32px 20px;
+  border: 1px solid var(--inkvero-line);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+  text-align: center;
+}
+.inkvero .ui-welcome-mark { line-height: 0; filter: drop-shadow(0 6px 14px rgb(104 70 229 / 0.28)); }
+.inkvero .ui-welcome h1 { margin: 2px 0 -4px; color: var(--inkvero-ink); line-height: 0; }
+.inkvero .ui-welcome h1 svg { display: inline-block; }
+.inkvero .ui-welcome p { margin: 0; }
+.inkvero .ui-welcome-card .ui-welcome-tagline { margin: 2px 0 -2px; color: var(--inkvero-ink-2); font-size: 16px; font-weight: 500; letter-spacing: -0.005em; }
+.inkvero .ui-welcome-card p.ui-muted { margin-top: 4px; }
+.inkvero .ui-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  margin-top: 4px;
+  padding: 26px 16px;
+  border: 1.5px dashed var(--inkvero-line-strong);
+  border-radius: var(--inkvero-radius-lg);
+  background: var(--inkvero-chrome);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.inkvero .ui-dropzone:hover,
+.inkvero .ui-dropzone.over { border-color: var(--inkvero-accent); background: var(--inkvero-accent-soft); }
+.inkvero .ui-dropzone svg { color: var(--inkvero-accent); }
+.inkvero .ui-dropzone span { font-size: 14px; font-weight: 600; }
+.inkvero .ui-dropzone small { color: var(--inkvero-ink-2); font-size: 12px; }
+.inkvero .ui-welcome-new { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+.inkvero .ui-welcome-new > span { color: var(--inkvero-ink-2); }
+.inkvero .ui-welcome-card .ui-privacy { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--inkvero-ink-2); font-size: 12px; }
+/* ---- overlays ------------------------------------------------------------ */
+.inkvero .ui-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  padding: 16px;
+  background: rgb(108 76 246 / 0.1);
+  pointer-events: none;
+}
+.inkvero .ui-drop-overlay > div {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px dashed var(--inkvero-accent);
+  border-radius: 12px;
+  color: var(--inkvero-accent-strong);
+}
+.inkvero .ui-drop-overlay span { padding: 6px 12px; border-radius: 6px; background: #fff; box-shadow: var(--inkvero-shadow); font-weight: 600; }
+.inkvero .ui-busy {
+  position: absolute;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(15 23 42 / 0.24);
+  cursor: progress;
+}
+.inkvero .ui-busy > div { display: flex; align-items: center; gap: 10px; padding: 12px 18px; border-radius: var(--inkvero-radius-lg); background: #fff; box-shadow: var(--inkvero-shadow); }
+.inkvero .ui-busy i {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--inkvero-accent-soft);
+  border-top-color: var(--inkvero-accent);
+  border-radius: 50%;
+  animation: inkvero-spin 0.7s linear infinite;
+}
+@keyframes inkvero-spin { to { transform: rotate(360deg); } }
+.inkvero .ui-toasts { position: absolute; right: 16px; bottom: 16px; z-index: 1100; display: flex; flex-direction: column; gap: 8px; }
+.inkvero .ui-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: min(400px, calc(100% - 32px));
+  padding: 10px 10px 10px 12px;
+  border: 1px solid #f3bbb5;
+  border-left: 4px solid var(--inkvero-danger);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: var(--inkvero-shadow);
+}
+.inkvero .ui-toast > svg { flex: none; color: var(--inkvero-danger); }
+.inkvero .ui-toast > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.inkvero .ui-toast.info { border-color: var(--inkvero-line-strong); border-left-color: var(--inkvero-accent); }
+.inkvero .ui-toast.info > svg { color: var(--inkvero-accent); }
+/* Rendered (not display:none) so the browser will print it. */
+.inkvero .ui-print-frame { position: fixed; right: 0; bottom: 0; width: 1px; height: 1px; border: 0; opacity: 0; pointer-events: none; }
+/* ---- password: dialog (PasswordDialog.tsx), Download split button, lock by the document name ---- */
+.inkvero .ui-split { display: flex; }
+.inkvero .ui-split > .ui-btn.primary:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.inkvero .ui-split > .ui-split-caret { width: 22px; padding: 0; border-left-color: rgb(255 255 255 / 0.35); border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.inkvero .ui-split > .ui-split-caret:hover:not(:disabled) { border-left-color: rgb(255 255 255 / 0.35); }
+.inkvero .ui-download-menu { min-width: 250px; }
+.inkvero .ui-menu-note { margin: 4px 0 0; padding: 6px 8px 4px; border-top: 1px solid var(--inkvero-line); color: var(--inkvero-ink-2); font-size: 12px; white-space: normal; }
+.inkvero .ui-docname-lock { display: inline-flex; flex: none; color: var(--inkvero-accent-strong); }
+.inkvero .ui-modal-backdrop {
+  position: absolute; inset: 0; z-index: 1050;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: rgb(15 23 42 / 0.32);
+}
+.inkvero .ui-password {
+  display: flex; flex-direction: column; gap: 10px;
+  width: min(380px, 100%); padding: 14px 16px 16px;
+  border: 1px solid var(--inkvero-line); border-radius: var(--inkvero-radius-lg);
+  background: #fff; box-shadow: var(--inkvero-shadow);
+}
+.inkvero .ui-password header { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.inkvero .ui-password header svg { color: var(--inkvero-accent-strong); }
+.inkvero .ui-password p { margin: 0; overflow-wrap: anywhere; }
+.inkvero .ui-password-note { padding: 6px 8px; border-left: 3px solid var(--inkvero-accent); border-radius: 4px; background: var(--inkvero-accent-soft); font-size: 12px; }
+.inkvero .ui-password-field { display: flex; flex-direction: column; gap: 4px; }
+.inkvero .ui-password-field .ui-input { width: 100%; height: 30px; }
+.inkvero .ui-password-field .ui-input[aria-invalid='true'] { border-color: var(--inkvero-danger); }
+.inkvero .ui-password-status { min-height: 2.6em; color: var(--inkvero-ink-2); font-size: 12px; }
+.inkvero .ui-password-status.bad { color: var(--inkvero-danger); }
+.inkvero .ui-password-actions { display: flex; justify-content: flex-end; gap: 6px; }
