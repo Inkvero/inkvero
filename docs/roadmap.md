@@ -4,7 +4,7 @@ What is planned, what is open, and what is out of scope. Nothing here has a date
 
 ## Release
 
-- **First npm release** of `@inkvero/pdf-viewer` and `@inkvero/pdf-editor`, as prereleases on the `next` tag first. Until then, the API may still change.
+- **1.0**: `@inkvero/pdf-viewer` and `@inkvero/pdf-editor` are on npm as 0.x releases. Until 1.0, the API may still change (a breaking change is a minor version).
 - **Showroom**: the [playground](https://inkvero-playground.vercel.app) with live viewer and editor demos on sample PDFs and on your own file.
 
 ## Verification

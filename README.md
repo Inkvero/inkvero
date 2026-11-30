@@ -12,10 +12,8 @@
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue.svg"></a>
   <a href="https://github.com/Inkvero/inkvero/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Inkvero/inkvero/actions/workflows/ci.yml/badge.svg"></a>
-  <!-- Enable once the packages are on npm:
   <a href="https://www.npmjs.com/package/@inkvero/pdf-viewer"><img alt="npm: @inkvero/pdf-viewer" src="https://img.shields.io/npm/v/@inkvero/pdf-viewer.svg?label=%40inkvero%2Fpdf-viewer"></a>
   <a href="https://www.npmjs.com/package/@inkvero/pdf-editor"><img alt="npm: @inkvero/pdf-editor" src="https://img.shields.io/npm/v/@inkvero/pdf-editor.svg?label=%40inkvero%2Fpdf-editor"></a>
-  -->
 </p>
 
 # Inkvero
@@ -32,8 +30,6 @@ Inkvero opens, views, edits, fills, redacts, signs and saves PDF files **entirel
 | [`@inkvero/pdf-editor`](packages/pdf-editor/README.md) | The full editor: editing, forms, annotations, redaction, page tools, OCR, passwords and digital signatures. |
 
 Both are React components; `react` and `react-dom` 18 or later are peer dependencies. The full props, handle and events are in each package's README. Several viewers can be used on one page; only one editor can be mounted at a time.
-
-> The packages are not on npm yet. Until the first release, build them from this repository (see [Development](#development)).
 
 ### Viewer
 
