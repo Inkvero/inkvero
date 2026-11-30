@@ -106,11 +106,15 @@ writeFileSync(file('chain.p12'), P12_CHAIN);
 
 let P12_OPENSSL = null, P12_EC = null;
 if (haveOpenssl) {
-  execFileSync('openssl', ['pkcs12', '-export', '-inkey', file('self.key'), '-in', file('self.pem'), '-out', file('openssl.p12'), '-passout', 'pass:ossl-pw']);
-  P12_OPENSSL = new Uint8Array(readFileSync(file('openssl.p12')));
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', file('ec.key'), '-out', file('ec.crt'), '-subj', '/CN=EC Key', '-days', '30'], { stdio: 'ignore' });
-  execFileSync('openssl', ['pkcs12', '-export', '-inkey', file('ec.key'), '-in', file('ec.crt'), '-out', file('ec.p12'), '-passout', 'pass:ec-pw']);
-  P12_EC = new Uint8Array(readFileSync(file('ec.p12')));
+  P12_OPENSSL = osslTry('OpenSSL-made .p12', () => {
+    execFileSync('openssl', ['pkcs12', '-export', '-inkey', file('self.key'), '-in', file('self.pem'), '-out', file('openssl.p12'), '-passout', 'pass:ossl-pw'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    return new Uint8Array(readFileSync(file('openssl.p12')));
+  });
+  P12_EC = osslTry('EC .p12', () => {
+    execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', file('ec.key'), '-out', file('ec.crt'), '-subj', '/CN=EC Key', '-days', '30'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    execFileSync('openssl', ['pkcs12', '-export', '-inkey', file('ec.key'), '-in', file('ec.crt'), '-out', file('ec.p12'), '-passout', 'pass:ec-pw'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    return new Uint8Array(readFileSync(file('ec.p12')));
+  });
 }
 
 // ---- external checks ------------------------------------------------------------------------------------------------
@@ -239,30 +243,44 @@ const EC = {};
 const ossl = (...args) => execFileSync('openssl', args, { stdio: ['ignore', 'pipe', 'pipe'] });
 /** A self-signed OpenSSL certificate + key with `newkey` (e.g. ['ec', '-pkeyopt', 'ec_paramgen_curve:P-384']). */
 function osslIdentity(tag, cn, newkey, days = '30') {
-  ossl('req', '-x509', '-newkey', ...newkey, '-nodes', '-keyout', file(`${tag}.key`), '-out', file(`${tag}.crt`), '-subj', `/CN=${cn}/O=Inkvero Test`, '-days', days);
-  ossl('pkcs12', '-export', '-inkey', file(`${tag}.key`), '-in', file(`${tag}.crt`), '-out', file(`${tag}.p12`), '-passout', `pass:${tag}-pw`);
-  return new Uint8Array(readFileSync(file(`${tag}.p12`)));
+  return osslTry(`${tag} identity`, () => {
+    ossl('req', '-x509', '-newkey', ...newkey, '-nodes', '-keyout', file(`${tag}.key`), '-out', file(`${tag}.crt`), '-subj', `/CN=${cn}/O=Inkvero Test`, '-days', days);
+    ossl('pkcs12', '-export', '-inkey', file(`${tag}.key`), '-in', file(`${tag}.crt`), '-out', file(`${tag}.p12`), '-passout', `pass:${tag}-pw`);
+    return new Uint8Array(readFileSync(file(`${tag}.p12`)));
+  });
+}
+/** Run a fixture-making step with openssl; null (and a SKIP line naming the openssl version) when this openssl
+ *  cannot do it, so the checks that need the fixture are skipped instead of failing. */
+function osslTry(what, fn) {
+  try { return fn(); } catch (e) {
+    const why = String(e?.stderr ?? e?.message ?? e).trim().split('\n')[0];
+    console.log(`SKIP  checks that need the ${what} (${opensslVersion} could not make it: ${why})`);
+    return null;
+  }
 }
 if (haveOpenssl) {
   for (const c of ['P-256', 'P-384', 'P-521']) EC[c] = osslIdentity(`ec-${c}`, `EC ${c} Signer`, ['ec', '-pkeyopt', `ec_paramgen_curve:${c}`]);
   // chain: P-384 root -> P-256 signer, the root's certificate in the file too
-  osslIdentity('ecroot', 'EC Test Root', ['ec', '-pkeyopt', 'ec_paramgen_curve:P-384'], '365');
-  ossl('req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', file('ecleaf.key'), '-out', file('ecleaf.csr'), '-subj', '/CN=EC Leaf/O=Inkvero Test');
-  ossl('x509', '-req', '-in', file('ecleaf.csr'), '-CA', file('ecroot.crt'), '-CAkey', file('ecroot.key'), '-out', file('ecleaf.crt'), '-days', '30');
-  ossl('pkcs12', '-export', '-inkey', file('ecleaf.key'), '-in', file('ecleaf.crt'), '-certfile', file('ecroot.crt'), '-out', file('ecchain.p12'), '-passout', 'pass:ecchain-pw');
-  EC.chain = new Uint8Array(readFileSync(file('ecchain.p12')));
+  EC.chain = osslIdentity('ecroot', 'EC Test Root', ['ec', '-pkeyopt', 'ec_paramgen_curve:P-384'], '365') && osslTry('EC chain identity', () => {
+    ossl('req', '-new', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', file('ecleaf.key'), '-out', file('ecleaf.csr'), '-subj', '/CN=EC Leaf/O=Inkvero Test');
+    ossl('x509', '-req', '-in', file('ecleaf.csr'), '-CA', file('ecroot.crt'), '-CAkey', file('ecroot.key'), '-CAcreateserial', '-CAserial', file('ecroot.srl'), '-out', file('ecleaf.crt'), '-days', '30');
+    ossl('pkcs12', '-export', '-inkey', file('ecleaf.key'), '-in', file('ecleaf.crt'), '-certfile', file('ecroot.crt'), '-out', file('ecchain.p12'), '-passout', 'pass:ecchain-pw');
+    return new Uint8Array(readFileSync(file('ecchain.p12')));
+  });
   EC.ed = osslIdentity('ed', 'Ed Signer', ['ed25519']);
   EC.bp = osslIdentity('bp', 'Brainpool Signer', ['ec', '-pkeyopt', 'ec_paramgen_curve:brainpoolP256r1']);
   EC.pss = osslIdentity('pss', 'PSS Signer', ['rsa-pss', '-pkeyopt', 'rsa_keygen_bits:2048']);
   EC.rsa = osslIdentity('rsa', 'RSA Signer', ['rsa:2048']);
 
   for (const [c, bits] of [['P-256', 256], ['P-384', 384], ['P-521', 521]]) {
+    if (!EC[c]) continue;
     const i = await S.inspectCertificate(EC[c], `ec-${c}-pw`).then((x) => x, (err) => ({ err: err.message }));
     ok(i.cn === `EC ${c} Signer` && i.keyType === `ECDSA ${c}` && i.bits === bits && i.issuer === i.subject, `inspect EC ${c}: CN, key type, self-signed`, JSON.stringify(i));
   }
-  const ci = await S.inspectCertificate(EC.chain, 'ecchain-pw').then((x) => x, (err) => ({ err: err.message }));
-  ok(ci.cn === 'EC Leaf' && /EC Test Root/.test(ci.issuer) && ci.chain === 1 && ci.keyType === 'ECDSA P-256', 'inspect EC chain: the signer is the leaf (picked by its key), the root counted', JSON.stringify(ci));
+  const ci = EC.chain && await S.inspectCertificate(EC.chain, 'ecchain-pw').then((x) => x, (err) => ({ err: err.message }));
+  if (ci) ok(ci.cn === 'EC Leaf' && /EC Test Root/.test(ci.issuer) && ci.chain === 1 && ci.keyType === 'ECDSA P-256', 'inspect EC chain: the signer is the leaf (picked by its key), the root counted', JSON.stringify(ci));
   for (const [k, tag, name] of [['ed', 'ed', 'Ed25519'], ['bp', 'bp', 'EC brainpoolP256r1'], ['pss', 'pss', 'RSA-PSS']]) {
+    if (!EC[k]) continue;
     let msg = '';
     try { await S.signPdf(SIMPLE, EC[k], `${tag}-pw`); } catch (e) { msg = e instanceof S.SignError && e.kind === 'keytype' ? e.message : `other: ${e.message}`; }
     ok(msg.includes(`(${name})`) && /P-256, P-384 and P-521/.test(msg), `${name} key: refused (keytype), the message names the type`, msg);
@@ -356,7 +374,9 @@ function cmsOf(b) {
   return der.subarray(0, len);
 }
 const OIDS = { 'P-256': ['ecdsa-with-SHA256', 'sha256'], 'P-384': ['ecdsa-with-SHA384', 'sha384'], 'P-521': ['ecdsa-with-SHA512', 'sha512'] };
-if (haveOpenssl) {
+// the EC identities made with openssl above (all four, or the section is skipped with the SKIP lines printed there)
+const haveEc = haveOpenssl && !!(EC['P-256'] && EC['P-384'] && EC['P-521'] && EC.chain);
+if (haveEc) {
   for (const c of ['P-256', 'P-384', 'P-521']) {
     const b = await signAndCheck(`ec${c}`, c === 'P-384' && ARTICLE ? ARTICLE : SIMPLE, EC[c], `ec-${c}-pw`, c === 'P-521' ? { appearance: { page: 0, rect: [200, 20, 380, 80], rotate: 0 }, reason: 'EC' } : {});
     const asn = spawnSync('openssl', ['asn1parse', '-inform', 'DER'], { input: cmsOf(b), encoding: 'utf8' }).stdout;
@@ -423,7 +443,10 @@ async function externalSign(tag, input, crt, key, extra = [], prep = {}) {
   const { b, lt, gt } = await prepared(input, prep);
   writeFileSync(file(`${tag}.content`), Buffer.concat([Buffer.from(b.subarray(0, lt)), Buffer.from(b.subarray(gt + 1))]));
   const r = spawnSync('openssl', ['cms', '-sign', '-binary', '-in', file(`${tag}.content`), '-signer', crt, '-inkey', key, '-outform', 'DER', '-nosmimecap', '-out', file(`${tag}.p7s`), ...extra], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(`openssl cms -sign (${tag}): ${r.stderr}`);
+  if (r.status !== 0) {
+    console.log(`SKIP  checks that need the ${tag} fixture (${opensslVersion}: cms -sign failed: ${String(r.stderr).trim().split('\n')[0]})`);
+    return null;
+  }
   const der = readFileSync(file(`${tag}.p7s`));
   b.set(bytesOf(der.toString('hex')), lt + 1);
   return { bytes: b, cmsLen: der.length, lt };
@@ -443,7 +466,9 @@ if (haveOpenssl) {
     ['x-rsa', 'rsa', ['-md', 'sha256'], /SHA-256 with RSA\)/],
   ];
   for (const [tag, id, extra, want] of cases) {
-    const { bytes, cmsLen, lt } = await externalSign(tag, SIMPLE, file(`${id}.crt`), file(`${id}.key`), extra);
+    const signed = existsSync(file(`${id}.key`)) ? await externalSign(tag, SIMPLE, file(`${id}.crt`), file(`${id}.key`), extra) : null;
+    if (!signed) continue;
+    const { bytes, cmsLen, lt } = signed;
     const f = file(`${tag}.pdf`, bytes);
     const [r] = await S.checkSignatures(bytes);
     ok(r?.state === 'valid' && r.whole && want.test(r.detail), `${tag}: own checker: valid`, r?.detail);
@@ -466,7 +491,9 @@ if (haveOpenssl) {
     ['x-brainpool', 'bp', ['-md', 'sha256'], /brainpoolP256r1/],
     ['x-pss-mgf', 'rsa', ['-md', 'sha256', '-keyopt', 'rsa_padding_mode:pss', '-keyopt', 'rsa_mgf1_md:sha512'], /different hash for MGF1/],
   ]) {
-    const { bytes } = await externalSign(tag, SIMPLE, file(`${id}.crt`), file(`${id}.key`), extra);
+    const signed = EC[id] ? await externalSign(tag, SIMPLE, file(`${id}.crt`), file(`${id}.key`), extra) : null;
+    if (!signed) { if (!EC[id]) console.log(`SKIP  ${tag}: no ${id} identity`); continue; }
+    const { bytes } = signed;
     const [r] = await S.checkSignatures(bytes);
     ok(r?.state === 'unknown' && want.test(r.detail) && /digest matches/.test(r.detail), `${tag}: cannot be checked here, says which`, r?.detail);
     const t = bytes.slice();
@@ -480,9 +507,9 @@ if (haveOpenssl) {
   }
 
   // ---- the certificate at signing time ----
-  const sNo = await externalSign('x-nodate', SIMPLE, file('ec-P-256.crt'), file('ec-P-256.key'), ['-noattr'], { date: false });
-  const [rn] = await S.checkSignatures(sNo.bytes);
-  ok(rn.cert && rn.cert.atSigning === null && rn.cert.selfSigned && /no signing time/.test(S.certNote(rn.cert)), 'no signing time anywhere: said so', rn.cert && S.certNote(rn.cert));
+  const sNo = EC['P-256'] ? await externalSign('x-nodate', SIMPLE, file('ec-P-256.crt'), file('ec-P-256.key'), ['-noattr'], { date: false }) : null;
+  const [rn] = sNo ? await S.checkSignatures(sNo.bytes) : [null];
+  if (rn) ok(rn.cert && rn.cert.atSigning === null && rn.cert.selfSigned && /no signing time/.test(S.certNote(rn.cert)), 'no signing time anywhere: said so', rn.cert && S.certNote(rn.cert));
 }
 {
   const [rs] = await S.checkSignatures(signedSimple);
@@ -496,7 +523,7 @@ if (haveOpenssl) {
   const early = await S.signPdf(SIMPLE, P12_SELF, 'secret', { date: new Date(Date.now() - 10 * DAY) });
   const [ry] = await S.checkSignatures(early.bytes);
   ok(ry.state === 'valid' && ry.cert?.atSigning === 'notYet' && /NOT YET VALID/.test(S.certNote(ry.cert)), 'cert: signing time before the certificate\'s start: not yet valid', S.certNote(ry.cert));
-  if (haveOpenssl) {
+  if (haveEc) {
     const [rl] = await S.checkSignatures(new Uint8Array(readFileSync(file('ecchain-signed.pdf'))));
     ok(rl.cert && !rl.cert.selfSigned && rl.cert.issuer === 'EC Test Root' && rl.cert.atSigning === 'inside', 'cert: EC chain signer, issuer named, inside', JSON.stringify(rl.cert));
   }

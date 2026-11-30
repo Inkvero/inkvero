@@ -324,8 +324,11 @@ async function imageFixture() {
 }
 
 // ---- 4. JPEG ---------------------------------------------------------------------------------------------------
-{
-  const jpg = (await import('node:zlib')).gunzipSync(readFileSync('/usr/share/cups/ipptool/color.jpg')); // a gzipped JPEG
+// a 160 x 120 colour gradient, encoded by libjpeg's cjpeg
+if (needs('jpeg checks (JPEG fixture made with cjpeg)', { tools: ['cjpeg'] })) {
+  const W = 160, H = 120, ppm = Buffer.alloc(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) ppm.set([Math.round(255 * x / W), Math.round(255 * y / H), 128], (y * W + x) * 3);
+  const jpg = execFileSync('cjpeg', ['-quality', '85'], { input: Buffer.concat([Buffer.from(`P6\n${W} ${H}\n255\n`), ppm]) });
   const d = await PDFDocument.create();
   const img = await d.embedJpg(jpg);
   const p = d.addPage([612, 792]);
@@ -669,7 +672,10 @@ async function numbersOf(bytes, index, tj = false) {
     sh('pdftoppm', ['-r', '144', '-f', '1', '-l', '1', '-x', '0', '-y', String(Math.round((792 - y - 16) * 2)), '-W', '1224', '-H', '48', '-singlefile', file, base]);
     return readFileSync(base + '.ppm');
   };
-  for (const [label, file] of [['TrueType', ttf], ['CFF', readFileSync('/System/Library/Fonts/Supplemental/STIXGeneral.otf')]]) {
+  // a CFF (OpenType) font of the system, when there is one: no freely redistributable CFF font is in the dependencies
+  const cff = ['/System/Library/Fonts/Supplemental/STIXGeneral.otf', '/usr/share/fonts/opentype/stix/STIXGeneral-Regular.otf'].find((f) => existsSync(f));
+  if (!cff) console.log('SKIP  fonts (CFF): emptying CFF charstrings (missing: a system CFF font such as STIXGeneral.otf)');
+  for (const [label, file] of [['TrueType', ttf], ...(cff ? [['CFF', readFileSync(cff)]] : [])]) {
     const src = await make(file);
     const inF = save(`font-${label}-in.pdf`, src);
     const g = await glyphsOf(src, 0);
