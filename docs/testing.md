@@ -1,0 +1,89 @@
+# Testing
+
+```sh
+npm test                               # everything (scripts/run-tests.mjs)
+node scripts/run-tests.mjs export crypt   # only test-export.mjs and test-crypt.mjs
+node scripts/run-tests.mjs --no-smoke  # skip the component smoke tests
+node scripts/run-tests.mjs --verbose   # show every script's full output
+npm run test:smoke                     # only the component smoke tests (vitest in each package)
+npm run check:bundle                   # after npm run build:packages: checks the built packages
+```
+
+Node `^22.22.2 || ^24.15.0 || >=26` is required (`.nvmrc` pins 26).
+
+## What `npm test` runs
+
+`scripts/run-tests.mjs` runs, in order:
+
+1. **Every Node test script**, `scripts/test-*.mjs`, one per area. They load the real source modules with Node's built-in TypeScript type stripping and a small resolve hook that stands in for the bundler, so no build step is needed. Each prints its checks and a summary line.
+2. **CSS scope**: every rule of both packages' stylesheets must be scoped under the component's root class (`.inkvero.inkvero-viewer` or `.inkvero.inkvero-editor`), so nothing leaks into the host page.
+3. **copy-assets**: the `inkvero-copy-assets` script ships in both packages and the two copies must be identical.
+4. **Smoke tests**: `vitest run` in `packages/pdf-viewer` and `packages/pdf-editor` (`test/smoke.test.tsx`, React Testing Library on jsdom): the components mount, take their props and expose their handles.
+
+It prints one line per suite, with its passed, failed and skipped checks and its time:
+
+```
+test-export.mjs            ok    515 passed, 1 skipped  (18.8 s)
+test-redact.mjs            ok    127 passed  (3.0 s)
+```
+
+and ends with one summary line: how many test scripts ran and passed, how many other suites (CSS scope, copy-assets, smoke tests) ran, the total of checks passed, how many groups of checks were skipped for a missing tool or file, and either `no failures` or `N suite(s) FAILED:` followed by their names. The failing checks are printed under the suite's line, and with `--verbose` or in CI the `SKIP` lines are printed too. The exit code is non-zero when any suite fails.
+
+`npm run check:bundle` is separate because it needs built packages (`npm run build:packages`): it checks that the viewer's `dist/` imports nothing but `react`, `react/jsx-runtime` and `pdfjs-dist` and contains no editor code, that neither package imports the private `@inkvero/core` at run time, and prints the size of both packages (raw and gzip).
+
+## Optional tools and files
+
+Several scripts compare Inkvero's output with independent tools, or use real-world PDFs. **When something is missing, the checks that need it are skipped, never failed**: the script prints a `SKIP` line naming what is missing (`SKIP  redaction checks (missing: pdfimages)`) and the runner counts it under "skipped".
+
+| Tool or file | Used for | Install |
+| --- | --- | --- |
+| [Poppler](https://poppler.freedesktop.org): `pdftoppm`, `pdftotext`, `pdfimages`, `pdffonts`, `pdfinfo`, `pdfdetach`, `pdfsig` | Rendering saved files, extracting their text, images, fonts and attachments, verifying signatures with a second implementation | `brew install poppler` / `apt-get install poppler-utils` |
+| OpenSSL | Making test certificates and verifying the signature blobs | Usually preinstalled |
+| libjpeg tools (`cjpeg`, `djpeg`) | Standing in for the browser's JPEG encoder and decoder in the reduced-size tests | `brew install jpeg` / `apt-get install libjpeg-turbo-progs` |
+| `unzip` | Checking the ZIP files Split and Export as images write | Usually preinstalled |
+| The GNU Bash manuals in `/usr/share/doc/bash/` (`article.pdf`, `bashref.pdf`, `builtins.pdf`, `rose94.pdf`, …) | Real-world fonts that generated fixtures do not have: Type 1C subsets, TeX fonts without space glyphs, text inside form XObjects | Ship with macOS. Set `INKVERO_BASH_DOC` to use another folder (or an empty one, to try the skips). Not redistributed here. |
+| git | A few checks compare a module with its committed version | Skipped in a checkout without commits |
+
+Tools are looked up on `PATH` (`scripts/lib/tools.mjs`). CI installs Poppler, the libjpeg tools and `unzip` on Ubuntu, so only the checks that need the Bash manuals are skipped there. Before changing the export, rewrite, redaction, compression or signing engines, run the suite on a machine that has everything (macOS with Poppler and libjpeg from Homebrew).
+
+## What each script covers
+
+| Script | Covers | Optional |
+| --- | --- | --- |
+| `test-export` | The export engine: objects, fonts, forms, links, rotation and crop, outline | Bash manuals, git |
+| `test-rewrite` | *Rewrite text* replace and the content-stream reader, on real-world files and generated form, Type 3 and vertical-text fixtures; the file does not grow | Poppler (whole script), Bash manuals |
+| `test-reflow` | *Edit text* lift, the *Cover* rewrap and push-down | Bash manuals, git |
+| `test-replace-geom` | Search and Cover boxes on deskewed pages | |
+| `test-formsearch` | Find and replace in form field values | |
+| `test-redact` | Redaction: text, images, paths, annotations, fields, font cleaning, the raster fallback, document cleaning, the app side | Poppler (whole script), Bash manuals |
+| `test-crypt` | Password security: the primitives, every revision on committed fixtures, AES-256 writing | Poppler, Bash manuals |
+| `test-sign` | Digital signatures: RSA and EC signing, checking, tamper detection, stale signatures | Poppler (`pdfsig`), OpenSSL, Bash manuals |
+| `test-signature` | The signature picture helper: pixels, strokes, faces, background removal, the saved list | |
+| `test-geom` | Deskew geometry: matrices, `skewPages`, grow | |
+| `test-deskew` | Skew detection on generated scans | Poppler and Bash manuals (whole script) |
+| `test-ocr` | The OCR text layer geometry, and a real recognition run with the bundled engine (`--no-tesseract` skips it) | Poppler, Bash manuals |
+| `test-annots` | Existing annotations: placement, conversion, hiding in PDF.js, export | |
+| `test-comments` | The comments panel list | |
+| `test-forms` | Tab order, calculated fields, a form's own calculations and formats, the caret annotation | |
+| `test-decor` | Headers, footers, page numbers and watermark: layout, state, export | |
+| `test-outline` | Bookmark tree operations | |
+| `test-files` | Images to pages, pages to images, split, ZIP | Poppler and `unzip` (whole script) |
+| `test-compress` | Reduced-size download | Poppler and libjpeg tools (whole script), Bash manuals |
+| `test-ranges` | Page-range parsing for Extract and Split | |
+| `test-select` | Multiple selection: group move, align, distribute, resize, restyle | |
+| `test-textline` | The line a triple-click selects | Bash manuals |
+| `test-autosave` | Recovery copies: helpers, several tabs over an in-memory IndexedDB | |
+| `test-touch` | Pinch maths, tap / double-tap / long-press, hit sizes | |
+| `test-viewer` | The viewer's document logic: loading with and without a password, page sizes, search matches and boxes, bookmarks, comments with replies, links | |
+
+Test outputs (rendered pages, saved PDFs) go to `node_modules/.tmp/`, so they never end up in a commit.
+
+## Fixtures
+
+- Most fixtures are generated by the tests themselves with pdf-lib, or by helper scripts in `scripts/` (for example `make-skewed.mjs` for tilted scans).
+- Small committed fixtures live in `scripts/fixtures/`. Only add files you made yourself, or files whose licence allows redistribution, and say where they come from in the pull request.
+- Do not commit third-party PDFs (manuals, forms from other products, real documents). If a test needs such a file, read it from where it is installed and skip when it is missing (`needs()` in `scripts/lib/tools.mjs`).
+
+## Checking in a browser
+
+Beyond the smoke tests, the UI (pointer handling, rendering, dialogs) has no automated browser tests yet. Before opening a pull request that changes it, run `npm run dev` and check the change by hand in the development app. In the pull request, say which browser you used; checks in Safari and Firefox are especially welcome, since the project is verified in Chrome only so far.
