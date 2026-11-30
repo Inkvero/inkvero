@@ -21,7 +21,7 @@
     "test:smoke": "npm test --workspaces --if-present",
     "check:bundle": "node scripts/check-bundles.mjs",
     "version-packages": "changeset version && npm install --package-lock-only --no-audit --no-fund",
-    "release": "npm run build && changeset publish"
+    "test:release": "node --test \"scripts/*.test.mjs\""
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",

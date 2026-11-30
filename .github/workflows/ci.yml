@@ -75,3 +75,49 @@ jobs:
         run: |
           npm pack --dry-run -w @inkvero/pdf-viewer
           npm pack --dry-run -w @inkvero/pdf-editor
+
+  # Shows what merging would release, and dry-runs the publish of both packages.
+  release:
+    name: Release dry run
+    runs-on: ubuntu-latest
+    steps:
+      # On a pull_request, HEAD is the test merge commit and HEAD~1 is the
+      # base branch tip, so the release check below previews what merging
+      # this pull request would do.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      - name: Release script unit tests
+        run: npm run test:release
+
+      - name: Release preview (what merging this would publish)
+        run: |
+          node scripts/release-check.mjs --package packages/pdf-viewer
+          node scripts/release-check.mjs --package packages/pdf-editor
+
+      - run: npm run build:packages
+
+      - name: npm publish --dry-run
+        run: |
+          for dir in packages/pdf-viewer packages/pdf-editor; do
+            name="$(node -p "require('./$dir/package.json').name")"
+            version="$(node -p "require('./$dir/package.json').version")"
+            tag=latest
+            case "$version" in *-*) tag=next ;; esac
+            if npm view "$name@$version" version >/dev/null 2>&1; then
+              # npm refuses even a dry run over a version that is already on
+              # npm, so dry-run a throwaway prerelease of it instead (this
+              # checkout is discarded after the job).
+              (cd "$dir" && npm version prerelease --preid dryrun --no-git-tag-version --ignore-scripts --workspaces-update=false)
+              tag=next
+            fi
+            npm publish "./$dir" --dry-run --tag "$tag"
+          done
