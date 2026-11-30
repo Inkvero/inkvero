@@ -75,7 +75,7 @@ jobs:
 
       - name: Version pull request or publish
         if: steps.guard.outputs.enabled == 'true'
-        uses: changesets/action@v1
+        uses: changesets/action@v2
         with:
           version: npm run version-packages
           # npm run release = changeset publish; the packages were built above.
