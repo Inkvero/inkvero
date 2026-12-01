@@ -17,7 +17,7 @@ import type { Color, PDFWidgetAnnotation } from 'pdf-lib';
 import type { PDFPageProxy } from 'pdfjs-dist';
 import { fullSize, getPage, growOf, makeViewport, skewOf, sources, userSkew, viewSize } from './pdf';
 import { getState } from './store';
-import { fontKey, scanFonts } from './pdftext';
+import { fontKey, scanFonts, writeWidths } from './pdftext';
 import type { FontInfo } from './pdftext';
 import { apply, arrowHead, GLYPHS, GLYPH_STROKE, invert, localSize, mul } from './geom';
 import type { Mat } from './geom';
@@ -419,6 +419,12 @@ async function drawObj(ctx: Ctx, page: PDFPage, o: Obj, inv: Mat, pageRot: numbe
       }
       const color = hexColor(o.color);
       begin(); push(...localOps(o));
+      if (df && runs.some((line) => line.some((r) => r.face === null))) {
+        // letters the source document never drew in this font: its /Widths must give them their width first
+        const dict = page.node.Resources()?.lookupMaybe(PDFName.of('Font'), PDFDict)?.lookupMaybe(df.name, PDFDict);
+        const used = runs.flat().filter((r) => r.face === null).flatMap((r) => Array.from(r.text)).map((ch) => df.info.glyphs.get(ch)).filter((g) => !!g);
+        if (dict) writeWidths(dict, used);
+      }
       runs.forEach((line, i) => {
         const y = baselineAt(o, i, asc);
         let x = 0; // each run starts where the one before ends, by its advance in its own font

@@ -11,8 +11,8 @@
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef } from 'pdf-lib';
 import { addSource, sources } from './pdf';
 import { checkpoint, getState, setDoc, setUI } from './store';
-import { analyzePage, pjShowsDeep, scanFonts } from './pdftext';
-import type { FontInfo, GlyphItem, NumItem, Show, ShowItem, Unit } from './pdftext';
+import { analyzePage, pjShowsDeep, scanFonts, writeWidths } from './pdftext';
+import type { FontInfo, GlyphInfo, GlyphItem, NumItem, Show, ShowItem, Unit } from './pdftext';
 import { findMatches } from './replace';
 import type { FindOptions, ReplaceResult } from './replace';
 import type { PageRec } from './types';
@@ -152,9 +152,11 @@ function rewriteStream(shows: Show[], content: Uint8Array, fonts: Map<string, Fo
       const extra = (A.Tc - shows[major].Tc) * 1000 / A.size;
       const R: ShowItem[] = [];
       const missing: string[] = [];
+      const used: GlyphInfo[] = [];
       for (const ch of replacement) {
         const gi = inv?.glyphs.get(ch);
         if (gi) {
+          used.push(gi);
           const sp = gi.code.length === 1 && gi.code[0] === 32;
           R.push({ g: true, code: gi.code, u: ch, w: gi.width, fontChar: gi.fontChar, adv: (gi.width / 1000 * A.size + A.Tc + (sp ? A.Tw : 0)) * A.Th });
           if (Math.abs(extra) > 0.01) R.push({ g: false, v: extra, adv: -extra * unit });
@@ -162,6 +164,7 @@ function rewriteStream(shows: Show[], content: Uint8Array, fonts: Map<string, Fo
         else missing.push(ch);
       }
       if (missing.length || !inv) { t.skip.glyph++; missing.forEach((c) => t.missing.add(c)); continue; }
+      writeWidths(A.font, used); // letters the document never drew: /Widths must give them their width
       const m0 = itemStart(opA, ia);
       const m1 = itemStart(opB, ib) + shows[opB].items[ib].adv * geo[opB].scale;
       const advR = R.reduce((a, it) => a + it.adv, 0) * gA.scale;

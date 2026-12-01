@@ -21,6 +21,10 @@ export interface GlyphInfo {
   code: number[];   // the bytes that select this glyph in a string operand for this font
   width: number;    // advance in 1/1000 text-space units (pdf.js glyph.width)
   fontChar: string; // the character pdf.js maps it to inside its loaded web font
+  /** The font's /Widths gives this code 0 although the letter has a width (`width`, from the standard metrics):
+   *  the 0 only stands for a code the document never draws. Whoever draws the glyph with this font must first
+   *  write `width` into /Widths (writeWidths), as viewers advance a non-embedded font by /Widths. */
+  fixWidth?: boolean;
 }
 export interface FontInfo {
   src: number;                     // index into `sources`
@@ -296,6 +300,7 @@ export interface Show {
   items: ShowItem[];               // glyphs and TJ numbers in order; adv = advance in text space (Th applied)
   css: string;                     // pdf.js loadedName
   res: string | null;              // font resource name (null: font came from an ExtGState)
+  font: PDFDict;                   // the font dictionary the operator draws with
   fontAt: string[];                // XObject names (from the page) of the stream whose Tf selected the font
   meta: FontMeta;
   size: number; Tc: number; Tw: number; Th: number;
@@ -530,7 +535,7 @@ function interpret(unit: Unit, resources: PDFDict | undefined, gs0: GS, all: Uni
         if (gi !== G.length) { fail('pdf.js reports more glyphs than the operator shows'); return; }
         const total = items.reduce((a, it) => a + it.adv, 0);
         shows.push({
-          b0, b1: t.e, op: op as Show['op'], aw, ac, items, css: pjs.css, res: gs.res, fontAt: gs.fontAt, meta,
+          b0, b1: t.e, op: op as Show['op'], aw, ac, items, css: pjs.css, res: gs.res, font: gs.font, fontAt: gs.fontAt, meta,
           size: gs.Tfs, Tc: gs.Tc, Tw: gs.Tw, Th: gs.Th, rise: gs.rise, M: mul(Tm, gs.ctm), Tm, Tlm, carried: !moved, total,
         });
         Tm = mul([1, 0, 0, 1, total, 0], Tm);
@@ -606,6 +611,15 @@ async function doScan(src: number): Promise<Map<string, FontInfo>> {
   const codeLen = new Map<string, number | null>(); // composite css -> consistent code length (null: varies)
   const extra: PjShow[] = [];                        // text we could not pair with the content (forms, failed pages)
   const add = (fi: FontInfo, u: string, info: GlyphInfo) => { if (u && !fi.glyphs.has(u)) fi.glyphs.set(u, info); };
+  // Single-byte codes each font (by content key) draws, whatever Unicode they map to (or none).
+  const drawn = new Map<string, Set<number>>();
+  const drew = (css: string, code: number[]) => {
+    const k = keyOf.get(css);
+    if (k === undefined || code.length !== 1) return;
+    let set = drawn.get(k);
+    if (!set) drawn.set(k, (set = new Set()));
+    set.add(code[0]);
+  };
   for (let i = 0; i < sources[src].pdf.numPages; i++) {
     const a = await analyzePage(lib, src, i);
     for (const u of a.units) {
@@ -622,6 +636,7 @@ async function doScan(src: number): Promise<Map<string, FontInfo>> {
         for (const it of s.items) {
           if (!it.g) continue;
           add(fi, it.u, { code: it.code, width: it.w, fontChar: it.fontChar });
+          drew(s.css, it.code);
           if (s.meta.kind === 'composite') {
             const L = codeLen.get(s.css);
             codeLen.set(s.css, L === undefined || L === it.code.length ? it.code.length : null);
@@ -639,21 +654,27 @@ async function doScan(src: number): Promise<Map<string, FontInfo>> {
       const code: number[] = [];
       for (let j = L - 1; j >= 0; j--) code.push(Math.floor(g.originalCharCode / 256 ** j) % 256);
       add(fi, g.unicode, { code, width: g.width, fontChar: g.fontChar });
+      drew(s.css, code);
     }
-  }
-  // A non-embedded standard font draws every letter of its encoding, not only the ones the document shows.
-  for (const fi of fonts.values()) {
-    try { await addEncodingGlyphs(lib, src, fi); } catch { /* keep the glyphs seen */ }
   }
   // Interchangeable font objects (same dictionary, same font program — e.g. one copy per page) share glyphs.
   const groups = new Map<string, FontInfo[]>();
   for (const [css, fi] of fonts) { const k = keyOf.get(css)!; groups.set(k, [...(groups.get(k) ?? []), fi]); }
-  for (const list of groups.values()) {
-    if (list.length < 2) continue;
-    const union = new Map<string, GlyphInfo>();
-    for (const fi of list) for (const [u, g] of fi.glyphs) if (!union.has(u)) union.set(u, g);
-    for (const fi of list) for (const [u, g] of union) if (!fi.glyphs.has(u)) fi.glyphs.set(u, g);
+  const share = () => {
+    for (const list of groups.values()) {
+      if (list.length < 2) continue;
+      const union = new Map<string, GlyphInfo>();
+      for (const fi of list) for (const [u, g] of fi.glyphs) if (!union.has(u)) union.set(u, g);
+      for (const fi of list) for (const [u, g] of union) if (!fi.glyphs.has(u)) fi.glyphs.set(u, g);
+    }
+  };
+  // First the glyphs drawn anywhere with any copy of a font, so that what follows knows every code it draws.
+  share();
+  // A non-embedded standard font draws every letter of its encoding, not only the ones the document shows.
+  for (const fi of fonts.values()) {
+    try { await addEncodingGlyphs(lib, src, fi, drawn.get(keyOf.get(fi.css)!) ?? new Set()); } catch { /* keep the glyphs seen */ }
   }
+  share();
   return fonts;
 }
 
@@ -703,8 +724,16 @@ interface PjFont { toFontChar?: Map<number, number>; differences?: Map<number, s
 /** For a simple font that is not embedded, whose BaseFont is a standard text font and whose encoding is a
  *  standard one (with /Differences applied): add every letter its 256 codes can show, with the code, the width
  *  (pdf.js's, which come from /Widths or the standard metrics; else the standard metrics) and the character
- *  pdf.js's own web font for it draws the glyph with. */
-async function addEncodingGlyphs(lib: PDFDocument, src: number, fi: FontInfo): Promise<void> {
+ *  pdf.js's own web font for it draws the glyph with.
+ *
+ *  Only letters the document never draws in this font get here (the glyphs drawn are already in the table).
+ *  Some writers (Word, for one) put 0 in /Widths for every such unused code: that 0 is no width of the letter,
+ *  so the letter gets its standard width and `fixWidth` (it is drawn only after /Widths is corrected). A 0 the
+ *  standard metrics agree with is a real width, and so is a 0 of a code the document draws under another
+ *  Unicode (/ToUnicode): that letter counts as missing. A code outside FirstChar..LastChar, or past the end of a
+ *  short /Widths, would be drawn with /MissingWidth or 0, which is no width of the letter either: such codes stay
+ *  out (the letter counts as missing). */
+async function addEncodingGlyphs(lib: PDFDocument, src: number, fi: FontInfo, drawn: Set<number>): Promise<void> {
   const dict = fontDictAt(lib, fi.at);
   if (!dict) return;
   const nm = (d: PDFDict | undefined, k: string) => { const v = d?.lookup(PDFName.of(k)); return v instanceof PDFName ? v.decodeText() : undefined; };
@@ -726,6 +755,8 @@ async function addEncodingGlyphs(lib: PDFDocument, src: number, fi: FontInfo): P
   // With /Widths, a code outside FirstChar..LastChar has no width of its own: leave such codes out.
   const num = (k: string) => { const v = dict.lookup(PDFName.of(k)); return v instanceof PDFNumber ? v.asNumber() : undefined; };
   const hasW = !!dict.get(PDFName.of('Widths')), first = num('FirstChar') ?? 0, last = num('LastChar') ?? 255;
+  const W = dict.lookup(PDFName.of('Widths'));
+  const fileWidth = (code: number) => { const v = W instanceof PDFArray ? W.lookup(code - first) : undefined; return v instanceof PDFNumber ? v.asNumber() : undefined; };
   const diff = f.differences;
   for (let code = 0; code < 256; code++) {
     const name = (diff instanceof Map ? diff.get(code) : diff?.[code]) || f.defaultEncoding[code];
@@ -733,8 +764,45 @@ async function addEncodingGlyphs(lib: PDFDocument, src: number, fi: FontInfo): P
     const u = glyphUnicode(name);
     const fc = f.toFontChar.get(code);
     if (!u || fc === undefined || fi.glyphs.has(u) || (/\s/.test(u) && u !== ' ')) continue;
-    const width = f.widths?.[code] ?? afm.getWidthOfGlyph(name);
+    const std = afm.getWidthOfGlyph(name);
+    // /Widths too short for the code: viewers draw it with 0 or /MissingWidth, no width of the letter
+    if (hasW && fileWidth(code) === undefined) continue;
+    // A code the document draws (under whatever Unicode its /ToUnicode gives) keeps its 0: that is a real
+    // width, and correcting it would move the text already there. Offered as another letter it is missing.
+    if (hasW && fileWidth(code) === 0 && drawn.has(code)) continue;
+    if (hasW && fileWidth(code) === 0) {
+      // the placeholder 0 of an unused code: the standard width or nothing (never a guess)
+      if (typeof std !== 'number') continue;
+      fi.glyphs.set(u, { code: [code], width: std, fontChar: String.fromCodePoint(fc), ...(std > 0 ? { fixWidth: true } : null) });
+      continue;
+    }
+    const width = f.widths?.[code] ?? std;
     if (typeof width !== 'number') continue;
     fi.glyphs.set(u, { code: [code], width, fontChar: String.fromCodePoint(fc) });
   }
+}
+
+/** Before drawing `glyphs` with the simple font `dict`: give every glyph marked `fixWidth` its width in the
+ *  font's /Widths, where it is 0 (a code the document never drew, so no text already there changes). The array
+ *  is replaced by a corrected copy (an indirect object), so a /Widths array other fonts may share stays as it is. */
+const ownWidths = new WeakSet<PDFArray>(); // corrected copies made here: belong to one font, edited in place
+export function writeWidths(dict: PDFDict, glyphs: Iterable<GlyphInfo>): void {
+  const W = dict.lookup(PDFName.of('Widths'));
+  const F = dict.lookup(PDFName.of('FirstChar'));
+  if (!(W instanceof PDFArray)) return;
+  const first = F instanceof PDFNumber ? F.asNumber() : 0;
+  let copy: PDFArray | null = ownWidths.has(W) ? W : null;
+  for (const g of glyphs) {
+    if (!g.fixWidth || g.code.length !== 1) continue;
+    const i = g.code[0] - first;
+    if (i < 0 || i >= W.size()) continue;
+    const v = (copy ?? W).lookup(i);
+    if (!(v instanceof PDFNumber) || v.asNumber() !== 0) continue;
+    if (!copy) {
+      copy = dict.context.obj([]);
+      for (let k = 0; k < W.size(); k++) copy.push(W.lookup(k) ?? PDFNumber.of(0));
+    }
+    copy.set(i, PDFNumber.of(g.width));
+  }
+  if (copy && copy !== W) { ownWidths.add(copy); dict.set(PDFName.of('Widths'), dict.context.register(copy)); }
 }
