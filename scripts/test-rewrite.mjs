@@ -40,7 +40,7 @@ registerHooks({
 // replace.ts (cover-mode finder, used for the skip floor) measures text on a canvas; widths are irrelevant here.
 globalThis.document = { createElement: () => ({ getContext: () => ({ measureText: () => ({ width: 0 }), font: '' }) }) };
 
-const { PDFDocument, StandardFonts, degrees, rgb, PDFName, PDFNumber, PDFString, PDFDict, PDFRawStream, decodePDFRawStream, pushGraphicsState, popGraphicsState, PDFOperator,
+const { PDFDocument, StandardFonts, degrees, rgb, PDFName, PDFNumber, PDFString, PDFDict, PDFRef, PDFRawStream, decodePDFRawStream, pushGraphicsState, popGraphicsState, PDFOperator,
   PDFTextField, PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup } = await import('pdf-lib');
 const pdf = await import('../packages/pdf-editor/src/pdf.ts');
 const store = await import('../packages/pdf-editor/src/store.ts');
@@ -623,16 +623,16 @@ if (want('zerowidths')) {
   const wordW = (face, s, size) => [...s].reduce((a, ch) => a + afmW(face, ch), 0) * size / 1000;
   /** A simple non-embedded font: /Widths has the standard width for the characters in `used` and 0 elsewhere,
    *  except `zero` (characters the document draws with width 0 on purpose). */
-  const zwFont = (d, { base, face, subtype = 'TrueType', used, first = 32, last = 255, missingWidth, zero = '' }) => {
+  const zwFont = (d, { base, face, subtype = 'TrueType', used, first = 32, last = 255, missingWidth, zero = '', count, encoding = 'WinAnsiEncoding', toUnicode, widths: wref }) => {
     const widths = [];
-    for (let c = first; c <= last; c++) {
+    for (let c = first; c <= (count ? first + count - 1 : last); c++) {
       const ch = String.fromCharCode(c);
       widths.push(c < 127 && used.includes(ch) && !zero.includes(ch) ? afmW(face, ch) : 0);
     }
     const fd = { Type: 'FontDescriptor', FontName: base.replace(/[ ,]/g, ''), Flags: 34, FontBBox: [-168, -218, 1000, 898], ItalicAngle: 0,
       Ascent: 891, Descent: -216, CapHeight: 662, StemV: 80, ...(missingWidth !== undefined ? { MissingWidth: missingWidth } : {}) };
     return d.context.register(d.context.obj({ Type: 'Font', Subtype: subtype, BaseFont: base, FirstChar: first, LastChar: last,
-      Widths: widths, Encoding: 'WinAnsiEncoding', FontDescriptor: d.context.register(d.context.obj(fd)) }));
+      Widths: wref ?? widths, Encoding: encoding, FontDescriptor: d.context.register(d.context.obj(fd)), ...(toUnicode ? { ToUnicode: toUnicode } : {}) }));
   };
   const zwDoc = async (pagesSpec) => {
     const d = await PDFDocument.create();
@@ -778,6 +778,104 @@ if (want('zerowidths')) {
     `${gq.replaced} ${JSON.stringify(gqG.map((g) => [g.unicode, g.width]))}`);
   ok(await widthIn(gqOut, 'F1', 81) === 0, 'zerowidths-genuine: /Widths of the drawn zero-width code unchanged');
   if (gq.replaced) store.undo();
+
+  /** Poppler's word boxes on page `p`: "word@xMin-xMax" for each word. */
+  const wordBoxes = (bytes, tag, p = 1) => {
+    const f = path.join(OUT, tag + '.pdf');
+    writeFileSync(f, bytes);
+    const x = sh('pdftotext', ['-f', String(p), '-l', String(p), '-bbox', f, '-']);
+    return [...x.matchAll(/<word xMin="([\d.]+)" yMin="[\d.]+" xMax="([\d.]+)" yMax="[\d.]+">([^<]*)<\/word>/g)].map((m) => `${m[3]}@${(+m[1]).toFixed(1)}-${(+m[2]).toFixed(1)}`);
+  };
+  /** The /Widths entry of `res` on page `p` as stored: an indirect reference (its tag) or 'direct'. */
+  const widthsRef = async (bytes, res, p = 0) => {
+    const lib = await PDFDocument.load(bytes);
+    const v = lib.getPage(p).node.Resources().lookup(PDFName.of('Font')).lookup(PDFName.of(res)).get(PDFName.of('Widths'));
+    return v instanceof PDFRef ? v.tag : 'direct';
+  };
+
+  // 6. A code the page draws whose /ToUnicode names another character (here "Q", code 81, drawn with width 0 and
+  //    mapped to U+0301): it is drawn, so its 0 is real. It must not be offered as an unused "Q" whose width gets
+  //    written into /Widths, which would move every place the page already draws it.
+  {
+    const d = await PDFDocument.create();
+    const cmap = '/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def 1 begincodespacerange <00> <FF> endcodespacerange\n'
+      + '1 beginbfrange <20> <7E> <0020> endbfrange 1 beginbfchar <51> <0301> endbfchar endcmap CMapName currentdict /CMap defineresource pop end end';
+    const tu = d.context.register(d.context.flateStream(cmap));
+    const page = d.addPage([400, 300]);
+    page.node.setFontDictionary(PDFName.of('F1'), zwFont(d, { base: 'Times New Roman', face: TR, used: ' IndebtoaQe', zero: 'Q', toUnicode: tu }));
+    page.node.addContentStream(d.context.register(d.context.flateStream('BT /F1 24 Tf 50 200 Td (In debt) Tj ET BT /F1 24 Tf 50 120 Td (eQ end) Tj ET')));
+    const tb = await load(await d.save(), 'zerowidths-tounicode.pdf');
+    store.resetDoc({ pages: tb.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+    const before = wordBoxes(pdf.sources[tb.src].bytes, 'zerowidths-tounicode-in').filter((w) => /^end@/.test(w));
+    const rr = await rewriteAll('debt', 'OQ', { matchCase: true });
+    const out = pdf.sources[store.getState().doc.pages[0].src].bytes;
+    const after = wordBoxes(out, 'zerowidths-tounicode-out').filter((w) => /^end@/.test(w));
+    ok(before.length === 1 && JSON.stringify(after) === JSON.stringify(before), 'zerowidths-tounicode: text the page already draws with that code stays where it was', `${before} -> ${after}`);
+    ok(await widthIn(out, 'F1', 81) === 0, 'zerowidths-tounicode: /Widths of the drawn code unchanged', String(await widthIn(out, 'F1', 81)));
+    ok(rr.replaced === 0 && rr.skipped === 1 && /"Q"/.test(rr.reason ?? ''), 'zerowidths-tounicode: the replacement needing that code is refused with the reason', `${rr.replaced}/${rr.skipped} ${rr.reason}`);
+    if (rr.replaced) store.undo();
+  }
+
+  // 7. /Widths shorter than FirstChar..LastChar: viewers draw the codes past its end with 0 (or /MissingWidth),
+  //    which is no width of the letter, so those letters are missing.
+  {
+    const d = await PDFDocument.create();
+    const page = d.addPage([400, 300]);
+    page.node.setFontDictionary(PDFName.of('F1'), zwFont(d, { base: 'Times New Roman', face: TR, used: ' Indebtoa', count: 91 })); // 32..122
+    page.node.addContentStream(d.context.register(d.context.flateStream('BT /F1 24 Tf 50 200 Td (In debt) Tj ET')));
+    const sh2 = await load(await d.save(), 'zerowidths-short.pdf');
+    store.resetDoc({ pages: sh2.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+    const rr = await rewriteAll('debt', 'éé', { matchCase: true });
+    ok(rr.replaced === 0 && rr.skipped === 1 && /"é"/.test(rr.reason ?? ''), 'zerowidths-short: a code past the end of a short /Widths is refused with the reason', `${rr.replaced}/${rr.skipped} ${rr.reason}`);
+    if (rr.replaced) store.undo();
+  }
+
+  // 8. One indirect /Widths array shared by two font dictionaries (different BaseFont names, so different fonts):
+  //    replacing in one corrects that font only, with its own indirect /Widths; the other keeps the shared array
+  //    until a replacement in it corrects it too.
+  {
+    const d = await PDFDocument.create();
+    const W = [];
+    for (let c = 32; c <= 255; c++) W.push(c < 127 && ' Indebtoa'.includes(String.fromCharCode(c)) ? afmW(TR, String.fromCharCode(c)) : 0);
+    const wr = d.context.register(d.context.obj(W));
+    const pa = d.addPage([400, 300]), pb = d.addPage([400, 300]);
+    pa.node.setFontDictionary(PDFName.of('F1'), zwFont(d, { base: 'Times New Roman', face: TR, used: '', widths: wr }));
+    pb.node.setFontDictionary(PDFName.of('F2'), zwFont(d, { base: 'TimesNewRomanPSMT', face: TR, used: '', widths: wr }));
+    for (const [pg, f] of [[pa, 'F1'], [pb, 'F2']]) pg.node.addContentStream(d.context.register(d.context.flateStream(`BT /${f} 24 Tf 50 200 Td (In debt) Tj ET`)));
+    const sw = await load(await d.save(), 'zerowidths-shared.pdf');
+    const shared = await widthsRef(pdf.sources[sw.src].bytes, 'F1');
+    store.resetDoc({ pages: sw.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+    const r1 = await rewriteAll('debt', 'OMX', { matchCase: true, page: sw.pages[0].id });
+    const o1 = pdf.sources[store.getState().doc.pages[0].src].bytes;
+    const g1 = spell(await pjGlyphs(o1, 1), 'OMX'), w1 = await widthsRef(o1, 'F1'), w2 = await widthsRef(o1, 'F2', 1);
+    ok(r1.replaced === 1 && g1.length === 3 && g1.every((g) => near(g.width, afmW(TR, g.unicode))) && w1 !== 'direct' && w1 !== shared,
+      'zerowidths-shared: the drawn font gets a corrected /Widths of its own, as an indirect object', `${JSON.stringify(g1.map((g) => [g.unicode, g.width]))} F1 /Widths ${w1} (shared ${shared})`);
+    ok(await widthIn(o1, 'F2', 79, 1) === 0, 'zerowidths-shared: the other font sharing the array is left as it was', `F2 /Widths ${w2}, O = ${await widthIn(o1, 'F2', 79, 1)}`);
+    const r2 = await rewriteAll('debt', 'OMX', { matchCase: true });
+    const o2 = pdf.sources[store.getState().doc.pages[0].src].bytes;
+    const g2 = spell(await pjGlyphs(o2, 2), 'OMX');
+    ok(r2.replaced === 1 && g2.length === 3 && g2.every((g) => near(g.width, afmW(TR, g.unicode))), 'zerowidths-shared: a later replacement in the other font corrects that one too',
+      `${r2.replaced} ${JSON.stringify(g2.map((g) => [g.unicode, g.width]))}`);
+    store.undo(); store.undo();
+  }
+
+  // 9. A Type 1 font with /Differences: code 201 shows "x", so its width is the standard width of the glyph "x".
+  {
+    const d = await PDFDocument.create();
+    const page = d.addPage([400, 300]);
+    const enc = d.context.obj({ Type: 'Encoding', BaseEncoding: 'WinAnsiEncoding', Differences: [120, 'Euro', 201, 'x'] });
+    page.node.setFontDictionary(PDFName.of('F1'), zwFont(d, { base: 'Times-Roman', face: TR, subtype: 'Type1', used: ' Indebtoa', encoding: enc }));
+    page.node.addContentStream(d.context.register(d.context.flateStream('BT /F1 24 Tf 50 200 Td (In debt) Tj ET')));
+    const df = await load(await d.save(), 'zerowidths-diff.pdf');
+    store.resetDoc({ pages: df.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+    const rr = await rewriteAll('debt', 'xO', { matchCase: true });
+    const out = pdf.sources[store.getState().doc.pages[0].src].bytes;
+    const g = spell(await pjGlyphs(out), 'xO');
+    ok(rr.replaced === 1 && g.length === 2 && g[0].originalCharCode === 201 && near(g[0].width, afmW(TR, 'x')) && near(g[1].width, afmW(TR, 'O'))
+      && near(await widthIn(out, 'F1', 201), afmW(TR, 'x')), 'zerowidths-diff: /Differences letters get the width of their glyph name, at their code',
+      `${rr.replaced} ${rr.reason ?? ''} ${JSON.stringify(g.map((x) => [x.unicode, x.originalCharCode, x.width]))}`);
+    if (rr.replaced) store.undo();
+  }
 
   // 5. An embedded subset font only has the outlines of the letters it draws: others are refused, as before.
   {
