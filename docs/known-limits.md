@@ -68,7 +68,7 @@ What applying a redaction does is described in [Features: Redaction](features.md
 
 ## Find and replace, and editing text
 
-- **Letters the font lacks.** Embedded fonts are usually subsets: a replacement can only use letters the document already draws in that font. *Rewrite* skips such matches and names the missing letter. *Cover* keeps the document's font and sets only the missing letters in a similar standard font, and reports how many replacements that touched. A non-embedded standard font (Helvetica, Times, Courier) offers its whole encoding.
+- **Letters the font lacks.** Embedded fonts are usually subsets: a replacement can only use letters the document already draws in that font. *Rewrite* skips such matches and names the missing letter. *Cover* keeps the document's font and sets only the missing letters in a similar standard font, and reports how many replacements that touched. A non-embedded standard font (Helvetica, Times, Courier) offers its whole encoding, with the standard widths; when the file's `/Widths` gives 0 to a letter the document never uses, the edited file gets that letter's standard width in `/Widths`. Letters past the font's `LastChar` are treated as missing.
 - **Long lines.** *Rewrite* never rewraps: a longer replacement runs past the right margin. *Cover* rewraps the paragraph and moves the text below it down when needed, but on a page that is already full there is nowhere to move it: the longer line then runs past the right margin and is reported. Text moves only within its page; flowing text onto the next page is not supported.
 - Moved and edited text is set ragged right, even when the original was justified.
 - *Cover* skips text shown at a slant.

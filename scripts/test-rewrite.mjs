@@ -608,6 +608,192 @@ if (want('stdenc')) {
   }
 }
 
+// ---- non-embedded fonts whose /Widths gives 0 to every code the document never uses ------------------------------
+// Word writes /Widths this way for a non-embedded Times New Roman: real widths for the letters it set, 0 for the
+// rest. A replacement that brings in one of those letters must still advance by the letter's real width, in the
+// editor (Rewrite), in the downloaded file (Cover) and in any viewer, since viewers draw a non-embedded font
+// with the advances /Widths gives.
+if (want('zerowidths')) {
+  console.log('\n=== zerowidths (non-embedded fonts with /Widths 0 for unused codes) ===');
+  const { StandardFontEmbedder } = await import('pdf-lib');
+  const { findMatches } = await import('../packages/pdf-editor/src/replace.ts');
+  const afmOf = (face) => StandardFontEmbedder.for(face).font;
+  const winAnsiName = (ch) => StandardFontEmbedder.for(StandardFonts.TimesRoman).encoding.encodeUnicodeCodePoint(ch.codePointAt(0)).name;
+  const afmW = (face, ch) => afmOf(face).getWidthOfGlyph(winAnsiName(ch));
+  const wordW = (face, s, size) => [...s].reduce((a, ch) => a + afmW(face, ch), 0) * size / 1000;
+  /** A simple non-embedded font: /Widths has the standard width for the characters in `used` and 0 elsewhere,
+   *  except `zero` (characters the document draws with width 0 on purpose). */
+  const zwFont = (d, { base, face, subtype = 'TrueType', used, first = 32, last = 255, missingWidth, zero = '' }) => {
+    const widths = [];
+    for (let c = first; c <= last; c++) {
+      const ch = String.fromCharCode(c);
+      widths.push(c < 127 && used.includes(ch) && !zero.includes(ch) ? afmW(face, ch) : 0);
+    }
+    const fd = { Type: 'FontDescriptor', FontName: base.replace(/[ ,]/g, ''), Flags: 34, FontBBox: [-168, -218, 1000, 898], ItalicAngle: 0,
+      Ascent: 891, Descent: -216, CapHeight: 662, StemV: 80, ...(missingWidth !== undefined ? { MissingWidth: missingWidth } : {}) };
+    return d.context.register(d.context.obj({ Type: 'Font', Subtype: subtype, BaseFont: base, FirstChar: first, LastChar: last,
+      Widths: widths, Encoding: 'WinAnsiEncoding', FontDescriptor: d.context.register(d.context.obj(fd)) }));
+  };
+  const zwDoc = async (pagesSpec) => {
+    const d = await PDFDocument.create();
+    for (const { fonts: fs, content } of pagesSpec) {
+      const page = d.addPage([400, 300]);
+      for (const [n, ref] of Object.entries(fs)) page.node.setFontDictionary(PDFName.of(n), ref(d));
+      page.node.addContentStream(d.context.register(d.context.flateStream(content)));
+    }
+    return d.save();
+  };
+  /** Every glyph pdf.js draws on page `p`, with the advance it uses (from the file's /Widths). */
+  const pjGlyphs = async (bytes, p = 1) => {
+    const dd = await pdfjs.getDocument({ data: bytes.slice(), fontExtraProperties: true, standardFontDataUrl: assets + 'standard_fonts/' }).promise;
+    const ol = await (await dd.getPage(p)).getOperatorList();
+    return ol.argsArray.filter((a, i) => ol.fnArray[i] === pdfjs.OPS.showText).flatMap((a) => a[0]).filter((x) => x && typeof x === 'object');
+  };
+  /** The /Widths entry of `code` in the font dictionary page `p` names `res`. */
+  const widthIn = async (bytes, res, code, p = 0) => {
+    const lib = await PDFDocument.load(bytes);
+    const f = lib.getPage(p).node.Resources().lookup(PDFName.of('Font')).lookup(PDFName.of(res));
+    const first = f.lookup(PDFName.of('FirstChar')).asNumber();
+    return f.lookup(PDFName.of('Widths')).lookup(code - first)?.asNumber();
+  };
+  /** Horizontal extent (points) of the ink Poppler draws between x0 and the page's right edge, in the band of
+   *  a baseline at y (PDF user space, 400 x 300 page). */
+  const inkWidth = (file, x0, y, size, tag) => {
+    const base = path.join(OUT, tag);
+    sh('pdftoppm', ['-f', '1', '-l', '1', '-r', '288', '-gray', '-singlefile', file, base]);
+    const buf = readFileSync(base + '.pgm');
+    const hdr = buf.toString('latin1', 0, 64).match(/^P5\s+(\d+)\s+(\d+)\s+(\d+)\s/);
+    const W = +hdr[1], H = +hdr[2], off = hdr[0].length, k = 4;
+    let lo = Infinity, hi = -Infinity;
+    for (let row = Math.floor((300 - y - size) * k); row < Math.ceil((300 - y + 0.3 * size) * k); row++) {
+      for (let col = Math.floor(x0 * k); col < W; col++) {
+        if (row >= 0 && row < H && buf[off + row * W + col] < 128) { lo = Math.min(lo, col); hi = Math.max(hi, col); }
+      }
+    }
+    return hi < lo ? 0 : (hi - lo + 1) / k;
+  };
+  const near = (a, b, tol = 0.5) => Math.abs(a - b) <= tol;
+  /** The glyphs of the first run that spells `word`. */
+  const spell = (gl, word) => {
+    const n = [...word].length;
+    for (let i = 0; i + n <= gl.length; i++) if (gl.slice(i, i + n).map((g) => g.unicode).join('') === word) return gl.slice(i, i + n);
+    return [];
+  };
+  const TR = StandardFonts.TimesRoman, TB = StandardFonts.TimesRomanBold;
+
+  // 1. Times New Roman (as Word writes it) and its bold face; the replaced word ends the line, so its ink is measurable.
+  const regular = { base: 'Times New Roman', face: TR, used: ' Indebtoa' };
+  const bold = { base: 'Times New Roman,Bold', face: TB, used: ' Debtin' };
+  const zwFile = path.join(OUT, 'zerowidths.pdf');
+  writeFileSync(zwFile, await zwDoc([
+    { fonts: { F1: (d) => zwFont(d, regular), F2: (d) => zwFont(d, bold) },
+      content: 'BT /F1 24 Tf 50 200 Td (In debt) Tj ET BT /F2 24 Tf 50 120 Td (Debt in) Tj ET' },
+  ]));
+  const zw = await load(readFileSync(zwFile), 'zerowidths.pdf');
+  for (const [q, r, face, res, y, x0] of [
+    ['debt', 'IOU', TR, 'F1', 200, 50 + wordW(TR, 'In ', 24)],
+    ['debt', 'OMX', TR, 'F1', 200, 50 + wordW(TR, 'In ', 24)],
+    ['Debt', 'DUX', TB, 'F2', 120, 50],
+  ]) {
+    const tag = `zerowidths-${q}-${r}`;
+    store.resetDoc({ pages: zw.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+    const rr = await rewriteAll(q, r, { matchCase: true });
+    const out = pdf.sources[store.getState().doc.pages[0].src].bytes;
+    const outFile = path.join(OUT, tag + '.pdf');
+    writeFileSync(outFile, out);
+    ok(rr.replaced === 1 && rr.skipped === 0, `${tag}: Rewrite replaces the match`, `${rr.replaced}/${rr.skipped} ${rr.reason ?? ''}`);
+    const gl = spell(await pjGlyphs(out), r);
+    const exp = [...r].map((ch) => afmW(face, ch));
+    ok(gl.length === r.length && gl.every((g, i) => near(g.width, exp[i])), `${tag}: viewers advance each new letter by its real width (pdf.js reads /Widths)`,
+      JSON.stringify(gl.map((g) => [g.unicode, g.width])) + ` want ${JSON.stringify(exp)}`);
+    const dictW = [];
+    for (const ch of r) dictW.push(await widthIn(out, res, ch.charCodeAt(0)));
+    ok(dictW.every((w, i) => near(w, exp[i])), `${tag}: the font's /Widths now gives the new letters their width`, JSON.stringify(dictW));
+    const words = text(outFile).split(/\s+/).filter(Boolean);
+    ok(words.includes(r) && !words.includes(q), `${tag}: pdftotext reads "${r}" as one word`, JSON.stringify(words));
+    const found = await findMatches(r, { matchCase: true, wholeWord: true });
+    const wantW = wordW(face, r, 24);
+    ok(found.count === 1, `${tag}: a search for "${r}" afterwards finds it`, `count ${found.count}`);
+    // hit boxes and the text layer come from pdf.js's text items: the line holding the word must be as wide as its letters
+    const items = (await (await (await pdfjs.getDocument({ data: out.slice(), standardFontDataUrl: assets + 'standard_fonts/' }).promise).getPage(1)).getTextContent()).items;
+    const item = items.find((it) => it.str.includes(r));
+    ok(!!item && near(item.width, wordW(face, item.str, 24), 1), `${tag}: the text item holding "${r}" is as wide as its letters (hit boxes, selection)`,
+      `${item?.str}: ${item?.width?.toFixed(1)} vs ${item ? wordW(face, item.str, 24).toFixed(1) : '?'}`);
+    const ink = inkWidth(outFile, x0 - 1, y, 24, tag);
+    const inkR = r === 'DUX' ? inkWidth(outFile, 50 - 1, y, 24, tag) - wordW(face, ' in', 24) : ink;
+    ok(inkR > 0.8 * wantW && inkR < 1.1 * wantW, `${tag}: Poppler draws "${r}" at its full width, letters side by side`, `ink ${inkR.toFixed(1)} pt vs ${wantW.toFixed(1)} pt`);
+    const again = await rewriteAll(r, q, { matchCase: true });
+    ok(again.replaced === 1, `${tag}: Rewrite of the new word back to "${q}" finds it`, `${again.replaced}/${again.skipped}`);
+    store.undo();
+  }
+
+  // 2. Cover: text set in the document's font is exported with the page's font object; its /Widths must agree.
+  {
+    const fm = await scanFonts(zw.src);
+    const fi = [...fm.values()].find((f) => f.name === 'Times New Roman');
+    store.resetDoc({ pages: zw.pages.map((p) => ({ ...p })), objs: [{ id: 'c1', type: 'text', page: zw.pages[0].id, x: 50, y: 20, w: 200, h: 30, rot: 0,
+      font: 'Times', size: 24, color: '#000000', text: 'IOU', pf: { src: zw.src, key: fi.css, asc: 0.9 } }], forms: {} }, 'zerowidths');
+    const cov = await buildPdf();
+    const covFile = path.join(OUT, 'zerowidths-cover.pdf');
+    writeFileSync(covFile, cov);
+    const gl = spell(await pjGlyphs(cov), 'IOU');
+    const exp = [...'IOU'].map((ch) => afmW(TR, ch));
+    ok(gl.length === 3 && gl.every((g, i) => near(g.width, exp[i])), 'zerowidths-cover: the downloaded file advances "IOU" by the real widths',
+      JSON.stringify(gl.map((g) => [g.unicode, g.width])) + ` want ${JSON.stringify(exp)}`);
+    ok(/\bIOU\b/.test(text(covFile)), 'zerowidths-cover: pdftotext reads "IOU" as one word', JSON.stringify(text(covFile)));
+    ok(JSON.stringify(fonts(covFile)) === JSON.stringify(fonts(zwFile)), 'zerowidths-cover: no new font object');
+  }
+
+  // 3. A code outside FirstChar..LastChar takes /MissingWidth, which is no width of that letter: such a letter is
+  //    refused with the usual reason, while a 0 inside the range is corrected as above.
+  const mwFile = path.join(OUT, 'zerowidths-missing.pdf');
+  const mwFont = { base: 'Times New Roman', face: TR, used: ' ADNQS', last: 90, missingWidth: 500 };
+  writeFileSync(mwFile, await zwDoc([{ fonts: { F1: (d) => zwFont(d, mwFont) }, content: 'BT /F1 24 Tf 50 200 Td (NASDAQ) Tj ET' }]));
+  const mw = await load(readFileSync(mwFile), 'zerowidths-missing.pdf');
+  store.resetDoc({ pages: mw.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+  const low = await rewriteAll('NASDAQ', 'Nasdaq', { matchCase: true });
+  ok(low.replaced === 0 && low.skipped === 1 && /"a"/.test(low.reason ?? ''), 'zerowidths-missing: a letter past LastChar is refused with the reason', `${low.replaced}/${low.skipped} ${low.reason}`);
+  if (low.replaced) store.undo();
+  const omx = await rewriteAll('NASDAQ', 'OMX', { matchCase: true });
+  const omxOut = pdf.sources[store.getState().doc.pages[0].src].bytes;
+  const omxG = spell(await pjGlyphs(omxOut), 'OMX');
+  ok(omx.replaced === 1 && omxG.length === 3 && omxG.every((g) => near(g.width, afmW(TR, g.unicode))), 'zerowidths-missing: letters inside the range with /Widths 0 get their real width',
+    `${omx.replaced} ${JSON.stringify(omxG.map((g) => [g.unicode, g.width]))}`);
+  if (omx.replaced) store.undo();
+
+  // 4. A width of 0 the document itself draws with is the font's real width: kept, and /Widths left alone. Page 2
+  //    has its own copy of the same font that draws "Q"; page 1's copy never does.
+  const gzFile = path.join(OUT, 'zerowidths-genuine.pdf');
+  const gz = { base: 'Times New Roman', face: TR, used: ' IndebtoaQ', zero: 'Q' };
+  writeFileSync(gzFile, await zwDoc([
+    { fonts: { F1: (d) => zwFont(d, gz) }, content: 'BT /F1 24 Tf 50 200 Td (In debt) Tj ET' },
+    { fonts: { F1: (d) => zwFont(d, gz) }, content: 'BT /F1 24 Tf 50 200 Td [(Q) -722 (a)] TJ ET' },
+  ]));
+  const gzd = await load(readFileSync(gzFile), 'zerowidths-genuine.pdf');
+  store.resetDoc({ pages: gzd.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+  const gq = await rewriteAll('debt', 'OQ', { matchCase: true, page: gzd.pages[0].id });
+  const gqOut = pdf.sources[store.getState().doc.pages[0].src].bytes;
+  const gqG = spell(await pjGlyphs(gqOut), 'OQ');
+  ok(gq.replaced === 1 && gqG.map((g) => `${g.unicode}${g.width}`).join(' ') === `O${afmW(TR, 'O')} Q0`, 'zerowidths-genuine: a 0 the document draws with stays 0, an unused 0 is corrected',
+    `${gq.replaced} ${JSON.stringify(gqG.map((g) => [g.unicode, g.width]))}`);
+  ok(await widthIn(gqOut, 'F1', 81) === 0, 'zerowidths-genuine: /Widths of the drawn zero-width code unchanged');
+  if (gq.replaced) store.undo();
+
+  // 5. An embedded subset font only has the outlines of the letters it draws: others are refused, as before.
+  {
+    const fontkit = (await import('@pdf-lib/fontkit')).default;
+    const d = await PDFDocument.create();
+    d.registerFontkit(fontkit);
+    const f = await d.embedFont(readFileSync(path.join(root, 'packages/pdf-editor/fonts/LiberationSerif-Regular.ttf')), { subset: true });
+    d.addPage([400, 300]).drawText('In debt', { x: 50, y: 200, size: 24, font: f });
+    const sb = await load(await d.save(), 'zerowidths-subset.pdf');
+    store.resetDoc({ pages: sb.pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'zerowidths');
+    const no = await rewriteAll('debt', 'IOU', { matchCase: true });
+    ok(no.replaced === 0 && no.skipped === 1 && /"O"/.test(no.reason ?? ''), 'zerowidths-subset: an embedded subset refuses letters it lacks', `${no.replaced}/${no.skipped} ${no.reason}`);
+    if (no.replaced) store.undo();
+  }
+}
+
 console.log('\n| file | query → replacement | Poppler count in input | replaced | skipped | old left in output | new added | same fonts | reopens | word diffs |');
 console.log('|---|---|---|---|---|---|---|---|---|---|');
 for (const r of table) console.log(`| ${r.file} | "${r.q}" → "${r.r}"${r.page !== undefined ? ` (p${r.page + 1})` : ''} | ${r.poppler} | ${r.replaced} | ${r.skipped} | ${r.oldLeft} | ${r.newOut} | ${r.sameFonts} | ${r.reopen} | ${r.wordDiff} |`);
