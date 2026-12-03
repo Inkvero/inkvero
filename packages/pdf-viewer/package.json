@@ -1,6 +1,6 @@
 {
   "name": "@inkvero/pdf-viewer",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A read-only PDF viewer React component: pages, zoom, search, text selection, thumbnails, bookmarks, comments, print and download. Runs entirely in the browser.",
   "license": "Apache-2.0",
   "author": "Afzal Ahmad",

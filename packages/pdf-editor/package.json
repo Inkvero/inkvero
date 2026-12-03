@@ -1,6 +1,6 @@
 {
   "name": "@inkvero/pdf-editor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A PDF editor React component: edit text, fill and create forms, annotate, redact, rearrange pages, OCR, passwords and digital signatures. Runs entirely in the browser.",
   "license": "Apache-2.0",
   "author": "Afzal Ahmad",
