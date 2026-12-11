@@ -32,7 +32,7 @@ const ok = (cond, msg, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'}  
 const near = (a, b, eps = 1) => Math.abs(a - b) <= eps;
 const assets = resolveAssets({ pdfjs: path.join(root, 'node_modules/pdfjs-dist') + '/', pdfjsWorker: legacyWorker });
 const never = () => Promise.reject(new Error('no password expected'));
-const open = (bytes, ask = never) => D.openDocument(bytes, 'f.pdf', assets, ask, new AbortController().signal);
+const open = (bytes, ask = never) => D.openDocument(bytes, 'f.pdf', assets, true, ask, new AbortController().signal);
 const quiet = async (fn) => { const w = console.warn; console.warn = () => {}; try { return await fn(); } finally { console.warn = w; } };
 
 // ---- fixture: text on three pages (one turned by /Rotate), an outline, links ----------------------------------
