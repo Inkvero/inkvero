@@ -12,8 +12,10 @@
 //                    npx playwright-core install chromium-headless-shell webkit firefox
 //   --docs a,b       only these documents (default: all, see scripts/csp-test-documents.mjs)
 //   --features       also drive the viewer's features on a document of 100 pages (default: on; --no-features)
-//   --props '{...}'  further props for the viewer. Setting any means "the viewer is told not to use WebAssembly":
-//                    the check then expects no WebAssembly attempt at all, for every document.
+//   --half unset|set only one of the two halves
+//   --editor         also open the documents in the editor (default: on; --no-editor)
+//   --props '{...}'  run only one half, with these props for the viewer and the editor, and expect no WebAssembly
+//                    attempt anywhere. Without it, both halves run: no props, then {"webAssembly":false}.
 //   --keep           keep the working folder (host build, documents, assets) and print its path
 //
 // What it checks, per browser:
@@ -24,7 +26,7 @@
 //     no attempt to use WebAssembly.
 //   * The documents pdf.js decodes with WebAssembly (colour management, JPEG 2000, JBIG2, CCITT, Type 4 functions)
 //     do make an attempt, so the check can tell a viewer that avoids WebAssembly from one that is merely not
-//     asked: without it a passing run would prove nothing. (With --props the expectation is reversed.)
+//     asked: without it a passing run would prove nothing. (In the half with the prop set the expectation is reversed.)
 //   * The first page's canvas is the same, pixel for pixel, as on a page served without a policy.
 //   * With --features: paging through 100 pages with scans, zoom, thumbnails and bookmarks, search, text selection and
 //     copy, links and download behave the same and cost no violation (beyond the documents' own WebAssembly attempts).
@@ -55,8 +57,15 @@ const option = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i 
 const browserNames = (option('--browsers') ?? 'chromium,webkit').split(',').filter(Boolean);
 const onlyDocs = option('--docs')?.split(',');
 const withFeatures = !argv.includes('--no-features');
-const props = option('--props') ? JSON.parse(option('--props')) : null;
-const propSet = props !== null;
+// The viewer and the editor are checked twice: as released (no prop, the documents that need WebAssembly must show
+// attempts) and with the prop that turns WebAssembly off (no attempt anywhere). --props runs one half, with these props.
+const HALVES = option('--props')
+  ? [{ name: 'props', props: JSON.parse(option('--props')) }]
+  : [{ name: 'prop unset', props: null }, { name: 'prop set', props: { webAssembly: false } }]
+    .filter((h) => !option('--half') || h.name === `prop ${option('--half')}`);
+const withEditor = !argv.includes('--no-editor');
+let props = null, propSet = false; // of the half being run
+let app = 'viewer'; // or 'editor': the host page being opened
 const keep = argv.includes('--keep');
 const launchers = { chromium, webkit, firefox };
 
@@ -133,15 +142,17 @@ async function prepare(work) {
   const site = path.join(work, 'site');
   await build({
     root: path.join(root, 'scripts/csp-host'), base: './', logLevel: 'warn', cacheDir: path.join(work, 'vite-cache'),
-    build: { outDir: site, emptyOutDir: true, sourcemap: false },
+    build: { outDir: site, emptyOutDir: true, sourcemap: false,
+      rollupOptions: { input: { index: path.join(root, 'scripts/csp-host/index.html'), editor: path.join(root, 'scripts/csp-host/editor.html') } } },
   });
-  execFileSync(process.execPath, [path.join(root, 'packages/pdf-viewer/bin/copy-assets.mjs'), path.join(site, 'inkvero'), '--no-ocr', '--no-fonts'], { stdio: 'ignore' });
-  await writeTestDocuments(path.join(site, 'docs'));
+  execFileSync(process.execPath, [path.join(root, 'packages/pdf-editor/bin/copy-assets.mjs'), path.join(site, 'inkvero'), '--no-ocr'], { stdio: 'ignore' });
+  const kinds = await writeTestDocuments(path.join(site, 'docs'));
+  console.log(`test documents written; JPEG 2000 pictures: ${kinds.jpx}`);
   return site;
 }
 
 // ---- driving a page --------------------------------------------------------------------------------------------
-const PAGE_CANVAS = (n) => `.page[data-page-number="${n}"] canvas.page-canvas`;
+const PAGE_CANVAS = (n) => (app === 'editor' ? `.page[data-num="${n}"] canvas.page-canvas` : `.page[data-page-number="${n}"] canvas.page-canvas`);
 
 /** A fresh context and page on `mode` ("strict" or "plain") showing `doc`, with everything observable recorded. */
 async function open(browser, ctx0, mode, doc, extraQuery = '') {
@@ -153,7 +164,7 @@ async function open(browser, ctx0, mode, doc, extraQuery = '') {
   page.on('pageerror', (e) => S.errors.push(String(e).slice(0, 200)));
   context.on('request', (r) => { if (/\.wasm(\?|$)/.test(r.url())) S.wasmRequests.push(r.url().replace(/.*\//, '')); });
   const q = `doc=${doc}${propSet ? `&props=${encodeURIComponent(JSON.stringify(props))}` : ''}${extraQuery}`;
-  await page.goto(`http://127.0.0.1:${ctx0.port}/${mode}/index.html?${q}`, { waitUntil: 'load' });
+  await page.goto(`http://127.0.0.1:${ctx0.port}/${mode}/${app === 'editor' ? 'editor' : 'index'}.html?${q}`, { waitUntil: 'load' });
   return S;
 }
 async function loaded(S, timeout = 60000) {
@@ -222,7 +233,7 @@ async function checkDocument(browser, bname, ctx0, doc) {
   await close(strict); await close(plain);
 
   const attemptsExpected = wasmKind && !propSet;
-  const tag = `${bname} ${doc}`;
+  const tag = `${bname} ${app} ${doc}`;
   expect(error === null, `${tag}: the viewer reported an error: ${error}`);
   expect(!!strictPage && !!plainPage, `${tag}: no page 1 was painted (strict ${!!strictPage}, plain ${!!plainPage})`);
   const equal = !!strictPage && !!plainPage && strictPage.hash === plainPage.hash;
@@ -301,6 +312,23 @@ const FEATURES = [
     const page = await S.page.evaluate(() => window.__viewer.current.getCurrentPage());
     return { ok: page === 50, detail: `internal link → page ${page}` };
   } },
+  { name: 'password', doc: 'encrypted', noLoad: true, query: '&sidebar=0', run: async (S) => {
+    await S.page.waitForSelector('[role=dialog] input[type=password]', { timeout: 30000 });
+    await S.page.fill('[role=dialog] input[type=password]', 'wrong'); await S.page.press('[role=dialog] input[type=password]', 'Enter');
+    await S.page.waitForTimeout(1200);
+    const refused = (await S.page.locator('[role=dialog] .ui-password-status').textContent().catch(() => '')).trim();
+    await S.page.fill('[role=dialog] input[type=password]', 'userpw'); await S.page.press('[role=dialog] input[type=password]', 'Enter');
+    await loaded(S, 30000);
+    const page = await painted(S, 1, 30000);
+    return { ok: !!page && /password/i.test(refused), detail: `a wrong password: "${refused.slice(0, 50)}"; the right one opens the page: ${!!page}` };
+  } },
+  // Printing is refused under such a policy (the print frame is a blob: URL). Recorded as it behaves, not asserted.
+  { name: 'print', record: true, query: '&sidebar=0', run: async (S) => {
+    await S.page.click('[aria-label="Print"]');
+    await S.page.waitForTimeout(6000);
+    const error = await S.page.evaluate(() => window.__check.events.filter((e) => e.type === 'error').map((e) => e.data).join(' | '));
+    return { ok: true, detail: `onError: ${error ? `"${error}"` : 'not called'}` };
+  } },
   { name: 'download', query: '&sidebar=0', run: async (S, work) => {
     const wait = S.page.waitForEvent('download', { timeout: 15000 });
     await S.page.click('[aria-label="Download"]');
@@ -317,16 +345,18 @@ async function checkFeatures(browser, bname, ctx0, work) {
     const tag = `${bname} features/${feature.name}`;
     const hashesBy = {};
     for (const mode of feature.hashed ? ['strict', 'plain'] : ['strict']) {
-      const S = await open(browser, ctx0, mode, 'big100', feature.query);
+      const S = await open(browser, ctx0, mode, feature.doc ?? 'big100', feature.query);
       let result, seen;
-      try { await loaded(S); result = await feature.run(S, work); } catch (e) { result = { ok: false, detail: String(e.message).split('\n')[0] }; }
+      try { if (!feature.noLoad) await loaded(S); result = await feature.run(S, work); } catch (e) { result = { ok: false, detail: String(e.message).split('\n')[0] }; }
       seen = await observe(S);
       await close(S);
       hashesBy[mode] = result.hashes;
       if (mode === 'strict') {
-        expect(result.ok, `${tag}: ${result.detail}`);
+        if (!feature.record) expect(result.ok, `${tag}: ${result.detail}`);
         const mayAttempt = feature.mayAttempt && !propSet;
-        if (!mayAttempt) {
+        if (feature.record) {
+          result.detail += `; violations: ${seen.violations.join(', ') || 'none'}; console: ${seen.policyConsole.join(' | ').slice(0, 160) || 'none'}`;
+        } else if (!mayAttempt) {
           expect(seen.attempts.length === 0, `${tag}: WebAssembly attempts: ${seen.attempts.join(', ')}`);
           expect(seen.violations.length === 0, `${tag}: violation events: ${seen.violations.join('; ')}`);
           expect(seen.reports.length === 0, `${tag}: reports: ${seen.reports.join('; ')}`);
@@ -334,7 +364,7 @@ async function checkFeatures(browser, bname, ctx0, work) {
         } else if (feature.name === 'paging') {
           expect(seen.attempts.length > 0, `${tag}: the scan pages made no WebAssembly attempt (the document does not exercise what it should)`);
         }
-        rows.push({ name: feature.name, ok: result.ok, detail: result.detail, attempts: seen.attempts.length, violations: seen.violations.length, reports: seen.reports.length, policyConsole: seen.policyConsole.length });
+        rows.push({ name: feature.name, record: feature.record, ok: result.ok, detail: result.detail, attempts: seen.attempts.length, violations: seen.violations.length, reports: seen.reports.length, policyConsole: seen.policyConsole.length });
       }
     }
     if (feature.hashed) {
@@ -350,7 +380,7 @@ async function checkFeatures(browser, bname, ctx0, work) {
 async function main() {
   const work = mkdtempSync(path.join(tmpdir(), 'inkvero-csp-'));
   try {
-    console.log(`policy: ${POLICY}\nviewer props: ${propSet ? JSON.stringify(props) + ' (no WebAssembly expected anywhere)' : 'none (the released defaults)'}`);
+    console.log(`policy: ${POLICY}`);
     const site = await prepare(work);
     const ctx0 = await startServer(site);
     const docs = [...Object.keys(HOST_KINDS), ...Object.keys(WASM_KINDS)].filter((d) => !onlyDocs || onlyDocs.includes(d));
@@ -359,18 +389,26 @@ async function main() {
       let browser;
       try { browser = await launchers[bname].launch({ headless: true }); } catch (e) { failures.push(`${bname}: cannot start: ${String(e.message).split('\n')[0]}`); continue; }
       console.log(`\n=== ${bname} ${browser.version()} ===`);
-      console.log('document'.padEnd(14) + 'kind'.padEnd(6) + 'attempts'.padEnd(10) + '.wasm req'.padEnd(11) + 'events'.padEnd(8) + 'reports'.padEnd(9) + 'console'.padEnd(9) + 'page 1 = no policy');
-      for (const doc of docs) {
-        const r = await checkDocument(browser, bname, ctx0, doc);
-        console.log(r.doc.padEnd(14) + r.kind.padEnd(6) + String(r.attempts.length).padEnd(10) + String(r.wasmRequests.length).padEnd(11) +
-          String(r.violations.length).padEnd(8) + String(r.reports.length).padEnd(9) + String(r.policyConsole.length).padEnd(9) + (r.equal ? 'equal' : 'DIFFERENT'));
-        if (r.attempts.length) notes.push(`${bname} ${doc}: attempts ${[...new Set(r.attempts)].join(', ')}; .wasm requests ${r.wasmRequests.join(', ') || 'none'}`);
-        if (r.console.length) notes.push(`${bname} ${doc}: console ${r.console.join(' | ').slice(0, 300)}`);
-      }
-      if (withFeatures && (!onlyDocs || onlyDocs.includes('big100'))) {
-        console.log('\nfeatures on big100 (a document of 100 pages with scan pages):');
-        for (const f of await checkFeatures(browser, bname, ctx0, work)) {
-          console.log(`  ${f.ok ? 'ok  ' : 'FAIL'} ${f.name.padEnd(26)} attempts ${f.attempts}, events ${f.violations}, reports ${f.reports}, policy console ${f.policyConsole}; ${f.detail}`);
+      for (const half of HALVES) {
+        props = half.props; propSet = props !== null;
+        const label = `${bname} [${half.name}]`;
+        for (app of withEditor ? ['viewer', 'editor'] : ['viewer']) {
+          console.log(`\n--- ${label}: the ${app}, viewer props ${propSet ? JSON.stringify(props) : 'none'} ---`);
+          console.log('document'.padEnd(14) + 'kind'.padEnd(6) + 'attempts'.padEnd(10) + '.wasm req'.padEnd(11) + 'events'.padEnd(8) + 'reports'.padEnd(9) + 'console'.padEnd(9) + 'page 1 = no policy');
+          for (const doc of docs) {
+            const r = await checkDocument(browser, label, ctx0, doc);
+            console.log(r.doc.padEnd(14) + r.kind.padEnd(6) + String(r.attempts.length).padEnd(10) + String(r.wasmRequests.length).padEnd(11) +
+              String(r.violations.length).padEnd(8) + String(r.reports.length).padEnd(9) + String(r.policyConsole.length).padEnd(9) + (r.equal ? 'equal' : 'DIFFERENT'));
+            if (r.attempts.length) notes.push(`${label} ${app} ${doc}: attempts ${[...new Set(r.attempts)].join(', ')}; .wasm requests ${r.wasmRequests.join(', ') || 'none'}`);
+            if (r.console.length) notes.push(`${label} ${app} ${doc}: console ${r.console.join(' | ').slice(0, 300)}`);
+          }
+        }
+        app = 'viewer';
+        if (withFeatures && (!onlyDocs || onlyDocs.includes('big100'))) {
+          console.log(`\n--- ${label}: the viewer's features on big100 (100 pages with scan pages), a password, printing ---`);
+          for (const f of await checkFeatures(browser, label, ctx0, work)) {
+            console.log(`  ${f.record ? 'rec ' : f.ok ? 'ok  ' : 'FAIL'} ${f.name.padEnd(26)} attempts ${f.attempts}, events ${f.violations}, reports ${f.reports}, policy console ${f.policyConsole}; ${f.detail}`);
+          }
         }
       }
       await browser.close();

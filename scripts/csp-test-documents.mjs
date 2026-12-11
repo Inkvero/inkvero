@@ -16,14 +16,22 @@
 //   wasm    pages that pdf.js decodes with WebAssembly when it can: ICCBased colour with a non-sRGB profile,
 //           DeviceCMYK, JPEG 2000, JBIG2, CCITT fax (group 4) and a Type 4 (PostScript calculator) function
 // and `big100`, a document of 100 pages with text, images, scan pages (JBIG2, CCITT, JPEG 2000), links,
-// bookmarks and a comment.
+// bookmarks and a comment, and `encrypted`, a one-page document with the password `userpw` (RC4, 40 bit).
+//
+// JPEG 2000 pictures are encoded with `opj_compress` (OpenJPEG; apt package libopenjp2-tools) when it is on the PATH.
+// Without it the script writes a stream whose code blocks are all empty, which decodes to a uniform grey: the decoder
+// is still loaded and run, but equal pixels then say little. writeTestDocuments() reports which of the two was used.
 import { PDFDocument, PDFName, PDFString, StandardFonts, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { tool } from './lib/tools.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -41,7 +49,7 @@ export const HOST_KINDS = {
 export const WASM_KINDS = {
   iccbased: 'ICCBased colour, a generated non-sRGB (wide gamut matrix) profile',
   devicecmyk: 'DeviceCMYK fills and image',
-  jpx: 'JPEG 2000 image (a stream with empty code blocks: a uniform grey picture)',
+  jpx: 'JPEG 2000 image',
   jbig2: 'JBIG2 generic region',
   ccitt: 'CCITT fax, group 4',
   type4: 'Type 4 (PostScript calculator) function in a shading',
@@ -288,6 +296,22 @@ function encodeJpx(w, h, components) {
     segment(0x90, sot), tile, Buffer.from([0xff, 0xd9])]);
 }
 
+/** JPEG 2000 with OpenJPEG when it is installed (components: 1 = grey, 3 = RGB), else the empty stream above. */
+function makeJpx(w, h, components, pixel) {
+  const exe = tool('opj_compress');
+  if (!exe) return { bytes: encodeJpx(w, h, components), real: false };
+  const dir = mkdtempSync(path.join(tmpdir(), 'inkvero-jpx-'));
+  try {
+    const raw = Buffer.alloc(w * h * components);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(pixel(x, y).slice(0, components), (y * w + x) * components);
+    const input = path.join(dir, components === 1 ? 'in.pgm' : 'in.ppm');
+    writeFileSync(input, Buffer.concat([Buffer.from(`${components === 1 ? 'P5' : 'P6'}\n${w} ${h}\n255\n`), raw]));
+    execFileSync(exe, ['-i', input, '-o', path.join(dir, 'out.jp2'), '-r', '8'], { stdio: 'ignore' });
+    return { bytes: new Uint8Array(readFileSync(path.join(dir, 'out.jp2'))), real: true };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+const jpxUsed = new Set();
+
 // ---- helpers for pages --------------------------------------------------------------------------------------------
 const PAGE = [420, 300], A4 = [595.28, 841.89];
 const photo = (x, y) => [Math.round((x * 255) / 320) % 256, Math.round((y * 255) / 200) % 256,
@@ -452,7 +476,9 @@ async function deviceCmyk() {
 async function jpx() {
   const doc = await newDocument('JPEG 2000');
   const page = await titledPage(doc, WASM_KINDS.jpx);
-  addResource(page, 'XObject', 'Im0', imageXObject(doc, { Width: 320, Height: 200, BitsPerComponent: 8, ColorSpace: 'DeviceRGB', Filter: 'JPXDecode' }, encodeJpx(320, 200, 3)));
+  const picture = makeJpx(320, 200, 3, photo);
+  jpxUsed.add(picture.real ? 'OpenJPEG' : 'empty code blocks');
+  addResource(page, 'XObject', 'Im0', imageXObject(doc, { Width: 320, Height: 200, BitsPerComponent: 8, ColorSpace: 'DeviceRGB', Filter: 'JPXDecode' }, picture.bytes));
   addContent(page, 'q 320 0 0 200 50 30 cm /Im0 Do Q');
   return doc;
 }
@@ -508,11 +534,13 @@ async function big100() {
       x += w + 10;
     }
   }
+  const scanJpx = makeJpx(SW, SH, 1, (x, y) => [Math.max(0, Math.min(255, 215 + 30 * Math.sin(x / 70) * Math.cos(y / 90) - (ink[y * SW + x] ? 160 : 0) + ((x * 7 + y * 13) % 9)))]);
+  jpxUsed.add(scanJpx.real ? 'OpenJPEG' : 'empty code blocks');
   const scans = {
     jbig2: imageXObject(doc, { Width: SW, Height: SH, BitsPerComponent: 1, ColorSpace: 'DeviceGray', Filter: 'JBIG2Decode' }, encodeJbig2(SW, SH, (x, y) => ink[y * SW + x])),
     ccitt: imageXObject(doc, { Width: 1728, Height: 2444, BitsPerComponent: 1, ColorSpace: 'DeviceGray', Filter: 'CCITTFaxDecode',
       DecodeParms: { K: -1, Columns: 1728, Rows: 2444, BlackIs1: false } }, encodeCcittG4(2444, (r) => r % 400 >= 100 && r % 400 < 140)),
-    jpx: imageXObject(doc, { Width: SW, Height: SH, BitsPerComponent: 8, ColorSpace: 'DeviceGray', Filter: 'JPXDecode' }, encodeJpx(SW, SH, 1)),
+    jpx: imageXObject(doc, { Width: SW, Height: SH, BitsPerComponent: 8, ColorSpace: 'DeviceGray', Filter: 'JPXDecode' }, scanJpx.bytes),
   };
   const scanAt = { 10: 'jbig2', 40: 'jbig2', 70: 'jbig2', 25: 'ccitt', 55: 'ccitt', 85: 'ccitt', 95: 'jpx' };
   const pages = [];
@@ -545,9 +573,54 @@ async function big100() {
   return doc;
 }
 
+/** A one-page document encrypted with the standard security handler, revision 2 (RC4, 40 bit): user password
+ *  `userpw`, owner password `ownerpw`. Written by hand: pdf-lib does not encrypt. */
+function encrypted() {
+  const rc4 = (key, data) => {
+    const S = Array.from({ length: 256 }, (_, i) => i);
+    for (let i = 0, j = 0; i < 256; i++) { j = (j + S[i] + key[i % key.length]) & 255; [S[i], S[j]] = [S[j], S[i]]; }
+    const out = Buffer.alloc(data.length);
+    for (let k = 0, i = 0, j = 0; k < data.length; k++) {
+      i = (i + 1) & 255; j = (j + S[i]) & 255; [S[i], S[j]] = [S[j], S[i]];
+      out[k] = data[k] ^ S[(S[i] + S[j]) & 255];
+    }
+    return out;
+  };
+  const md5 = (...parts) => createHash('md5').update(Buffer.concat(parts)).digest();
+  const padding = Buffer.from('28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a', 'hex');
+  const pad = (pw) => Buffer.concat([Buffer.from(pw, 'latin1'), padding]).subarray(0, 32);
+  const id = md5(Buffer.from('inkvero csp check'));
+  const O = rc4(md5(pad('ownerpw')).subarray(0, 5), pad('userpw'));
+  const P = Buffer.alloc(4); P.writeInt32LE(-4);
+  const key = md5(pad('userpw'), O, P, id).subarray(0, 5);
+  const U = rc4(key, padding);
+  const objectKey = (n) => md5(key, Buffer.from([n & 255, (n >> 8) & 255, (n >> 16) & 255, 0, 0])).subarray(0, 10);
+  const hex = (b) => `<${b.toString('hex')}>`;
+  const content = rc4(objectKey(4), Buffer.from('BT /F1 13 Tf 20 150 Td (Encrypted: the password is needed to read this page) Tj ET'));
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 420 300] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    Buffer.concat([Buffer.from(`<< /Length ${content.length} >>\nstream\n`), content, Buffer.from('\nendstream')]),
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Filter /Standard /V 1 /R 2 /Length 40 /P -4 /O ${hex(O)} /U ${hex(U)} >>`,
+  ];
+  const parts = [Buffer.from('%PDF-1.4\n')];
+  const offsets = [];
+  let size = parts[0].length;
+  objects.forEach((o, i) => {
+    offsets.push(size);
+    const chunk = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`), Buffer.isBuffer(o) ? o : Buffer.from(o), Buffer.from('\nendobj\n')]);
+    parts.push(chunk); size += chunk.length;
+  });
+  const xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  parts.push(Buffer.from(`${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Encrypt 6 0 R /ID [${hex(id)} ${hex(id)}] >>\nstartxref\n${size}\n%%EOF\n`));
+  return Buffer.concat(parts);
+}
+
 const BUILDERS = {
   truetype, cff, standard14, jpeg, png, vector, transparency, outputintent: outputIntent,
-  iccbased: iccBased, devicecmyk: deviceCmyk, jpx, jbig2, ccitt, type4, big100,
+  iccbased: iccBased, devicecmyk: deviceCmyk, jpx, jbig2, ccitt, type4, big100, encrypted,
 };
 
 /** Writes every document into `dir` as <name>.pdf and returns { host: [names], wasm: [names], other: [names] }. */
@@ -556,9 +629,9 @@ export async function writeTestDocuments(dir, only) {
   for (const [name, build] of Object.entries(BUILDERS)) {
     if (only && !only.includes(name)) continue;
     const doc = await build();
-    writeFileSync(path.join(dir, `${name}.pdf`), await doc.save({ useObjectStreams: false }));
+    writeFileSync(path.join(dir, `${name}.pdf`), Buffer.isBuffer(doc) ? doc : await doc.save({ useObjectStreams: false }));
   }
-  return { host: Object.keys(HOST_KINDS), wasm: Object.keys(WASM_KINDS), other: ['big100'] };
+  return { host: Object.keys(HOST_KINDS), wasm: Object.keys(WASM_KINDS), other: ['big100', 'encrypted'], jpx: [...jpxUsed].join(' and ') };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -566,5 +639,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (!dir) { console.error('Usage: node scripts/csp-test-documents.mjs <folder>'); process.exit(1); }
   const t0 = Date.now();
   const kinds = await writeTestDocuments(dir);
-  console.log(`wrote ${Object.values(kinds).flat().length} documents to ${dir} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  console.log(`wrote ${[kinds.host, kinds.wasm, kinds.other].flat().length} documents to ${dir} in ${((Date.now() - t0) / 1000).toFixed(1)} s; JPEG 2000 pictures: ${kinds.jpx}`);
 }
