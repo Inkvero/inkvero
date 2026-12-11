@@ -172,7 +172,7 @@ async function loaded(S, timeout = 60000) {
   return S.page.evaluate(() => window.__check.events.find((e) => e.type === 'error')?.data ?? null);
 }
 /** The canvas of page n once it has stopped changing: { hash, blank } or null. */
-async function painted(S, n = 1, timeout = 90000) {
+async function painted(S, n = 1, timeout = 90000, steady = 2) {
   const t0 = Date.now();
   let last = null, same = 0;
   while (Date.now() - t0 < timeout) {
@@ -188,7 +188,7 @@ async function painted(S, n = 1, timeout = 90000) {
         size: `${c.width}x${c.height}`, url: wantPng ? c.toDataURL('image/png') : null };
     }, [PAGE_CANVAS(n), !!process.env.CSP_CHECK_SAVE]).catch(() => null);
     if (data && !data.blank) {
-      if (data.hash === last) { if (++same >= 2) return data; } else { last = data.hash; same = 0; }
+      if (data.hash === last) { if (++same >= steady) return data; } else { last = data.hash; same = 0; }
     }
     await S.page.waitForTimeout(80);
   }
@@ -265,11 +265,12 @@ const FEATURES = [
     return { ok: missing.length === 0, detail: `${100 - missing.length} of 100 pages painted${missing.length ? ', missing ' + missing.join(',') : ''}`, hashes };
   } },
   { name: 'zoom', query: '&zoom=1', hashed: true, run: async (S) => {
-    const hashes = {}; const step = async (label) => { await S.page.waitForTimeout(400); const p = await painted(S, 1); hashes[label] = p?.hash ?? null; };
+    const hashes = {}; // a zoom step re-renders the page after the click: wait until the canvas has stayed the same for a while
+    const step = async (label) => { await S.page.waitForTimeout(600); const p = await painted(S, 1, 90000, 8); hashes[label] = p?.hash ?? null; };
     await step('start');
     await S.page.click('[aria-label="Zoom in"]'); await step('in');
     await S.page.click('[aria-label="Zoom in"]'); await step('in2');
-    for (let i = 0; i < 3; i++) await S.page.click('[aria-label="Zoom out"]');
+    for (let i = 0; i < 3; i++) { await S.page.click('[aria-label="Zoom out"]'); await S.page.waitForTimeout(300); }
     await step('out3');
     await S.page.click('[aria-label="Fit width"]'); await step('fit-width');
     await S.page.evaluate(() => window.__viewer.current.setZoom('fit-page')); await step('fit-page');
