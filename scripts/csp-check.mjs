@@ -170,7 +170,7 @@ async function painted(S, n = 1, timeout = 90000) {
       if (!c || !c.width) return null;
       const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
       let blank = true;
-      for (let i = 0; i < px.length; i += 4) if (px[i] < 250 || px[i + 1] < 250 || px[i + 2] < 250) { blank = false; break; }
+      for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 0 && (px[i] < 250 || px[i + 1] < 250 || px[i + 2] < 250)) { blank = false; break; }
       // the hash is of the pixels: an encoded PNG is not always the same bytes for the same pixels
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', px));
       return { hash: Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12), blank,
