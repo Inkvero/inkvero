@@ -126,7 +126,7 @@ The editor's menus and pop-ups use fixed positioning: do not place it inside an 
 
 ## Under a strict content security policy
 
-The viewer and the editor can run on a page whose policy allows no inline code, no `eval` and no WebAssembly. They are checked in Chromium, WebKit and Firefox under this policy, sent as a response header on every response, the page, the worker and the data files included:
+The viewer can run on a page whose policy allows no inline code, no `eval` and no WebAssembly, and the editor can open and show documents there (its editing features were not checked under such a policy). Both are checked in Chromium, WebKit and Firefox under this policy, sent as a response header on every response, the page, the worker and the data files included:
 
 ```
 default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'
@@ -164,7 +164,7 @@ Each component opens its own pdf.js worker, so two components with different val
 
 ### What it costs
 
-**Colour.** pdf.js manages colour only with WebAssembly. Without it an ICC profile in a PDF is ignored, and DeviceCMYK and CMYK JPEG images use the plain conversion formula. RGB content and JPEG images in RGB are unchanged. The table compares the first page of test pages made for this purpose, shown without WebAssembly, against the same page with it, in Chromium 160. WebKit 27.2 agrees within one level. The pages hold saturated test colours and a photograph-like image; colour areas fill 45.7 % of each page.
+**Colour.** pdf.js manages colour only with WebAssembly. Without it an ICC profile in a PDF is ignored, and DeviceCMYK and CMYK JPEG images use the plain conversion formula. RGB content and JPEG images in RGB are unchanged. The table compares the first page of test pages made for this purpose, shown without WebAssembly, against the same page with it, in Chromium 160. WebKit 27.2 agrees within one level. The pages hold saturated test colours and a photograph-like image, so the shares in the last column depend on how much of each page is coloured.
 
 | Colour space of the test page | Largest channel difference (of 255) | Share of the page's pixels that differ |
 | --- | --- | --- |
@@ -177,7 +177,7 @@ Each component opens its own pdf.js worker, so two components with different val
 
 Black and K-only greys in CMYK become slightly lighter and bluer: K 100 % goes from RGB 34, 31, 33 to 44, 46, 53. A profile that sits only inside a JPEG is applied or not by the browser's own decoder, whatever this prop says. The plain sentence: colour-managed display needs WebAssembly.
 
-**Speed.** The JavaScript decoders give the same pixels as the WebAssembly ones. For an A4 page at 300 dpi, JBIG2 and CCITT take tens of milliseconds longer. JPEG 2000 is about 4 to 6 times slower: about 1.2 s for a greyscale page and about 3 s for a colour page, against about 0.25 s and 0.5 s with WebAssembly. These are measurements of a plain generic JBIG2 region and plain CCITT; a scanner's JBIG2 with symbol dictionaries was not measured.
+**Speed.** The JavaScript decoders give the same pixels as the WebAssembly ones. For an A4 page at 300 dpi, JBIG2 and CCITT take up to about 150 ms longer. JPEG 2000 is about 4 to 6 times slower: about 1.2 s for a greyscale page and about 3 s for a colour page, against about 0.25 s and 0.5 s with WebAssembly. These are measurements of a plain generic JBIG2 region and plain CCITT; a scanner's JBIG2 with symbol dictionaries was not measured.
 
 **Console output.** Even with WebAssembly off, pdf.js writes one warning to the console from its worker for each document with a Type 4 function:
 
