@@ -86,4 +86,26 @@ Test outputs (rendered pages, saved PDFs) go to `node_modules/.tmp/`, so they ne
 
 ## Checking in a browser
 
-Beyond the smoke tests, the UI (pointer handling, rendering, dialogs) has no automated browser tests yet. Before opening a pull request that changes it, run `npm run dev` and check the change by hand in the development app. In the pull request, say which browser you used; checks in Safari and Firefox are especially welcome, since the project is verified in Chrome only so far.
+Beyond the smoke tests and the content security policy check below, the UI (pointer handling, rendering, dialogs) has no automated browser tests yet. Before opening a pull request that changes it, run `npm run dev` and check the change by hand in the development app. In the pull request, say which browser you used; checks in Safari and Firefox are especially welcome, since the project is verified in Chrome only so far.
+
+### Content security policy check
+
+`npm run check:csp` opens the viewer in real browsers on a page served with a strict content security policy: the policy is sent as a response header on every response, the page's own files and the pdf.js worker included. It needs the built packages and Playwright's browsers:
+
+```sh
+npm run build:packages
+npx playwright-core install --with-deps chromium-headless-shell webkit firefox   # once
+npm run check:csp                                  # Chromium and WebKit
+npm run check:csp -- --browsers firefox --docs jbig2,type4
+```
+
+The policy is `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`. The test documents are generated at run time by `scripts/csp-test-documents.mjs` (fonts from `packages/pdf-editor/fonts` and the `source-sans` development dependency, both under the SIL Open Font License; everything else is made by the script), and the host page is `scripts/csp-host/`.
+
+For each document the check reports the WebAssembly attempts (an init script wraps the `WebAssembly` entry points in the page, and the check's server puts the same wrapper in front of the pdf.js worker's file), the `.wasm` files requested, the `securitypolicyviolation` events, the reports of a Report-Only twin of the policy (Chromium sends a worker's violations as reports) and the console lines about the policy, and compares the first page's pixels with the same page served without a policy.
+
+- Documents that need no WebAssembly (embedded TrueType and CFF fonts, the standard 14 fonts, JPEG, PNG with and without alpha, vector graphics, a transparency group, an sRGB output intent) must show none of it and be pixel-equal.
+- Documents pdf.js decodes with WebAssembly when it can (ICCBased colour with a non-sRGB profile, DeviceCMYK, JPEG 2000, JBIG2, CCITT, a Type 4 function) must show an attempt. Without that the check could not tell a viewer that avoids WebAssembly from one that is not asked to. Pages with ICCBased or DeviceCMYK colour may differ from the unrestricted rendering, because colour management is done in WebAssembly; the check prints that and does not fail on it.
+- A document of 100 pages with scan pages is paged through, zoomed, searched, selected and copied from, followed through a link, and downloaded; every page's pixels equal those without the policy.
+- `--props '{...}'` passes further props to the viewer and turns the expectation round: no WebAssembly attempt anywhere, no violation, pixel-equal everywhere.
+
+WebKit raises no `securitypolicyviolation` event and sends no report for a compile that a worker's policy refuses; it prints a console line instead. Zero events in WebKit therefore proves less than zero events in Chromium, which is why the check counts the attempts themselves and the console lines as well.

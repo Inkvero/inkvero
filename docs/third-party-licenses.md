@@ -64,7 +64,7 @@ The licence files sit next to the assets in `pdfjs-dist` (`cmaps/LICENSE`, `stan
 
 ## Development dependencies
 
-Build and test tools (TypeScript, Vite, oxlint, Changesets, type packages and so on) are used to develop and build Inkvero but are not part of anything that is published. Their licences are in their packages.
+Build and test tools (TypeScript, Vite, oxlint, Changesets, Playwright's driver, type packages and so on) are used to develop and build Inkvero but are not part of anything that is published. Their licences are in their packages. The `source-sans` package (Source Sans 3, SIL Open Font License 1.1) is read only by the content security policy check, to embed an OpenType font with CFF outlines in a test document; it is neither bundled nor shipped.
 
 ## Keeping this list current
 
