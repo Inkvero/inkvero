@@ -3,6 +3,7 @@ import { closeOcr, isOcrOpen, ocrPages, subscribeOcr, type OcrResult } from '../
 import { ocrEngine, type OcrLang } from '../ocr';
 import { formatPageRanges } from '../ranges';
 import { getState, useStore } from '../store';
+import { useFeature } from '../host';
 import { Icon } from '@inkvero/core/Icon';
 
 type Lang = 'eng' | 'deu' | 'both';
@@ -24,11 +25,12 @@ function describe(r: OcrResult): string {
   return parts.join(' ');
 }
 
-/** Panel for "OCR": recognise the text of scanned pages. Nothing is shown while it is closed. */
+/** Panel for "OCR": recognise the text of scanned pages. Nothing is shown while it is closed or OCR is off. */
 export function Ocr() {
+  const on = useFeature('ocr');
   const open = useSyncExternalStore(subscribeOcr, isOcrOpen, isOcrOpen);
   const has = useStore((s) => s.doc.pages.length > 0);
-  return open && has ? <Panel /> : null;
+  return on && open && has ? <Panel /> : null;
 }
 
 function Panel() {

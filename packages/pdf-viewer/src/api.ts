@@ -37,6 +37,8 @@ export interface PdfViewerProps {
   toolbar?: boolean | ToolbarItem[];
   /** Show the sidebar open on this view (`true` = thumbnails, the default), or start with it closed (`false`). */
   sidebar?: boolean | SidebarView;
+  /** With `false` the viewer never compiles WebAssembly (pdf.js then uses its JavaScript decoders). Default `true`. */
+  webAssembly?: boolean;
   onDocumentLoad?: (info: ViewerDocumentInfo) => void;
   /** The current page changed (1-based). */
   onPageChange?: (page: number) => void;

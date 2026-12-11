@@ -3,7 +3,7 @@ import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist';
 import { PDFDocument } from 'pdf-lib';
 import { ensureWorker, pdfjsAssetParams } from '@inkvero/core/assets';
-import { assets } from './host';
+import { assets, hostConfig } from './host';
 import { decryptPdf } from './crypt';
 import { invert, mul, rotAbout } from './geom';
 import type { Mat } from './geom';
@@ -25,7 +25,8 @@ export interface Source {
 export const sources: Source[] = [];
 
 /** A pdf.js loading task for these bytes, with the asset folders the host configured (host.ts; the bytes are
- *  copied). Also used to read a file that is not a source (redact.ts). */
+ *  copied), and without WebAssembly when the host switched it off. Also used to read a file that is not a source
+ *  (redact.ts). */
 export function pdfjsTask(bytes: Uint8Array) {
   const a = assets();
   ensureWorker(pdfjs.GlobalWorkerOptions, a);
@@ -33,6 +34,7 @@ export function pdfjsTask(bytes: Uint8Array) {
     data: bytes.slice(), // pdf.js detaches the buffer it is given
     ...pdfjsAssetParams(a),
     fontExtraProperties: true, // exposes real font names, which find/replace uses to pick a matching typeface
+    ...(hostConfig().webAssembly ? {} : { useWasm: false }),
   });
 }
 

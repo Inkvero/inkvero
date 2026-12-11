@@ -16,6 +16,8 @@ export interface HostConfig {
   globalShortcuts: boolean;
   /** The editor's root element (portals, drop target, container width). */
   root: HTMLElement | null;
+  /** pdf.js may compile WebAssembly (false: it is told not to; OCR is off then, see PdfEditor.tsx). */
+  webAssembly: boolean;
 }
 
 const ALL_ON: Required<EditorFeatures> = {
@@ -23,7 +25,7 @@ const ALL_ON: Required<EditorFeatures> = {
   extract: true, protect: true, reduce: true, exportImages: true,
 };
 
-let config: HostConfig = { features: ALL_ON, onSave: null, globalShortcuts: true, root: null };
+let config: HostConfig = { features: ALL_ON, onSave: null, globalShortcuts: true, root: null, webAssembly: true };
 let resolved: ResolvedAssets = resolveAssets();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
@@ -47,7 +49,7 @@ export function flushHostConfig() {
 const stripUndefined = <T extends object>(o: T): Partial<T> =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 const sameConfig = (a: HostConfig, b: HostConfig) =>
-  a.onSave === b.onSave && a.globalShortcuts === b.globalShortcuts && a.root === b.root
+  a.onSave === b.onSave && a.globalShortcuts === b.globalShortcuts && a.root === b.root && a.webAssembly === b.webAssembly
   && (Object.keys(ALL_ON) as FeatureName[]).every((k) => a.features[k] === b.features[k]);
 
 /** Asset locations (pdf.js, fonts, OCR) as absolute URLs. */

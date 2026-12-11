@@ -64,6 +64,9 @@ export interface PdfEditorProps {
   globalShortcuts?: boolean;
   /** Ask before the browser leaves the page while there are unsaved changes. Default `true`. */
   warnOnUnload?: boolean;
+  /** With `false` the editor never compiles WebAssembly: pdf.js uses its JavaScript decoders, and OCR (which exists
+   *  only as WebAssembly) is removed as with `features={{ ocr: false }}`. Default `true`. */
+  webAssembly?: boolean;
   /** Keep a recovery copy of unsaved work in the browser (IndexedDB) and offer it after a reload. Default `true`. */
   recovery?: boolean;
   className?: string;
