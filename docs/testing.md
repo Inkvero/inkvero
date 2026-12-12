@@ -90,12 +90,13 @@ Beyond the smoke tests and the content security policy check below, the UI (poin
 
 ### Content security policy check
 
-`npm run check:csp` opens the viewer and the editor in real browsers on a page served with a strict content security policy: the policy is sent as a response header on every response, the page's own files and the pdf.js worker included. It needs the built packages and Playwright's browsers:
+`npm run check:csp` runs Chromium and WebKit by default, and Firefox when you name it with `--browsers`. It opens the viewer and the editor in real browsers on a page served with a strict content security policy: the policy is sent as a response header on every response, the page's own files and the pdf.js worker included. It needs the built packages and Playwright's browsers:
 
 ```sh
 npm run build:packages
 npx playwright-core install --with-deps chromium-headless-shell webkit firefox   # once
 npm run check:csp                                  # Chromium and WebKit
+npm run check:csp -- --browsers chromium,webkit,firefox   # all three
 npm run check:csp -- --browsers firefox --docs jbig2,type4
 ```
 
@@ -104,9 +105,9 @@ The policy is `default-src 'self'; script-src 'self'; style-src 'self'; img-src 
 For each document the check reports the WebAssembly attempts (an init script wraps the `WebAssembly` entry points in the page, and the check's server puts the same wrapper in front of the pdf.js worker's file), the `.wasm` files requested, the `securitypolicyviolation` events, the reports of a Report-Only twin of the policy (Chromium sends a worker's violations as reports) and the console lines about the policy, and compares the first page's pixels with the same page served without a policy.
 
 - Documents that need no WebAssembly (embedded TrueType and CFF fonts, the standard 14 fonts, JPEG, PNG with and without alpha, vector graphics, a transparency group, an sRGB output intent) must show none of it and be pixel-equal.
-- Documents pdf.js decodes with WebAssembly when it can (ICCBased colour with a non-sRGB profile, DeviceCMYK, JPEG 2000, JBIG2, CCITT, a Type 4 function) must show an attempt. Without that the check could not tell a viewer that avoids WebAssembly from one that is not asked to. Pages with ICCBased or DeviceCMYK colour may differ from the unrestricted rendering, because colour management is done in WebAssembly; the check prints that and does not fail on it.
+- Documents pdf.js decodes with WebAssembly when it can (ICCBased colour with a matrix profile, DeviceCMYK, JPEG 2000, JBIG2, CCITT, a Type 4 function) must show an attempt, and the browser's refusal of it: a violation event, a report, or a console line (pdf.js's own "failed to compile" line counts, since WebKit shows nothing else for a Type 4 function). Without the attempt the check could not tell a viewer that avoids WebAssembly from one that is not asked to; without the refusal it could not tell that the policy is enforced at all (add `'wasm-unsafe-eval'` to the policy in a local copy and the check fails). The refusal is required for all six kinds; for a Type 4 function, which pdf.js compiles from memory with no request, the only trace in WebKit is pdf.js's own "failed to compile" line. Pages with ICCBased or DeviceCMYK colour may differ from the unrestricted rendering, because colour management is done in WebAssembly; the check does not fail on that, but with the prop set it measures the largest channel difference against the page with WebAssembly on and no policy and fails if it exceeds the figure in [Getting started](getting-started.md#what-it-costs).
 - A document of 100 pages with scan pages is paged through, zoomed, searched, selected and copied from, followed through a link, and downloaded; every page's pixels equal those without the policy.
 - The check runs twice: once with the prop unset, where the documents above must show an attempt, and once with `webAssembly={false}`, where no document may show a WebAssembly attempt, a violation or a report, and every page must equal the same page without a policy and with the prop set. `--half unset` or `--half set` runs one of the two; `--props '{...}'` runs a single half with those props for the viewer and the editor and expects no WebAssembly attempt.
-- The editor opens the same documents in both halves (first page only), and a password-protected document is opened with a wrong and then the right password. Printing is recorded, not asserted: under this policy the browser refuses the frame printing uses.
+- The editor opens the same documents in both halves (first page only), and a separate one-page password-protected document is opened with a wrong and then the right password. Printing is recorded, not asserted: under this policy the browser refuses the frame printing uses.
 
 WebKit raises no `securitypolicyviolation` event and sends no report for a compile that a worker's policy refuses; it prints a console line instead. Zero events in WebKit therefore proves less than zero events in Chromium, which is why the check counts the attempts themselves and the console lines as well.

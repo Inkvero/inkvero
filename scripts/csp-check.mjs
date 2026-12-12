@@ -27,6 +27,10 @@
 //   * The documents pdf.js decodes with WebAssembly (colour management, JPEG 2000, JBIG2, CCITT, Type 4 functions)
 //     do make an attempt, so the check can tell a viewer that avoids WebAssembly from one that is merely not
 //     asked: without it a passing run would prove nothing. (In the half with the prop set the expectation is reversed.)
+//     Each attempt must also be refused (a violation event, a report or a console line): that shows the policy is
+//     enforced; with 'wasm-unsafe-eval' added to the policy the check fails.
+//   * With the prop set, each colour document differs from the page with WebAssembly on and no policy by at most the
+//     documented figure (COLOUR_LIMITS, the table in docs/getting-started.md).
 //   * The first page's canvas is the same, pixel for pixel, as on a page served without a policy.
 //   * With --features: paging through 100 pages with scans, zoom, thumbnails and bookmarks, search, text selection and
 //     copy, links and download behave the same and cost no violation (beyond the documents' own WebAssembly attempts).
@@ -155,7 +159,7 @@ async function prepare(work) {
 const PAGE_CANVAS = (n) => (app === 'editor' ? `.page[data-num="${n}"] canvas.page-canvas` : `.page[data-page-number="${n}"] canvas.page-canvas`);
 
 /** A fresh context and page on `mode` ("strict" or "plain") showing `doc`, with everything observable recorded. */
-async function open(browser, ctx0, mode, doc, extraQuery = '') {
+async function open(browser, ctx0, mode, doc, extraQuery = '', withProps = propSet) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 1, acceptDownloads: true });
   await context.addInitScript({ content: PROBE });
   const page = await context.newPage();
@@ -163,7 +167,7 @@ async function open(browser, ctx0, mode, doc, extraQuery = '') {
   page.on('console', (m) => S.console.push(`${m.type()}: ${m.text().replace(/\s+/g, ' ').slice(0, 240)}`));
   page.on('pageerror', (e) => S.errors.push(String(e).slice(0, 200)));
   context.on('request', (r) => { if (/\.wasm(\?|$)/.test(r.url())) S.wasmRequests.push(r.url().replace(/.*\//, '')); });
-  const q = `doc=${doc}${propSet ? `&props=${encodeURIComponent(JSON.stringify(props))}` : ''}${extraQuery}`;
+  const q = `doc=${doc}${withProps ? `&props=${encodeURIComponent(JSON.stringify(props))}` : ''}${extraQuery}`;
   await page.goto(`http://127.0.0.1:${ctx0.port}/${mode}/${app === 'editor' ? 'editor' : 'index'}.html?${q}`, { waitUntil: 'load' });
   return S;
 }
@@ -172,11 +176,11 @@ async function loaded(S, timeout = 60000) {
   return S.page.evaluate(() => window.__check.events.find((e) => e.type === 'error')?.data ?? null);
 }
 /** The canvas of page n once it has stopped changing: { hash, blank } or null. */
-async function painted(S, n = 1, timeout = 90000, steady = 2) {
+async function painted(S, n = 1, timeout = 90000, steady = 2, raw = false) {
   const t0 = Date.now();
   let last = null, same = 0;
   while (Date.now() - t0 < timeout) {
-    const data = await S.page.evaluate(async ([sel, wantPng]) => {
+    const data = await S.page.evaluate(async ([sel, wantPng, wantRaw]) => {
       const c = document.querySelector(sel);
       if (!c || !c.width) return null;
       const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
@@ -185,8 +189,9 @@ async function painted(S, n = 1, timeout = 90000, steady = 2) {
       // the hash is of the pixels: an encoded PNG is not always the same bytes for the same pixels
       const digest = new Uint8Array(await crypto.subtle.digest('SHA-1', px));
       return { hash: Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('').slice(0, 12), blank,
-        size: `${c.width}x${c.height}`, url: wantPng ? c.toDataURL('image/png') : null };
-    }, [PAGE_CANVAS(n), !!process.env.CSP_CHECK_SAVE]).catch(() => null);
+        size: `${c.width}x${c.height}`, url: wantPng ? c.toDataURL('image/png') : null,
+        pixels: wantRaw ? btoa(Array.from(px, (b) => String.fromCharCode(b)).join('')) : null };
+    }, [PAGE_CANVAS(n), !!process.env.CSP_CHECK_SAVE, raw]).catch(() => null);
     if (data && !data.blank) {
       if (data.hash === last) { if (++same >= steady) return data; } else { last = data.hash; same = 0; }
     }
@@ -195,9 +200,14 @@ async function painted(S, n = 1, timeout = 90000, steady = 2) {
   return null;
 }
 /** Everything the probe, the server and the console saw on this page. */
-async function observe(S) {
+async function observe(S, tag) {
   await S.page.waitForTimeout(900); // late reports
-  const probe = await S.page.evaluate(() => window.__probe ?? { attempts: [], violations: [] }).catch(() => ({ attempts: [], violations: [], gone: true }));
+  // No answer from the probe must never read as "no attempts": it is a failure of the check itself.
+  let probe = await S.page.evaluate(() => window.__probe ?? null).catch(() => null);
+  if (!probe || !Array.isArray(probe.attempts) || !Array.isArray(probe.violations)) {
+    expect(false, `${tag}: the probe in the page did not answer (the page was gone or the probe was not installed)`);
+    probe = { attempts: [], violations: [] };
+  }
   const policyConsole = S.console.filter((l) => /content security policy|refused to|violates|blocked by/i.test(l));
   return {
     attempts: probe.attempts.map((a) => `${a.role}:${a.api}`),
@@ -214,18 +224,43 @@ const close = (S) => S.context.close().catch(() => {});
 // ---- the run ----------------------------------------------------------------------------------------------------
 const failures = [];
 const notes = [];
+const measured = [];
+/** The largest channel difference (of 255) the docs state for the page with the prop set under the policy against the
+ *  page with WebAssembly on and no policy, per colour document. */
+const COLOUR_LIMITS = { iccsrgb: 10, iccbased: 143, iccp3: 117, devicecmyk: 47 };
+function pixelDifference(a, b) {
+  const x = Buffer.from(a, 'base64'), y = Buffer.from(b, 'base64');
+  let max = 0, differing = 0;
+  for (let i = 0; i < x.length; i += 4) {
+    let d = 0;
+    for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(x[i + c] - y[i + c]));
+    if (d > 0) differing++;
+    if (d > max) max = d;
+  }
+  return { max, share: (100 * differing) / (x.length / 4) };
+}
 function expect(ok, message) { if (!ok) failures.push(message); return ok; }
 
 async function checkDocument(browser, bname, ctx0, doc) {
   const wasmKind = doc in WASM_KINDS;
   const strict = await open(browser, ctx0, 'strict', doc);
   const error = await loaded(strict).catch((e) => `no load: ${e.message.split('\n')[0]}`);
-  const strictPage = await painted(strict, 1, 30000);
-  const seen = await observe(strict);
+  const colour = propSet && doc in COLOUR_LIMITS; // compared with the page as released, pixel by pixel
+  const strictPage = await painted(strict, 1, 30000, 2, colour);
+  const tag = `${bname} ${app} ${doc}`;
+  const seen = await observe(strict, `${tag} (policy)`);
   const plain = await open(browser, ctx0, 'plain', doc);
   await loaded(plain).catch(() => {});
   const plainPage = await painted(plain, 1, 30000);
-  await observe(plain);
+  await observe(plain, `${tag} (no policy)`);
+  // For a colour document with the prop set: the page as released, WebAssembly on, no policy.
+  let released = null;
+  if (colour) {
+    const ref = await open(browser, ctx0, 'plain', doc, '', false);
+    await loaded(ref).catch(() => {});
+    released = await painted(ref, 1, 30000, 2, true);
+    await close(ref);
+  }
   if (process.env.CSP_CHECK_SAVE && strictPage && plainPage) {
     writeFileSync(path.join(process.env.CSP_CHECK_SAVE, `${bname}-${doc}-strict.png`), Buffer.from(strictPage.url.split(',')[1], 'base64'));
     writeFileSync(path.join(process.env.CSP_CHECK_SAVE, `${bname}-${doc}-plain.png`), Buffer.from(plainPage.url.split(',')[1], 'base64'));
@@ -233,14 +268,27 @@ async function checkDocument(browser, bname, ctx0, doc) {
   await close(strict); await close(plain);
 
   const attemptsExpected = wasmKind && !propSet;
-  const tag = `${bname} ${app} ${doc}`;
   expect(error === null, `${tag}: the viewer reported an error: ${error}`);
   expect(!!strictPage && !!plainPage, `${tag}: no page 1 was painted (strict ${!!strictPage}, plain ${!!plainPage})`);
   const equal = !!strictPage && !!plainPage && strictPage.hash === plainPage.hash;
-  const mustEqual = propSet || !['iccbased', 'devicecmyk'].includes(doc); // colour management differs without WebAssembly (documented)
+  const mustEqual = propSet || !(doc in COLOUR_LIMITS); // colour management differs without WebAssembly (documented)
   if (mustEqual) expect(equal, `${tag}: page 1 differs under the policy (canvas ${strictPage?.size} against ${plainPage?.size})`);
+  let shift = null;
+  if (colour) {
+    shift = strictPage && released && strictPage.size === released.size ? pixelDifference(strictPage.pixels, released.pixels) : null;
+    if (expect(shift !== null, `${tag}: the colour page could not be compared with the page as released`)) {
+      expect(shift.max <= COLOUR_LIMITS[doc], `${tag}: largest channel difference ${shift.max} against the page with WebAssembly on and no policy exceeds the documented ${COLOUR_LIMITS[doc]}`);
+      measured.push(`${bname} ${app} ${doc}: largest channel difference ${shift.max} of 255, ${shift.share.toFixed(1)} % of pixels differ (documented ${COLOUR_LIMITS[doc]})`);
+    }
+  }
   if (attemptsExpected) {
     expect(seen.attempts.length > 0, `${tag}: no WebAssembly attempt although none is avoided: the document does not exercise what it should (the check would prove nothing)`);
+    // The policy must be enforced: the browser refused the compile, and says so as a report, an event or a console line.
+    // A refusal is required for every kind. pdf.js's own line when its compile throws counts too: a Type 4 function is
+    // compiled from memory with no request, and WebKit gives nothing else for it in a worker.
+    const compileFailed = seen.console.filter((l) => /CompileError|failed to compile .*wasm/i.test(l));
+    const refused = seen.violations.length + seen.reports.length + seen.policyConsole.length + compileFailed.length;
+    expect(refused > 0, `${tag}: WebAssembly was attempted but no refusal was seen (no event, no report, no console line, no failed compile): the policy is not shown to be enforced`);
   } else {
     expect(seen.attempts.length === 0, `${tag}: WebAssembly attempts: ${seen.attempts.join(', ')}`);
     expect(seen.violations.length === 0, `${tag}: violation events: ${seen.violations.join('; ')}`);
@@ -349,7 +397,7 @@ async function checkFeatures(browser, bname, ctx0, work) {
       const S = await open(browser, ctx0, mode, feature.doc ?? 'big100', feature.query);
       let result, seen;
       try { if (!feature.noLoad) await loaded(S); result = await feature.run(S, work); } catch (e) { result = { ok: false, detail: String(e.message).split('\n')[0] }; }
-      seen = await observe(S);
+      seen = await observe(S, tag);
       await close(S);
       hashesBy[mode] = result.hashes;
       if (mode === 'strict') {
@@ -419,6 +467,7 @@ async function main() {
   } finally {
     if (keep) console.log(`\nworking folder kept: ${work}`); else rmSync(work, { recursive: true, force: true });
   }
+  if (measured.length) console.log(`\ncolour, prop set against WebAssembly on without a policy:\n${measured.map((n) => '  ' + n).join('\n')}`);
   if (notes.length) console.log(`\nnotes:\n${notes.map((n) => '  ' + n).join('\n')}`);
   if (failures.length) { console.log(`\n${failures.length} failure(s):\n${failures.map((f) => '  - ' + f).join('\n')}`); process.exit(1); }
   console.log('\nall checks passed');

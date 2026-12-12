@@ -47,7 +47,9 @@ export const HOST_KINDS = {
   outputintent: 'sRGB output intent, DeviceRGB content',
 };
 export const WASM_KINDS = {
-  iccbased: 'ICCBased colour, a generated non-sRGB (wide gamut matrix) profile',
+  iccsrgb: 'ICCBased colour, a generated sRGB matrix profile (gamma 2.2)',
+  iccbased: 'ICCBased colour, a generated Adobe RGB (1998) matrix profile (gamma 2.2)',
+  iccp3: 'ICCBased colour, a generated Display P3 matrix profile (gamma 2.2)',
   devicecmyk: 'DeviceCMYK fills and image',
   jpx: 'JPEG 2000 image',
   jbig2: 'JBIG2 generic region',
@@ -192,8 +194,10 @@ function iccProfile(description, [r, g, b], gamma) {
 }
 const SRGB_PROFILE = () => iccProfile('Generated sRGB-like profile',
   [[0.43607, 0.22249, 0.01392], [0.38515, 0.71687, 0.09708], [0.14307, 0.06061, 0.71410]], 2.2);
-const WIDE_PROFILE = () => iccProfile('Generated wide-gamut test profile',
+const WIDE_PROFILE = () => iccProfile('Generated Adobe RGB (1998) test profile',
   [[0.60974, 0.31111, 0.01947], [0.20528, 0.62567, 0.06087], [0.14919, 0.06322, 0.74457]], 2.2);
+const P3_PROFILE = () => iccProfile('Generated Display P3 test profile',
+  [[0.51512, 0.24120, -0.00105], [0.29198, 0.69225, 0.04189], [0.15710, 0.06657, 0.78407]], 2.2);
 
 // JBIG2: one immediate generic region (template 0), coded with the arithmetic coder of ITU-T T.88 annex E.
 const QE = [
@@ -451,11 +455,11 @@ async function outputIntent() {
   return doc;
 }
 
-async function iccBased() {
+async function iccBased(kind = 'iccbased', makeProfile = WIDE_PROFILE) {
   const doc = await newDocument('ICCBased');
-  const page = await titledPage(doc, WASM_KINDS.iccbased);
+  const page = await titledPage(doc, WASM_KINDS[kind]);
   const ctx = doc.context;
-  const profile = ctx.register(ctx.flateStream(WIDE_PROFILE(), { N: 3, Alternate: 'DeviceRGB' }));
+  const profile = ctx.register(ctx.flateStream(makeProfile(), { N: 3, Alternate: 'DeviceRGB' }));
   addResource(page, 'ColorSpace', 'CS0', ctx.obj([PDFName.of('ICCBased'), profile]));
   const raw = Buffer.alloc(320 * 200 * 3);
   for (let y = 0; y < 200; y++) for (let x = 0; x < 320; x++) raw.set(photo(x, y).slice(0, 3), (y * 320 + x) * 3);
@@ -620,7 +624,8 @@ function encrypted() {
 
 const BUILDERS = {
   truetype, cff, standard14, jpeg, png, vector, transparency, outputintent: outputIntent,
-  iccbased: iccBased, devicecmyk: deviceCmyk, jpx, jbig2, ccitt, type4, big100, encrypted,
+  iccsrgb: () => iccBased('iccsrgb', SRGB_PROFILE), iccbased: () => iccBased('iccbased', WIDE_PROFILE),
+  iccp3: () => iccBased('iccp3', P3_PROFILE), devicecmyk: deviceCmyk, jpx, jbig2, ccitt, type4, big100, encrypted,
 };
 
 /** Writes every document into `dir` as <name>.pdf and returns { host: [names], wasm: [names], other: [names] }. */

@@ -136,7 +136,7 @@ The check is `npm run check:csp`, described in [Testing](testing.md). It also co
 
 ### What works with nothing to set
 
-Documents whose pages need no WebAssembly open and behave as without a policy: embedded TrueType and CFF fonts, the standard fonts, JPEG and PNG images, vector graphics, transparency. Paging, zoom, thumbnails, bookmarks, search, text selection, links, passwords and download were checked on a document of 100 pages and gave the same results as without a policy.
+Documents whose pages need no WebAssembly open and behave as without a policy: embedded TrueType and CFF fonts, the standard fonts, JPEG and PNG images, vector graphics, transparency. Paging, zoom, thumbnails, bookmarks, search, text selection, links and download were checked on a document of 100 pages and gave the same results as without a policy; the 100 pages include scan pages, and those do cost a violation each time pdf.js tries WebAssembly for them, as the next section describes. Opening a password-protected document, with a wrong and then the right password, was checked on a separate one-page encrypted document and also behaved as without a policy.
 
 ### What pdf.js tries to compile
 
@@ -158,26 +158,26 @@ Under the policy above the browser refuses the compile and pdf.js falls back to 
 <PdfEditor webAssembly={false} />
 ```
 
-With `webAssembly={false}` the component never compiles WebAssembly: it asks pdf.js for its JavaScript decoders from the start, so the six kinds above cost no violation. In the editor, OCR is then off as well, as with `features={{ ocr: false }}`, because its engine exists only as WebAssembly. The default is `true`, and with the prop unset or `true` pdf.js is opened exactly as before. With the prop set, the check saw no WebAssembly attempt on any test document in any of the three browsers.
+With `webAssembly={false}` the component never compiles WebAssembly: it asks pdf.js for its JavaScript decoders from the start, so the six kinds above cost no violation. In the editor, OCR is then off as well, as with `features={{ ocr: false }}`, because its engine exists only as WebAssembly. Only the boolean `false` turns WebAssembly off. The default is `true`, and with the prop unset or `true` pdf.js is opened exactly as before. Set the prop before a document is opened: the viewer opens the document again when it changes, but the editor does not reopen a document that is already open. With the prop set, the check saw no WebAssembly attempt on any test document in any of the three browsers.
 
 Each component opens its own pdf.js worker, so two components with different values share nothing. If your page sets one worker port for all of them (`GlobalWorkerOptions.workerPort`), the worker is shared and the value cannot differ per component: use the same value on every component.
 
 ### What it costs
 
-**Colour.** pdf.js manages colour only with WebAssembly. Without it an ICC profile in a PDF is ignored, and DeviceCMYK and CMYK JPEG images use the plain conversion formula. RGB content and JPEG images in RGB are unchanged. The table compares the first page of test pages made for this purpose, shown without WebAssembly, against the same page with it, in Chromium 160. WebKit 27.2 agrees within one level. The pages hold saturated test colours and a photograph-like image, so the shares in the last column depend on how much of each page is coloured.
+**Colour.** pdf.js manages colour only with WebAssembly. Without it an ICC profile in a PDF is ignored, and DeviceCMYK and CMYK JPEG images use the plain conversion formula. RGB content and JPEG images in RGB are unchanged. The table compares the first page of four test documents, shown with `webAssembly={false}` under the policy above, against the same page shown with WebAssembly and no policy. The documents are written by `scripts/csp-test-documents.mjs` in the repository (the profiles are small matrix profiles written by the same script, each with a plain gamma 2.2 curve, not the curve of the official sRGB, Adobe RGB or Display P3 profiles), and `npm run check:csp` asserts every figure in the table in Chromium, WebKit and Firefox. The figures are the largest over Chromium 160, WebKit 27.2 and Firefox 162; they are equal in all three except Display P3, which measures 116 in Chromium and Firefox and 117 in WebKit. The pages hold saturated test colours and a photograph-like image, so the shares in the last column depend on how much of each page is coloured.
 
-| Colour space of the test page | Largest channel difference (of 255) | Share of the page's pixels that differ |
+| Test document | Largest channel difference (of 255) | Share of the page's pixels that differ |
 | --- | --- | --- |
-| ICCBased, sRGB profile | 1 | 17.9 % |
-| ICCBased, Adobe RGB (1998) primaries | 142 | 45.7 % |
-| ICCBased, Display P3 primaries | 117 | 45.7 % |
-| ICCBased, CMYK profile | 43 | 45.7 % |
-| DeviceCMYK fills and image | 47 | 45.7 % |
-| CMYK JPEG image | 44 | 28.6 % |
+| `iccsrgb`: ICCBased, sRGB primaries, gamma 2.2 | 10 | 45.6 % |
+| `iccbased`: ICCBased, Adobe RGB (1998) colorants, gamma 2.2 | 143 | 45.7 % |
+| `iccp3`: ICCBased, Display P3 primaries, gamma 2.2 | 117 | 45.7 % |
+| `devicecmyk`: DeviceCMYK fills and image | 47 | 45.7 % |
+
+Other wide-gamut and CMYK content shifts in the same way, by an amount that depends on the profile: ICC CMYK profiles and CMYK JPEG images were not measured.
 
 Black and K-only greys in CMYK become slightly lighter and bluer: K 100 % goes from RGB 34, 31, 33 to 44, 46, 53. A profile that sits only inside a JPEG is applied or not by the browser's own decoder, whatever this prop says. The plain sentence: colour-managed display needs WebAssembly.
 
-**Speed.** The JavaScript decoders give the same pixels as the WebAssembly ones. For an A4 page at 300 dpi, JBIG2 and CCITT take up to about 150 ms longer. JPEG 2000 is about 4 to 6 times slower: about 1.2 s for a greyscale page and about 3 s for a colour page, against about 0.25 s and 0.5 s with WebAssembly. These are measurements of a plain generic JBIG2 region and plain CCITT; a scanner's JBIG2 with symbol dictionaries was not measured.
+**Speed.** The JavaScript decoders give the same pixels as the WebAssembly ones. The figures here are indicative measurements, made once by hand on an Apple M1 laptop in December 2026; no script in the repository produces them. For an A4 page at 300 dpi, JBIG2 and CCITT take up to about 150 ms longer. JPEG 2000 is about 4 to 6 times slower: about 1.2 s for a greyscale page and about 3 s for a colour page, against about 0.25 s and 0.5 s with WebAssembly. These are measurements of a plain generic JBIG2 region and plain CCITT; a scanner's JBIG2 with symbol dictionaries was not measured.
 
 **Console output.** Even with WebAssembly off, pdf.js writes one warning to the console from its worker for each document with a Type 4 function:
 
@@ -189,7 +189,7 @@ It is not a policy violation and the result is correct. A host whose tests fail 
 
 ### Printing and where the assets come from
 
-Printing goes through a hidden frame that shows the document from a `blob:` URL. Under the policy above that frame falls under `default-src` and is refused, whatever the prop says. Chromium reports it through `onError` within a second ("This browser blocked printing. Download the PDF and print it instead."). WebKit and Firefox do not report it reliably: WebKit does not call `onError` at all, and Firefox called it in some runs only after about 20 seconds, so the user may see nothing happen. Download is not affected and saves the original bytes.
+Printing goes through a hidden frame that shows the document from a `blob:` URL. Under the policy above that frame falls under `default-src` and is refused, whatever the prop says. Chromium reports it through `onError` ("This browser blocked printing. Download the PDF and print it instead."). WebKit and Firefox do not report it reliably, so the user may see nothing happen. Download is not affected and saves the original bytes.
 
 Serve the assets from your own origin. A worker loaded from another origin is started from a `blob:` URL, which this policy does not allow.
 
