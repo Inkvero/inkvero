@@ -33,7 +33,9 @@ export const PdfEditor: ForwardRefExoticComponent<PdfEditorProps & RefAttributes
 
   // Configuration the rest of the editor reads (host.ts): set while rendering so the children see it now; their
   // subscribers are told after the commit.
-  setHostConfig({ features: features ?? {}, onSave: onSave ?? null, globalShortcuts }, true);
+  // Without WebAssembly there is no OCR (its engine is WebAssembly only): it is off whatever `features` says.
+  const webAssembly = props.webAssembly !== false;
+  setHostConfig({ features: webAssembly ? features ?? {} : { ...features, ocr: false }, onSave: onSave ?? null, globalShortcuts, webAssembly }, true);
   const assetKey = typeof assets === 'string' ? assets : JSON.stringify(assets ?? null);
   useLayoutEffect(() => {
     setAssets(assets);

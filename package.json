@@ -21,12 +21,16 @@
     "test:smoke": "npm test --workspaces --if-present",
     "check:bundle": "node scripts/check-bundles.mjs",
     "version-packages": "changeset version && npm install --package-lock-only --no-audit --no-fund",
-    "test:release": "node --test \"scripts/*.test.mjs\""
+    "test:release": "node --test \"scripts/*.test.mjs\"",
+    "check:csp": "node scripts/csp-check.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",
     "@types/node": "26.6.11",
     "oxlint": "1.95.0",
-    "typescript": "7.0.2"
+    "playwright-core": "1.66.0",
+    "source-sans": "3.52.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
   }
 }

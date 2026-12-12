@@ -18,10 +18,11 @@ export class PasswordCancelled extends Error {
   }
 }
 
-/** Open `bytes` (a copy is handed to pdf.js). Rejects with PasswordCancelled when the user cancels the password. */
-export async function openDocument(bytes: Uint8Array, name: string, assets: ResolvedAssets, ask: AskPassword, signal: AbortSignal): Promise<PDFDocumentProxy> {
+/** Open `bytes` (a copy is handed to pdf.js). Rejects with PasswordCancelled when the user cancels the password.
+ *  With `webAssembly` false, pdf.js is told not to compile WebAssembly (its JavaScript decoders are used). */
+export async function openDocument(bytes: Uint8Array, name: string, assets: ResolvedAssets, webAssembly: boolean, ask: AskPassword, signal: AbortSignal): Promise<PDFDocumentProxy> {
   ensureWorker(pdfjs.GlobalWorkerOptions, assets);
-  const task = pdfjs.getDocument({ data: bytes.slice(), ...pdfjsAssetParams(assets) });
+  const task = pdfjs.getDocument({ data: bytes.slice(), ...pdfjsAssetParams(assets), ...(webAssembly ? {} : { useWasm: false }) });
   let cancelled = false;
   task.onPassword = (update: (password: string) => void, reason: number) => {
     void ask(reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD).then((pw) => {

@@ -1,0 +1,46 @@
+name: Content security policy check, newest pdf.js
+
+# The packages accept any pdfjs-dist 6.x. This runs the browser check against the newest one, so that a release
+# that changes what the WebAssembly prop governs shows within a week. It fails loudly: a red run is the signal.
+on:
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  csp:
+    name: Content security policy, newest pdfjs-dist 6.x (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit, firefox]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install the newest pdfjs-dist 6.x over the lockfile
+        run: |
+          npm install --no-save --no-audit --no-fund pdfjs-dist@6
+          echo "locked:    $(node -p "require('./package-lock.json').packages['node_modules/pdfjs-dist'].version")"
+          echo "installed: $(node -p "require('pdfjs-dist/package.json').version")"
+
+      - run: npm run build:packages
+
+      - name: Install the browser and OpenJPEG
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libopenjp2-tools
+          npx playwright-core install --with-deps ${{ matrix.browser == 'chromium' && 'chromium-headless-shell' || matrix.browser }}
+
+      - name: Check, with the prop unset and set
+        run: npm run check:csp -- --browsers ${{ matrix.browser }}

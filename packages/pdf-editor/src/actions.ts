@@ -732,6 +732,7 @@ const setOcr = (v: boolean) => { if (ocrOpen !== v) { ocrOpen = v; ocrListeners.
 export const subscribeOcr = (l: () => void) => { ocrListeners.add(l); return () => { ocrListeners.delete(l); }; };
 export const isOcrOpen = () => ocrOpen;
 export function openOcr() {
+  if (!feature('ocr')) return;
   if (getState().ui.tool === 'deskew') closeDeskew();
   closeExtract();
   closeDecor();
@@ -764,6 +765,7 @@ export interface OcrResult {
  * and keeps what is done. Null when there was nothing to do.
  */
 export async function ocrPages(ids: string[], langs: OcrLang[], force: boolean): Promise<OcrResult | null> {
+  if (!feature('ocr')) return null;
   const want = new Set(ids);
   const scope = getState().doc.pages.map((rec, i) => ({ rec, num: i + 1 })).filter((p) => want.has(p.rec.id));
   if (!scope.length) return null;

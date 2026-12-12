@@ -36,13 +36,14 @@ const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
 /** A read-only PDF viewer. Fills the element it is placed in; several can be on one page. */
 export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes<PdfViewerHandle>> = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(props, ref) {
   const { file, fileName, assets, initialZoom = 'fit-width', toolbar = true, sidebar = true, className, style } = props;
+  const webAssembly = props.webAssembly !== false;
   const latest = useRef(props);
   useLayoutEffect(() => { latest.current = props; });
   const assetKey = typeof assets === 'string' ? assets : JSON.stringify(assets ?? null);
   const resolved = useMemo(() => resolveAssets(assets), [assetKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The outcome of loading `file` (with these settings); while it is not there yet the status is derived. */
-  const [loaded, setLoaded] = useState<{ file: PdfViewerProps['file']; fileName?: string; resolved: typeof resolved; status: Status } | null>(null);
+  const [loaded, setLoaded] = useState<{ file: PdfViewerProps['file']; fileName?: string; resolved: typeof resolved; webAssembly: boolean; status: Status } | null>(null);
   const [ask, setAsk] = useState<{ name: string; wrong: boolean; answer: (pw: string | null) => void } | null>(null);
   const [zoom, setZoomState] = useState(1);
   const [current, setCurrent] = useState(0);
@@ -64,7 +65,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const searchRun = useRef(0);
 
   const status: Status = !file ? { kind: 'empty' }
-    : loaded && loaded.file === file && loaded.fileName === fileName && loaded.resolved === resolved ? loaded.status
+    : loaded && loaded.file === file && loaded.fileName === fileName && loaded.resolved === resolved && loaded.webAssembly === webAssembly ? loaded.status
       : { kind: 'loading', name: fileName || nameOf(file) };
   const doc = status.kind === 'ready' ? status.doc : null;
   const found = searched && searched.doc === doc ? searched : null;
@@ -75,10 +76,10 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const ac = new AbortController();
     const name = fileName || nameOf(file);
     let opened: PDFDocumentProxy | null = null;
-    const setStatus = (status: Status) => setLoaded({ file, fileName, resolved, status });
+    const setStatus = (status: Status) => setLoaded({ file, fileName, resolved, webAssembly, status });
     (async () => {
       const bytes = await readInput(file, ac.signal);
-      const pdf = await openDocument(bytes, name, resolved, (wrong) => new Promise((answer) => {
+      const pdf = await openDocument(bytes, name, resolved, webAssembly, (wrong) => new Promise((answer) => {
         setAsk({ name, wrong, answer: (pw) => { setAsk(null); answer(pw); } });
       }), ac.signal);
       opened = pdf;
@@ -103,7 +104,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       setAsk((a) => { a?.answer(null); return null; });
       void opened?.loadingTask.destroy();
     };
-  }, [file, fileName, resolved]);
+  }, [file, fileName, resolved, webAssembly]);
 
   // ---- scrolling: current page and which pages to render ----------------------------------------------------------
   const track = useCallback(() => {

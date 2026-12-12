@@ -55,6 +55,38 @@ jobs:
       - name: Bundle check
         run: npm run check:bundle
 
+  # Opens the built viewer and editor in real browsers on a page served with a strict content security policy:
+  # with the prop that turns WebAssembly off, no violation and no attempt to use it; without it, the documents
+  # that need it show an attempt; the same pixels as without the policy (scripts/csp-check.mjs).
+  csp:
+    name: Content security policy (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit, firefox]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      # opj_compress writes the JPEG 2000 pictures of the test documents.
+      - name: Install the browser and OpenJPEG
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libopenjp2-tools
+          npx playwright-core install --with-deps ${{ matrix.browser == 'chromium' && 'chromium-headless-shell' || matrix.browser }}
+
+      - name: Check
+        run: npm run check:csp -- --browsers ${{ matrix.browser }}
+
   # Pins the Node line contributors use (.nvmrc) and checks the packed tarballs.
   pack:
     name: Pack
