@@ -14,8 +14,8 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@inkvero/pdf-editor": "0.1.1",
-    "@inkvero/pdf-viewer": "0.1.1",
+    "@inkvero/pdf-editor": "0.2.0",
+    "@inkvero/pdf-viewer": "0.2.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
