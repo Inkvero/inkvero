@@ -208,6 +208,10 @@ async function observe(S, tag) {
     expect(false, `${tag}: the probe in the page did not answer (the page was gone or the probe was not installed)`);
     probe = { attempts: [], violations: [] };
   }
+  // Not a policy line, and not matched here on purpose: Firefox logs "The execution of microtasks on this page was reordered
+  // to avoid unsafe execution." (a JavaScript warning) once per page pdf.js draws or reads text from, with or without a policy
+  // or WebAssembly, because pdf.js's message handler returns a promise from the start() of a ReadableStream. It stays in
+  // `console` (and the notes) and is documented in docs/getting-started.md.
   const policyConsole = S.console.filter((l) => /content security policy|refused to|violates|blocked by/i.test(l));
   return {
     attempts: probe.attempts.map((a) => `${a.role}:${a.api}`),

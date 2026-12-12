@@ -179,13 +179,13 @@ Black and K-only greys in CMYK become slightly lighter and bluer: K 100 % goes f
 
 **Speed.** The JavaScript decoders give the same pixels as the WebAssembly ones. The figures here are indicative measurements, made once by hand on an Apple M1 laptop in December 2026; no script in the repository produces them. For an A4 page at 300 dpi, JBIG2 and CCITT take up to about 150 ms longer. JPEG 2000 is about 4 to 6 times slower: about 1.2 s for a greyscale page and about 3 s for a colour page, against about 0.25 s and 0.5 s with WebAssembly. These are measurements of a plain generic JBIG2 region and plain CCITT; a scanner's JBIG2 with symbol dictionaries was not measured.
 
-**Console output.** Even with WebAssembly off, pdf.js writes one warning to the console from its worker for each document with a Type 4 function:
+**Console output.** Even with WebAssembly off, pdf.js writes a warning to the console from its worker for each document with a Type 4 function, in every browser:
 
 ```
 Warning: Failed to compile PostScript function to wasm, falling back to JS
 ```
 
-It is not a policy violation and the result is correct. A host whose tests fail on console output can allow this one line.
+It is not a policy violation and the result is correct. In Firefox, each page pdf.js draws also logs `The execution of microtasks on this page was reordered to avoid unsafe execution.` (shown as a JavaScript warning). It is Firefox's own warning for a stream pdf.js uses, appears with or without a policy, and is not a violation. A host whose tests fail on console output can allow these two lines.
 
 ### Printing and where the assets come from
 
