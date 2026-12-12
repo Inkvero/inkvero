@@ -75,7 +75,7 @@ new document screen.
 | `globalShortcuts` | `boolean` | `true` | With `false`, keyboard shortcuts and paste act only while focus is inside the editor. With `true` they also act while focus is on the page body. |
 | `warnOnUnload` | `boolean` | `true` | Ask before leaving the page while there are unsaved changes. |
 | `recovery` | `boolean` | `true` | Keep a copy of unsaved work in the browser (IndexedDB) and offer it after a reload. |
-| `webAssembly` | `boolean` | `true` | With `false` the editor never compiles WebAssembly; OCR is then off, as with `features={{ ocr: false }}`. See [Under a strict content security policy](../../docs/getting-started.md#under-a-strict-content-security-policy). |
+| `webAssembly` | `boolean` | `true` | With `false` the editor never compiles WebAssembly; OCR is then off, as with `features={{ ocr: false }}`. With the prop unset under such a policy the refused compile happens in pdf.js's worker, so a `securitypolicyviolation` listener in your page sees nothing; it shows as a console warning from the worker, and pdf.js then falls back to JavaScript by itself. See [Under a strict content security policy](https://github.com/Inkvero/inkvero/blob/main/docs/getting-started.md#under-a-strict-content-security-policy). |
 | `className`, `style` | | | On the root element. |
 
 ### Handle

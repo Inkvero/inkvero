@@ -231,7 +231,7 @@ const notes = [];
 const measured = [];
 /** The largest channel difference (of 255) the docs state for the page with the prop set under the policy against the
  *  page with WebAssembly on and no policy, per colour document. */
-const COLOUR_LIMITS = { iccsrgb: 10, iccbased: 143, iccp3: 117, devicecmyk: 47 };
+const COLOUR_LIMITS = { iccsrgb: 10, iccsrgbcurve: 1, iccbased: 143, iccp3: 117, devicecmyk: 47 };
 function pixelDifference(a, b) {
   const x = Buffer.from(a, 'base64'), y = Buffer.from(b, 'base64');
   let max = 0, differing = 0;

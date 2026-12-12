@@ -149,7 +149,7 @@ pdf.js uses WebAssembly for six kinds of content:
 - CCITT fax images
 - Type 4 (PostScript calculator) functions
 
-Under the policy above the browser refuses the compile and pdf.js falls back to a decoder in JavaScript. The page still shows, but each document with one of these kinds costs one policy violation (`script-src`, for `'wasm-unsafe-eval'`) and one console warning from the worker. A policy with a `report-uri` or `report-to` endpoint receives the violation as a report. WebKit raises no violation event for a refused compile in a worker, only a console line, so silence there is not proof that nothing was refused.
+Under the policy above the browser refuses the compile and pdf.js falls back to a decoder in JavaScript by itself. The page still shows, but each document with one of these kinds costs one policy violation (`script-src`, for `'wasm-unsafe-eval'`). The refused compile happens in pdf.js's worker, so a `securitypolicyviolation` listener in your page sees nothing. It shows as a console warning from the worker, and a policy with a `report-uri` or `report-to` endpoint receives it as a report. Colour-managed content then renders with the differences in the table under [What it costs](#what-it-costs). WebKit gives only a console line for a refused compile in a worker, no violation event and no report, so silence there is not proof that nothing was refused.
 
 ### `webAssembly={false}`
 
@@ -164,11 +164,12 @@ Each component opens its own pdf.js worker, so two components with different val
 
 ### What it costs
 
-**Colour.** pdf.js manages colour only with WebAssembly. Without it an ICC profile in a PDF is ignored, and DeviceCMYK and CMYK JPEG images use the plain conversion formula. RGB content and JPEG images in RGB are unchanged. The table compares the first page of four test documents, shown with `webAssembly={false}` under the policy above, against the same page shown with WebAssembly and no policy. The documents are written by `scripts/csp-test-documents.mjs` in the repository (the profiles are small matrix profiles written by the same script, each with a plain gamma 2.2 curve, not the curve of the official sRGB, Adobe RGB or Display P3 profiles), and `npm run check:csp` asserts every figure in the table in Chromium, WebKit and Firefox. The figures are the largest over Chromium 160, WebKit 27.2 and Firefox 162; they are equal in all three except Display P3, which measures 116 in Chromium and Firefox and 117 in WebKit. The pages hold saturated test colours and a photograph-like image, so the shares in the last column depend on how much of each page is coloured.
+**Colour.** pdf.js manages colour only with WebAssembly. Without it an ICC profile in a PDF is ignored, and DeviceCMYK and CMYK JPEG images use the plain conversion formula. RGB content and JPEG images in RGB are unchanged. The table compares the first page of four test documents, shown with `webAssembly={false}` under the policy above, against the same page shown with WebAssembly and no policy. The documents are written by `scripts/csp-test-documents.mjs` in the repository (the profiles are small matrix profiles written by the same script, each with a plain gamma 2.2 curve except `iccsrgbcurve`, which has the official sRGB curve (gamma 2.4 with a linear segment); the curves of the Adobe RGB and Display P3 rows are not the official ones either, and the sRGB row with the plain curve is not what a real sRGB profile costs: that is the first row), and `npm run check:csp` asserts every figure in the table in Chromium, WebKit and Firefox. The figures are the largest over Chromium 160, WebKit 27.2 and Firefox 162; they are equal in all three except Display P3, which measures 116 in Chromium and Firefox and 117 in WebKit. The pages hold saturated test colours and a photograph-like image, so the shares in the last column depend on how much of each page is coloured.
 
 | Test document | Largest channel difference (of 255) | Share of the page's pixels that differ |
 | --- | --- | --- |
-| `iccsrgb`: ICCBased, sRGB primaries, gamma 2.2 | 10 | 45.6 % |
+| `iccsrgbcurve`: ICCBased, sRGB primaries, the official sRGB curve | 1 | 17.8 % |
+| `iccsrgb`: ICCBased, sRGB primaries, a plain gamma 2.2 curve (not the official sRGB curve) | 10 | 45.6 % |
 | `iccbased`: ICCBased, Adobe RGB (1998) colorants, gamma 2.2 | 143 | 45.7 % |
 | `iccp3`: ICCBased, Display P3 primaries, gamma 2.2 | 117 | 45.7 % |
 | `devicecmyk`: DeviceCMYK fills and image | 47 | 45.7 % |

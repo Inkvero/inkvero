@@ -48,6 +48,7 @@ export const HOST_KINDS = {
 };
 export const WASM_KINDS = {
   iccsrgb: 'ICCBased colour, a generated sRGB matrix profile (gamma 2.2)',
+  iccsrgbcurve: 'ICCBased colour, a generated sRGB matrix profile with the official sRGB curve',
   iccbased: 'ICCBased colour, a generated Adobe RGB (1998) matrix profile (gamma 2.2)',
   iccp3: 'ICCBased colour, a generated Display P3 matrix profile (gamma 2.2)',
   devicecmyk: 'DeviceCMYK fills and image',
@@ -167,14 +168,18 @@ function encodeJpeg(w, h, pixel) {
 }
 
 /** An ICC version 2 matrix/TRC display profile with the given colorants (XYZ, D50) and gamma. */
-function iccProfile(description, [r, g, b], gamma) {
+function iccProfile(description, [r, g, b], gamma, parametric = false) {
   const s15 = (v) => { const x = Buffer.alloc(4); x.writeInt32BE(Math.round(v * 65536)); return x; };
   const xyz = (v) => Buffer.concat([Buffer.from('XYZ \0\0\0\0'), ...v.map(s15)]);
   const text = (str) => Buffer.concat([Buffer.from('text\0\0\0\0'), Buffer.from(str + '\0')]);
   const desc = Buffer.concat([Buffer.from('desc\0\0\0\0'), u32(description.length + 1), Buffer.from(description + '\0'),
     Buffer.alloc(8 + 3 + 67)]);
   const gammaFixed = Buffer.alloc(2); gammaFixed.writeUInt16BE(Math.round(gamma * 256));
-  const curve = Buffer.concat([Buffer.from('curv\0\0\0\0'), u32(1), gammaFixed, Buffer.alloc(2)]);
+  // A parametric curve (ICC type 'para', function 3, version 4 only) is the official sRGB curve: gamma 2.4 with a linear segment.
+  const para = Buffer.concat([Buffer.from('para\0\0\0\0'), u16(3), Buffer.alloc(2),
+    ...[2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045].map(s15)]);
+  const curve = parametric ? para
+    : Buffer.concat([Buffer.from('curv\0\0\0\0'), u32(1), gammaFixed, Buffer.alloc(2)]);
   const tags = [['desc', desc], ['cprt', text('No copyright, generated test profile')], ['wtpt', xyz([0.9642, 1, 0.8249])],
     ['rXYZ', xyz(r)], ['gXYZ', xyz(g)], ['bXYZ', xyz(b)], ['rTRC', curve], ['gTRC', curve], ['bTRC', curve]];
   const pad = (buf) => Buffer.concat([buf, Buffer.alloc((4 - (buf.length % 4)) % 4)]);
@@ -185,7 +190,7 @@ function iccProfile(description, [r, g, b], gamma) {
     const padded = pad(body); data.push(padded); offset += padded.length;
   }
   const header = Buffer.alloc(128);
-  header.writeUInt32BE(offset, 0); header.writeUInt32BE(0x02400000, 8);
+  header.writeUInt32BE(offset, 0); header.writeUInt32BE(parametric ? 0x04200000 : 0x02400000, 8);
   header.write('mntr', 12); header.write('RGB ', 16); header.write('XYZ ', 20);
   header.writeUInt16BE(2026, 24); header.writeUInt16BE(12, 26); header.writeUInt16BE(11, 28);
   header.write('acsp', 36);
@@ -194,6 +199,8 @@ function iccProfile(description, [r, g, b], gamma) {
 }
 const SRGB_PROFILE = () => iccProfile('Generated sRGB-like profile',
   [[0.43607, 0.22249, 0.01392], [0.38515, 0.71687, 0.09708], [0.14307, 0.06061, 0.71410]], 2.2);
+const SRGB_CURVE_PROFILE = () => iccProfile('Generated sRGB profile with the official curve',
+  [[0.43607, 0.22249, 0.01392], [0.38515, 0.71687, 0.09708], [0.14307, 0.06061, 0.71410]], 2.2, true);
 const WIDE_PROFILE = () => iccProfile('Generated Adobe RGB (1998) test profile',
   [[0.60974, 0.31111, 0.01947], [0.20528, 0.62567, 0.06087], [0.14919, 0.06322, 0.74457]], 2.2);
 const P3_PROFILE = () => iccProfile('Generated Display P3 test profile',
@@ -624,7 +631,7 @@ function encrypted() {
 
 const BUILDERS = {
   truetype, cff, standard14, jpeg, png, vector, transparency, outputintent: outputIntent,
-  iccsrgb: () => iccBased('iccsrgb', SRGB_PROFILE), iccbased: () => iccBased('iccbased', WIDE_PROFILE),
+  iccsrgb: () => iccBased('iccsrgb', SRGB_PROFILE), iccsrgbcurve: () => iccBased('iccsrgbcurve', SRGB_CURVE_PROFILE), iccbased: () => iccBased('iccbased', WIDE_PROFILE),
   iccp3: () => iccBased('iccp3', P3_PROFILE), devicecmyk: deviceCmyk, jpx, jbig2, ccitt, type4, big100, encrypted,
 };
 

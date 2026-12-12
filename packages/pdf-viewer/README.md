@@ -56,7 +56,7 @@ The viewer fills the element it is placed in: give that element a height.
 | `initialZoom` | `number \| "fit-width" \| "fit-page"` | `"fit-width"` | Fit width is capped at 150%. |
 | `toolbar` | `boolean \| ToolbarItem[]` | `true` | Hide it, or pick and order the parts: `"sidebar"`, `"pages"`, `"zoom"`, `"search"`, `"print"`, `"download"`. |
 | `sidebar` | `boolean \| "thumbnails" \| "bookmarks" \| "comments"` | `true` (thumbnails) | Start with the sidebar on a view, or closed. |
-| `webAssembly` | `boolean` | `true` | With `false` the viewer never compiles WebAssembly. See [Under a strict content security policy](../../docs/getting-started.md#under-a-strict-content-security-policy). |
+| `webAssembly` | `boolean` | `true` | With `false` the viewer never compiles WebAssembly. With the prop unset under such a policy the refused compile happens in pdf.js's worker, so a `securitypolicyviolation` listener in your page sees nothing; it shows as a console warning from the worker, and pdf.js then falls back to JavaScript by itself. See [Under a strict content security policy](https://github.com/Inkvero/inkvero/blob/main/docs/getting-started.md#under-a-strict-content-security-policy). |
 | `onDocumentLoad` | `(info: { name, pageCount, title? }) => void` | | |
 | `onPageChange` | `(page: number) => void` | | 1-based. |
 | `onError` | `(error: Error) => void` | | Loading and printing failures. A document that cannot be opened also shows its message in the viewer. |
