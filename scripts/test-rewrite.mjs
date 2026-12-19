@@ -934,8 +934,9 @@ if (want('hidden')) {
   async function hid(name, pageContents, forms, expect) {
     const inFile = path.join(OUT, `hidden-${name}-in.pdf`), outFile = path.join(OUT, `hidden-${name}-out.pdf`);
     writeFileSync(inFile, await build(pageContents, forms));
-    const { pages } = await load(readFileSync(inFile), `hidden-${name}.pdf`);
+    const { src, pages } = await load(readFileSync(inFile), `hidden-${name}.pdf`);
     store.resetDoc({ pages: pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'hidden');
+    const undoBefore = store.canUndo();
     const floor = (await findMatches('Invoice', { mode: 'cover', matchCase: true })).count;
     const res = await rewriteAll('Invoice', 'Receipt', { matchCase: true });
     const outBytes = pdf.sources[store.getState().doc.pages[0].src].bytes;
@@ -943,6 +944,13 @@ if (want('hidden')) {
     ok(res.replaced === expect.replaced && res.skipped === expect.skipped, `hidden ${name}: replaced ${expect.replaced}, skipped ${expect.skipped}`, `got ${res.replaced}/${res.skipped} ${res.reason ?? ''}`);
     ok(res.reason === expect.reason, `hidden ${name}: reason`, res.reason ?? '(none)');
     ok(res.replaced + res.skipped === floor, `hidden ${name}: replaced + skipped equals the cover-mode finder's count, nothing lost`, `${res.replaced}+${res.skipped} vs ${floor}`);
+    if (res.replaced) {
+      ok(store.canUndo(), `hidden ${name}: the replacement is an undo step`);
+      store.undo();
+      const back = store.getState().doc.pages;
+      ok(back.every((p, i) => p.src === src && p.index === i) && Buffer.from(pdf.sources[back[0].src].bytes).equals(readFileSync(inFile)), `hidden ${name}: one undo restores the original file`);
+    } else ok(pdf.sources[store.getState().doc.pages[0].src].bytes === outBytes, `hidden ${name}: nothing replaced, the document is unchanged`);
+    ok(store.canUndo() === undoBefore, `hidden ${name}: no undo step is left over (or added when nothing was replaced)`);
     const same = pages.map((_, i) => pixels(inFile, i + 1, `hidden-${name}-a${i}`).equals(pixels(outFile, i + 1, `hidden-${name}-b${i}`)));
     return { res, inFile, outFile, same, pages };
   }
@@ -980,6 +988,12 @@ if (want('hidden')) {
       { Fm1: `${pic(0)}\n3 Tr BT /F1 24 Tf 1 0 0 1 0 6 Tm (Invoice) Tj ET` }, { replaced: 0, skipped: 2, reason: `2 matches are ${HIDDEN_TAIL}.` });
     ok(r.same[0] && r.same[1], 'hidden form: both pages unchanged in pixels');
     ok(count(text(r.outFile), 'Invoice') === 2 && !/Receipt/.test(text(r.outFile)), 'hidden form: both pages still read Invoice');
+  }
+
+  { // the mode survives ET: a later BT..ET block sets none and is still hidden
+    const r = await hid('survives-et', [`BT /F1 24 Tf 3 Tr 1 0 0 1 50 746 Tm (Invoice) Tj ET\nBT /F1 24 Tf 1 0 0 1 50 686 Tm (Invoice) Tj ET`], {},
+      { replaced: 0, skipped: 2, reason: `2 matches are ${HIDDEN_TAIL}.` });
+    ok(r.same[0] && count(text(r.outFile), 'Invoice') === 2 && !/Receipt/.test(text(r.outFile)), 'hidden survives-et: pixels and text unchanged');
   }
 
   { // the page sets mode 3 outside any BT, then paints a form whose own text sets no mode: the form inherits it
