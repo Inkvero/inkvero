@@ -75,7 +75,7 @@ The **Edit text** tool turns a line of the document (with Alt: a whole paragraph
 Ctrl+H opens find and replace across the whole document or the current page. It also finds and replaces in the values of text form fields. There are two methods, and both keep the original font of the text they touch:
 
 - **Cover.** Each line with a match is patched over in the sampled background colour, from the first match onwards, and set again on top in the document's own font. When a replacement makes a line too long, the paragraph is rewrapped and the text below it moved down where there is room. The old text stays in the file underneath: Cover is not redaction.
-- **Rewrite text.** The page's own text is edited, so the old text is gone from the file and no font is added. A longer replacement is not rewrapped.
+- **Rewrite text.** The page's own text is edited, so the old text is gone from the file and no font is added. A longer replacement is not rewrapped. Matches in hidden text (text render modes 3 and 7, such as the searchable text layer of a scan) are left unchanged and listed as skipped; Cover changes what the page shows, and the hidden text keeps the old words.
 
 A line-end hyphen is dropped when the joined word occurs unhyphenated elsewhere in the document.
 

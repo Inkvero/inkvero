@@ -892,6 +892,113 @@ if (want('zerowidths')) {
   }
 }
 
+// ---- hidden text (render modes 3 and 7) ------------------------------------------------------------------------
+// A scan's searchable layer is drawn invisibly over the picture of the page. Rewrite mode leaves such matches alone
+// and says so; text in any visible render mode is replaced as before. Each case builds its own file.
+if (want('hidden')) {
+  console.log('\n=== hidden (text render modes 3 and 7) ===');
+  const { findMatches } = await import('../packages/pdf-editor/src/replace.ts');
+  const { HIDDEN_TAIL } = await import('../packages/pdf-editor/src/rewrite.ts');
+  const te = (s) => new TextEncoder().encode(s);
+  const one = `1 match is ${HIDDEN_TAIL}.`;
+  const picture = (d) => {
+    const w = 120, h = 30, px = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px[y * w + x] = (Math.floor(x / 6) % 2 === 0 && y > 4 && y < 26) ? 20 : 200;
+    return d.context.register(d.context.flateStream(px, { Type: 'XObject', Subtype: 'Image', Width: w, Height: h, ColorSpace: 'DeviceGray', BitsPerComponent: 8 }));
+  };
+  const pic = (y) => `q 120 0 0 30 50 ${y} cm /Im1 Do Q`;
+  const txt = (y, s, mode = '') => `BT /F1 24 Tf ${mode !== '' ? mode + ' Tr ' : ''}1 0 0 1 50 ${y + 6} Tm (${s}) Tj ET`;
+  async function build(pageContents, forms = {}) {
+    const d = await PDFDocument.create();
+    const hv = await d.embedFont(StandardFonts.Helvetica);
+    const img = picture(d);
+    const fo = {};
+    for (const [name, content] of Object.entries(forms)) {
+      fo[name] = d.context.register(d.context.flateStream(te(content), { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 300, 60], Resources: { Font: { F1: hv.ref }, XObject: { Im1: img } } }));
+    }
+    for (const content of pageContents) {
+      const p = d.addPage([612, 792]);
+      p.node.setFontDictionary(PDFName.of('F1'), hv.ref);
+      p.node.setXObject(PDFName.of('Im1'), img);
+      for (const [n, r] of Object.entries(fo)) p.node.setXObject(PDFName.of(n), r);
+      p.node.set(PDFName.of('Contents'), d.context.register(d.context.flateStream(te(content))));
+    }
+    return d.save({ useObjectStreams: false });
+  }
+  const pixels = (file, page, tag) => {
+    const base = path.join(OUT, tag);
+    execFileSync('pdftoppm', ['-f', String(page), '-l', String(page), '-r', '72', '-singlefile', file, base]);
+    return readFileSync(base + '.ppm');
+  };
+  /** Rewrite "Invoice" to "Receipt" in a generated file; check the totals against the cover-mode finder. */
+  async function hid(name, pageContents, forms, expect) {
+    const inFile = path.join(OUT, `hidden-${name}-in.pdf`), outFile = path.join(OUT, `hidden-${name}-out.pdf`);
+    writeFileSync(inFile, await build(pageContents, forms));
+    const { pages } = await load(readFileSync(inFile), `hidden-${name}.pdf`);
+    store.resetDoc({ pages: pages.map((p) => ({ ...p })), objs: [], forms: {} }, 'hidden');
+    const floor = (await findMatches('Invoice', { mode: 'cover', matchCase: true })).count;
+    const res = await rewriteAll('Invoice', 'Receipt', { matchCase: true });
+    const outBytes = pdf.sources[store.getState().doc.pages[0].src].bytes;
+    writeFileSync(outFile, outBytes);
+    ok(res.replaced === expect.replaced && res.skipped === expect.skipped, `hidden ${name}: replaced ${expect.replaced}, skipped ${expect.skipped}`, `got ${res.replaced}/${res.skipped} ${res.reason ?? ''}`);
+    ok(res.reason === expect.reason, `hidden ${name}: reason`, res.reason ?? '(none)');
+    ok(res.replaced + res.skipped === floor, `hidden ${name}: replaced + skipped equals the cover-mode finder's count, nothing lost`, `${res.replaced}+${res.skipped} vs ${floor}`);
+    const same = pages.map((_, i) => pixels(inFile, i + 1, `hidden-${name}-a${i}`).equals(pixels(outFile, i + 1, `hidden-${name}-b${i}`)));
+    return { res, inFile, outFile, same, pages };
+  }
+  const hiddenOnly = { replaced: 0, skipped: 1, reason: one };
+
+  for (const m of [3, 7]) {
+    const r = await hid(`mode${m}`, [`${pic(700)}\n${txt(700, 'Invoice', m)}`], {}, hiddenOnly);
+    ok(r.same[0], `hidden mode ${m}: the page's pixels are identical before and after`);
+    ok(/Invoice/.test(text(r.outFile)) && !/Receipt/.test(text(r.outFile)), `hidden mode ${m}: the hidden text still reads Invoice`, text(r.outFile).trim());
+  }
+
+  { // the same word visible and hidden on one page
+    const r = await hid('mixed', [`${txt(740, 'Invoice 1')}\n${pic(680)}\n${txt(680, 'Invoice 2', 3)}`], {}, { replaced: 1, skipped: 1, reason: one });
+    const t = text(r.outFile).split(/\s+/).filter(Boolean).join(' ');
+    ok(t === 'Receipt 1 Invoice 2', 'hidden mixed: only the visible line changed in pdftotext', t);
+    ok(!r.same[0], 'hidden mixed: the page pixels changed (the visible line)');
+    // the visible line alone, at the same place, leaves the same pixels: the hidden line added none
+    const vis = await hid('mixed-visible-only', [`${txt(740, 'Receipt 1')}\n${pic(680)}`], {}, { replaced: 0, skipped: 0, reason: undefined });
+    ok(pixels(r.outFile, 1, 'hidden-mixed-b').equals(pixels(vis.outFile, 1, 'hidden-mixed-v')), 'hidden mixed: the page shows exactly the replaced visible line and the picture');
+  }
+
+  { // Q restores the render mode
+    const r = await hid('q-restore', [`q ${txt(740, 'Invoice', 3)} Q\n${txt(680, 'Invoice')}`], {}, { replaced: 1, skipped: 1, reason: one });
+    const t = text(r.outFile).split(/\s+/).filter(Boolean).join(' ');
+    ok(t === 'Invoice Receipt', 'hidden q-restore: the hidden line kept its word, the line after Q was replaced', t);
+  }
+
+  { // mode set before BT stays in force inside BT/ET
+    const r = await hid('tr-before-bt', [`3 Tr\n${txt(740, 'Invoice')}`], {}, hiddenOnly);
+    ok(r.same[0] && /Invoice/.test(text(r.outFile)), 'hidden tr-before-bt: skipped, page and text unchanged');
+  }
+
+  { // a form painted on two pages
+    const r = await hid('form', [`q 1 0 0 1 50 700 cm /Fm1 Do Q`, `q 1 0 0 1 50 600 cm /Fm1 Do Q`],
+      { Fm1: `${pic(0)}\n3 Tr BT /F1 24 Tf 1 0 0 1 0 6 Tm (Invoice) Tj ET` }, { replaced: 0, skipped: 2, reason: `2 matches are ${HIDDEN_TAIL}.` });
+    ok(r.same[0] && r.same[1], 'hidden form: both pages unchanged in pixels');
+    ok(count(text(r.outFile), 'Invoice') === 2 && !/Receipt/.test(text(r.outFile)), 'hidden form: both pages still read Invoice');
+  }
+
+  { // the page sets mode 3 outside any BT, then paints a form whose own text sets no mode: the form inherits it
+    const r = await hid('form-inherits', [`3 Tr\nq 1 0 0 1 50 700 cm /Fm1 Do Q`],
+      { Fm1: `${pic(0)}\nBT /F1 12 Tf 1 0 0 1 0 6 Tm (Invoice) Tj ET` }, hiddenOnly);
+    ok(r.same[0] && /Invoice/.test(text(r.outFile)) && !/Receipt/.test(text(r.outFile)), 'hidden form-inherits: pixels and text unchanged');
+  }
+
+  for (const m of [0, 1, 2, 4, 5, 6]) { // visible (or clipping-but-painted) modes are replaced as before
+    const r = await hid(`mode${m}`, [txt(700, 'Invoice', m)], {}, { replaced: 1, skipped: 0, reason: undefined });
+    ok(/Receipt/.test(text(r.outFile)) && !/Invoice/.test(text(r.outFile)), `hidden: mode ${m} text is replaced`, text(r.outFile).trim());
+  }
+
+  { // a match whose letters are partly visible and partly hidden
+    const r = await hid('mixed-glyphs', [`BT /F1 24 Tf 1 0 0 1 50 700 Tm (Inv) Tj 3 Tr (oice) Tj ET`], {}, hiddenOnly);
+    ok(r.same[0] && /Invoice/.test(text(r.outFile)), 'hidden mixed-glyphs: skipped, page and text unchanged');
+  }
+}
+
 console.log('\n| file | query → replacement | Poppler count in input | replaced | skipped | old left in output | new added | same fonts | reopens | word diffs |');
 console.log('|---|---|---|---|---|---|---|---|---|---|');
 for (const r of table) console.log(`| ${r.file} | "${r.q}" → "${r.r}"${r.page !== undefined ? ` (p${r.page + 1})` : ''} | ${r.poppler} | ${r.replaced} | ${r.skipped} | ${r.oldLeft} | ${r.newOut} | ${r.sameFonts} | ${r.reopen} | ${r.wordDiff} |`);

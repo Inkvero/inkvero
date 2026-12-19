@@ -12,7 +12,7 @@ const DEBOUNCE_MS = 250;
 type Method = NonNullable<FindOptions['mode']>;
 const METHODS: { value: Method; label: string; help: string }[] = [
   { value: 'cover', label: 'Cover', help: 'Paints over the old text and sets the new text on top. The old text stays in the file underneath.' },
-  { value: 'rewrite', label: 'Rewrite text', help: 'Edits the page’s own text in its original font; the old text is removed. Matches needing letters the document’s font lacks are skipped.' },
+  { value: 'rewrite', label: 'Rewrite text', help: 'Edits the page’s own text in its original font; the old text is removed. Matches needing letters the document’s font lacks are skipped. Hidden text, such as a scan’s searchable layer, is left unchanged.' },
 ];
 /** The last chosen method, kept until the page is reloaded (the panel unmounts when closed). */
 let lastMethod: Method = 'cover';
