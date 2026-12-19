@@ -106,8 +106,8 @@ function buildLines(shows: Show[], geo: Geo[]): Line[] {
 }
 
 interface Edit { opA: number; ia: number; opB: number; ib: number; R: ShowItem[]; m0: number; delta: number }
-type SkipKind = 'glyph' | 'page' | 'form' | 'formvar' | 'direct' | 'type3' | 'ligature' | 'edge' | 'vertical' | 'lost';
-const KINDS: SkipKind[] = ['glyph', 'page', 'form', 'formvar', 'direct', 'type3', 'ligature', 'edge', 'vertical', 'lost'];
+type SkipKind = 'glyph' | 'page' | 'form' | 'formvar' | 'direct' | 'type3' | 'hidden' | 'ligature' | 'edge' | 'vertical' | 'lost';
+const KINDS: SkipKind[] = ['glyph', 'page', 'form', 'formvar', 'direct', 'type3', 'hidden', 'ligature', 'edge', 'vertical', 'lost'];
 const newTally = (): Tally => ({ replaced: 0, skip: Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<SkipKind, number>, missing: new Set() });
 const seenOf = (t: Tally) => t.replaced + KINDS.reduce((a, k) => a + t.skip[k], 0);
 function merge(into: Tally, from: Tally) {
@@ -138,6 +138,8 @@ function rewriteStream(shows: Show[], content: Uint8Array, fonts: Map<string, Fo
       if (!c0.first || !c1.last) { t.skip.ligature++; continue; }
       const opA = c0.op, ia = c0.it, opB = c1.op, ib = c1.it;
       if (line.ops.some((k) => k >= opA && k <= opB && (geo[k].t3 || !geo[k].ok))) { t.skip.type3++; continue; }
+      // Text render modes 3 (invisible) and 7 (clipping only) paint nothing: such a match is not rewritten.
+      if (line.ops.some((k) => k >= opA && k <= opB && (shows[k].mode === 3 || shows[k].mode === 7))) { t.skip.hidden++; continue; }
       const A = shows[opA], gA = geo[opA];
       const inv = fonts.get(A.css);
       const unit = (A.size * A.Th) / 1000; // text-space length of one TJ unit
@@ -257,12 +259,15 @@ function countLoose(list: { glyphs: unknown[] }[], re: RegExp) {
   return n;
 }
 
+/** The reason's wording for matches in hidden text, after "is" / "are". */
+export const HIDDEN_TAIL = 'in hidden text (such as a scan\'s searchable text layer), which rewrite mode leaves unchanged; use Cover to change what the page shows, and the hidden text keeps the old words';
+
 function reasonOf(t: Tally): string | undefined {
   const chars = [...t.missing].slice(0, 12).map((c) => `"${c}"`).join(' ');
   // [count, phrase for one match, phrase for several]
   const parts: [number, string, string][] = [
     [t.skip.glyph, 'needs', 'need'], [t.skip.page, 'is', 'are'], [t.skip.form, 'is', 'are'], [t.skip.formvar, 'is', 'are'],
-    [t.skip.direct, 'is', 'are'], [t.skip.type3, 'is', 'are'],
+    [t.skip.direct, 'is', 'are'], [t.skip.type3, 'is', 'are'], [t.skip.hidden, 'is', 'are'],
     [t.skip.ligature, 'starts or ends', 'start or end'], [t.skip.edge, 'starts or ends', 'start or end'],
     [t.skip.vertical, 'is', 'are'], [t.skip.lost, '', ''],
   ];
@@ -273,6 +278,7 @@ function reasonOf(t: Tally): string | undefined {
     'inside reused graphics (form XObjects) that come out differently in the different places they are drawn',
     'inside graphics embedded in a way rewrite mode cannot copy (unreferenced form XObjects)',
     'drawn (at least partly) with a Type 3 font, whose letters are small drawings rewrite mode cannot change',
+    HIDDEN_TAIL,
     'inside a ligature glyph',
     'at a gap between words rather than at a letter',
     'on pages (or in reused graphics) with vertical text, which rewrite mode does not edit',

@@ -305,6 +305,7 @@ export interface Show {
   meta: FontMeta;
   size: number; Tc: number; Tw: number; Th: number;
   rise: number;                    // Ts (text rise) in effect
+  mode: number;                    // Tr (text render mode) in effect; 3 and 7 paint nothing
   M: Mat;                          // Tm × CTM at the start of the operator
   Tm: Mat; Tlm: Mat;              // text and text line matrices (text space, no CTM) at the start of the operator (redact.ts)
   carried: boolean;                // start point continues from the previous show op (no BT/Td/TD/Tm/T* in between)
@@ -359,7 +360,7 @@ function streamBytes(s: unknown): Uint8Array {
   throw new Error('content is not a stream');
 }
 
-interface GS { ctm: Mat; Tc: number; Tw: number; Th: number; TL: number; Tfs: number; rise: number; res: string | null; font: PDFDict | null; fontAt: string[] }
+interface GS { ctm: Mat; Tc: number; Tw: number; Th: number; TL: number; Tfs: number; rise: number; Tr: number; res: string | null; font: PDFDict | null; fontAt: string[] }
 const MAX_DEPTH = 12;
 
 /** Tokenize, interpret and validate one page of a source, and every form XObject it paints. `src`: an index into
@@ -375,7 +376,7 @@ export async function analyzePage(lib: PDFDocument, src: number | PDFDocumentPro
     page.reason = `its content stream could not be decoded (${e instanceof Error ? e.message : e})`;
   }
   if (page.ok) {
-    const gs: GS = { ctm: IDENT, Tc: 0, Tw: 0, Th: 1, TL: 0, Tfs: 0, rise: 0, res: null, font: null, fontAt: [] };
+    const gs: GS = { ctm: IDENT, Tc: 0, Tw: 0, Th: 1, TL: 0, Tfs: 0, rise: 0, Tr: 0, res: null, font: null, fontAt: [] };
     interpret(page, lib.getPage(index).node.Resources(), gs, units, new Map(), 0);
   }
   return { ok: page.ok, reason: page.reason, content: page.content, shows: page.shows, units };
@@ -444,6 +445,7 @@ function interpret(unit: Unit, resources: PDFDict | undefined, gs0: GS, all: Uni
       case 'Tw': gs.Tw = num(1); break;
       case 'Tz': gs.Th = num(1) / 100; break;
       case 'Ts': gs.rise = num(1); break;
+      case 'Tr': gs.Tr = num(1); break;
       case 'gs': {
         const r = stack[stack.length - 1]?.v;
         const g = typeof r === 'string' && gsDict ? gsDict.lookup(PDFName.of(r.slice(1))) : undefined;
@@ -536,7 +538,7 @@ function interpret(unit: Unit, resources: PDFDict | undefined, gs0: GS, all: Uni
         const total = items.reduce((a, it) => a + it.adv, 0);
         shows.push({
           b0, b1: t.e, op: op as Show['op'], aw, ac, items, css: pjs.css, res: gs.res, font: gs.font, fontAt: gs.fontAt, meta,
-          size: gs.Tfs, Tc: gs.Tc, Tw: gs.Tw, Th: gs.Th, rise: gs.rise, M: mul(Tm, gs.ctm), Tm, Tlm, carried: !moved, total,
+          size: gs.Tfs, Tc: gs.Tc, Tw: gs.Tw, Th: gs.Th, rise: gs.rise, mode: gs.Tr, M: mul(Tm, gs.ctm), Tm, Tlm, carried: !moved, total,
         });
         Tm = mul([1, 0, 0, 1, total, 0], Tm);
         moved = false;

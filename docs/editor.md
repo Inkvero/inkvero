@@ -37,7 +37,7 @@ On the **Insert** tab:
 To change the document's own text:
 
 - **Edit text** turns a line (Alt: a paragraph) into an editable text box in the document's font.
-- **Find & replace** (Ctrl+H) with two methods: *Cover* paints over and sets the new text on top; *Rewrite text* changes the page's own text so the old text is gone.
+- **Find & replace** (Ctrl+H) with two methods: *Cover* paints over and sets the new text on top; *Rewrite text* changes the page's own text so the old text is gone. Matches in hidden text (text render modes 3 and 7, such as the searchable text layer of a scan) are left unchanged and listed as skipped; *Cover* changes what the page shows, and the hidden text keeps the old words.
 
 Select several objects with Shift-click, by dragging a box, or with Ctrl/Cmd+A, then move, align, restyle, copy or delete them together.
 

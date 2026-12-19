@@ -36,7 +36,7 @@ What applying a redaction does is described in [Features: Redaction](features.md
 - **Form fields.** A field with a widget under a box is emptied. If the same field also has widgets elsewhere, those stay but lose the value.
 - **Document-level data.** Bookmarks, named destinations, page labels and form-field scripts are **never** changed. Document properties, metadata, attachments and document scripts are removed only when *Also clean document properties* is ticked. After applying, the notice lists bookmarks, field values and comments that still contain a removed word, so you can deal with them by hand.
 - **Undo.** Until the document is closed, undo brings the unredacted content back. Marks that have not been applied yet remove nothing: the content under them is still in the document and in its recovery copy (see [Recovery copies](#recovery-copies)).
-- **Cover and whiteout are not redaction.** *Cover* replace and the whiteout tool only paint over content: the old text and images can still be extracted from the saved file. Use *Redact*, or *Rewrite* for a search-and-replace that really changes the text.
+- **Cover and whiteout are not redaction.** *Cover* replace and the whiteout tool only paint over content: the old text and images can still be extracted from the saved file. Use *Redact*, or *Rewrite* for a search-and-replace that really changes the text (except in hidden text, such as a scan's searchable text layer, which *Rewrite* leaves alone).
 
 ## Digital signatures
 
@@ -72,7 +72,7 @@ What applying a redaction does is described in [Features: Redaction](features.md
 - **Long lines.** *Rewrite* never rewraps: a longer replacement runs past the right margin. *Cover* rewraps the paragraph and moves the text below it down when needed, but on a page that is already full there is nowhere to move it: the longer line then runs past the right margin and is reported. Text moves only within its page; flowing text onto the next page is not supported.
 - Moved and edited text is set ragged right, even when the original was justified.
 - *Cover* skips text shown at a slant.
-- *Rewrite* leaves alone: Type 3 fonts, vertical text, matches inside a ligature, text in annotation appearances, tiling patterns, inline forms, and a shared graphic whose uses would need different edits. It reports how many matches it left.
+- *Rewrite* leaves alone: Type 3 fonts, vertical text, hidden text (text render modes 3 and 7, such as a scan's searchable text layer), matches inside a ligature, text in annotation appearances, tiling patterns, inline forms, and a shared graphic whose uses would need different edits. It reports how many matches it left.
 - In find and replace over form fields, only text field values are covered (not dropdown, list, checkbox or password values); read-only fields are left as they are.
 - **Edit text** lifts a line or paragraph into a text box placed over a patch: like *Cover*, the original stays in the file underneath. While a box is being edited the browser picks fallback letters itself, so widths can differ slightly until the box loses focus.
 - In a small-caps font, a missing lower-case letter is set as a capital at a smaller size.
