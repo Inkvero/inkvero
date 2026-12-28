@@ -79,7 +79,7 @@ What applying a redaction does is described in [Features: Redaction](features.md
 - A line that runs under a table cell's border is reported only as past the paragraph edge. Centred and right-aligned lines keep their start, not their alignment, when the replacement changes their width.
 - Find and replace does not find a match that runs across a line break or over a hyphen at the end of a line, and *Cover* does not yet count, highlight and replace from the same reading of the page as *Rewrite*.
 - In find and replace over form fields, only text field values are covered (not dropdown, list, checkbox or password values); read-only fields are left as they are.
-- **Edit text** lifts a line or paragraph into a text box placed over a patch: like *Cover*, the original stays in the file underneath. While a box is being edited the browser picks fallback letters itself, so widths can differ slightly until the box loses focus.
+- **Edit text** lifts a line or paragraph into a text box placed over a patch: like *Cover*, the original stays in the file underneath. While a box is being edited the browser picks fallback letters itself, so widths can differ slightly until the box loses focus. After *Edit text*, a line's pieces can be separate text boxes, and *Rewrite* does not move one box when the text of another changes.
 - In a small-caps font, a missing lower-case letter is set as a capital at a smaller size.
 
 ## Fonts and scripts
