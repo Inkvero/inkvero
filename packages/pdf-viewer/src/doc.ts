@@ -12,10 +12,10 @@ export type { PDFDocumentProxy, PDFPageProxy, PageViewport };
 /** Asks for a password; resolves null when the user gives up. `wrong`: the previous one did not fit. */
 export type AskPassword = (wrong: boolean) => Promise<string | null>;
 
-/** The user cancelled the password prompt. */
+// The user cancelled the password prompt.
 export class PasswordCancelled extends Error {}
 
-/** pdf.js could not open the bytes; `original` is what it threw. */
+// pdf.js could not open the bytes; `original` is what it threw.
 export class Unreadable extends Error {
   readonly original: unknown;
   constructor(original: unknown) {
@@ -24,8 +24,8 @@ export class Unreadable extends Error {
   }
 }
 
-/** Open `bytes` (a copy is handed to pdf.js). Rejects with PasswordCancelled when the user cancels the password,
- *  and with Unreadable when pdf.js cannot open them.
+// Rejects with Unreadable when pdf.js cannot open the bytes.
+/** Open `bytes` (a copy is handed to pdf.js). Rejects with PasswordCancelled when the user cancels the password.
  *  With `webAssembly` false, pdf.js is told not to compile WebAssembly (its JavaScript decoders are used). */
 export async function openDocument(bytes: Uint8Array, assets: ResolvedAssets, webAssembly: boolean, ask: AskPassword, signal: AbortSignal): Promise<PDFDocumentProxy> {
   ensureWorker(pdfjs.GlobalWorkerOptions, assets);
@@ -214,7 +214,7 @@ export interface Comment {
 
 const cssColor = (c: RawAnnot['color']) => (c && c.length >= 3 ? `rgb(${c[0]} ${c[1]} ${c[2]})` : null);
 
-/** "D:20240131120000+01'00'" -> its time in milliseconds; null when missing or unreadable. */
+// "D:20240131120000+01'00'" -> its time in milliseconds; null when missing or unreadable.
 export function pdfTime(s: string | null | undefined): number | null {
   const d = s ? pdfjs.PDFDateString.toDateObject(s) : null;
   return d && Number.isFinite(d.getTime()) ? d.getTime() : null;

@@ -34,13 +34,12 @@ type Status =
 interface Hit { page: number; boxes: Box[] }
 
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
-/** The error for a failure while loading `file` (named `name`, '' for none). */
+// The error for a failure while loading `file` (named `name`, '' for none).
 function loadError(e: unknown, file: unknown, name: string): (l: ResolvedLabels) => ViewerError {
-  if (e instanceof Unreadable) return (l) => ERRORS.unreadable(l, name || l.untitled, e.original);
   const f = e as Partial<FileError> | null;
-  if (e instanceof Error && f?.code === 'http' && typeof f.status === 'number') { const status = f.status; return (l) => ERRORS.http(l, String(file), status, e); }
-  if (e instanceof Error && f?.code === 'input') return (l) => ERRORS.input(l, e);
-  return (l) => ERRORS.load(l, e);
+  return (l) => (e instanceof Unreadable ? ERRORS.unreadable(l, name || l.untitled, e.original)
+    : f?.code === 'http' ? ERRORS.http(l, String(file), Number(f.status), e)
+      : f?.code === 'input' ? ERRORS.input(l, e) : ERRORS.load(l, e));
 }
 
 /** A read-only PDF viewer. Fills the element it is placed in; several can be on one page. */
@@ -48,6 +47,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const { file, fileName, assets, initialZoom = 'fit-width', toolbar = true, sidebar = true, className, style } = props;
   const webAssembly = props.webAssembly !== false;
   const labels = resolveLabels(props.labels);
+  // the labels as they are now (for texts made after this render)
+  const now = () => resolveLabels(latest.current.labels);
   const latest = useRef(props);
   useLayoutEffect(() => { latest.current = props; });
   const assetKey = typeof assets === 'string' ? assets : JSON.stringify(assets ?? null);
@@ -102,18 +103,18 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       setCurrent(0);
       setStatus({ kind: 'ready', doc: { pdf, bytes, name, sizes } });
       const title = await documentTitle(pdf);
-      if (!ac.signal.aborted) latest.current.onDocumentLoad?.({ name: name || resolveLabels(latest.current.labels).untitled, pageCount: pdf.numPages, ...(title ? { title } : {}) });
+      if (!ac.signal.aborted) latest.current.onDocumentLoad?.({ name: name || now().untitled, pageCount: pdf.numPages, ...(title ? { title } : {}) });
     })().catch((e: unknown) => {
       if (ac.signal.aborted) return;
       if (e instanceof PasswordCancelled) {
         setStatus({ kind: 'locked', name });
-        const l = resolveLabels(latest.current.labels);
+        const l = now();
         latest.current.onError?.(ERRORS.locked(l, name || l.untitled));
         return;
       }
       const make = loadError(e, file, name);
       setStatus({ kind: 'error', make });
-      latest.current.onError?.(make(resolveLabels(latest.current.labels)));
+      latest.current.onError?.(make(now()));
     });
     return () => {
       ac.abort();
@@ -291,16 +292,15 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   // ---- output ---------------------------------------------------------------------------------------------------
   const download = useCallback(() => {
-    if (doc) saveBlob(pdfBlobOf(doc.bytes), doc.name || resolveLabels(latest.current.labels).untitled, root.current);
+    if (doc) saveBlob(pdfBlobOf(doc.bytes), doc.name || now().untitled, root.current);
   }, [doc]);
   const print = useCallback(async () => {
     if (!doc) return;
-    const l = () => resolveLabels(latest.current.labels);
     const report = (e: ViewerError) => latest.current.onError?.(e);
     try {
-      await printPdf(pdfBlobOf(doc.bytes), (e) => report(ERRORS.printBlocked(l(), e)), root.current, l().printFrame);
+      await printPdf(pdfBlobOf(doc.bytes), (e) => report(ERRORS.printBlocked(now(), e)), root.current, now().printFrame);
     } catch (e) {
-      report((e as Partial<FileError> | null)?.code === 'print-not-loaded' ? ERRORS.printNotLoaded(l(), e) : ERRORS.printFailed(l(), e));
+      report((e as Partial<FileError> | null)?.code === 'print-not-loaded' ? ERRORS.printNotLoaded(now(), e) : ERRORS.printFailed(now(), e));
     }
   }, [doc]);
 
@@ -311,7 +311,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     if (renderFailed.current.doc !== doc) renderFailed.current = { doc, pages: new Set() };
     if (renderFailed.current.pages.has(index)) return;
     renderFailed.current.pages.add(index);
-    latest.current.onError?.(ERRORS.render(resolveLabels(latest.current.labels), index + 1, e));
+    latest.current.onError?.(ERRORS.render(now(), index + 1, e));
   }, [doc]);
 
   useImperativeHandle(ref, () => ({

@@ -183,7 +183,7 @@ export interface ViewerLabels {
   printFrame: string;
 }
 
-/** The English texts the viewer shows when no `labels` are given. */
+// The English texts the viewer shows when no `labels` are given.
 export const defaultViewerLabels: Readonly<ViewerLabels> = Object.freeze({
   toolbar: 'Viewer',
   sidebar: 'Sidebar',
@@ -277,9 +277,9 @@ export type ResolvedLabels = Readonly<ViewerLabels>;
 
 const usable = (v: unknown): v is string => typeof v === 'string' && /\S/.test(v);
 
-/** The complete labels for a `labels` prop: the host's text where it is usable, the default otherwise. For a function
- *  key: the host's function's result when it is a non-empty string, otherwise (not a function, throws, returns
- *  anything else) the default function's result. */
+// The complete labels for a `labels` prop: the host's text where it is usable, the default otherwise. For a function
+// key: the host's function's result when it is a non-empty string, otherwise (not a function, throws, returns
+// anything else) the default function's result.
 export function resolveLabels(partial: Partial<ViewerLabels> | null | undefined): ResolvedLabels {
   if (!partial || typeof partial !== 'object') return defaultViewerLabels;
   const out: Record<string, unknown> = {};
@@ -301,18 +301,18 @@ export function resolveLabels(partial: Partial<ViewerLabels> | null | undefined)
   return out as unknown as ResolvedLabels;
 }
 
-/** The keys of the keyboard shortcuts shown in tooltips (after the modifier). */
-export const SHORTCUT_KEYS = Object.freeze({ zoomOut: '−', zoomIn: '+', fitWidth: '0', print: 'P', download: 'S', search: 'F' });
+// The keys of the keyboard shortcuts shown in tooltips (after the modifier).
+export const SHORTCUT_KEYS: Readonly<Record<'zoomOut' | 'zoomIn' | 'fitWidth' | 'print' | 'download' | 'search', string>> = { zoomOut: '−', zoomIn: '+', fitWidth: '0', print: 'P', download: 'S', search: 'F' };
 
 /** The keys of the comment kinds. */
 export type CommentKindKey = { [K in keyof ViewerLabels]: K extends `kind${string}` ? K : never }[keyof ViewerLabels];
 
-/** The kind of a comment for each PDF annotation subtype the comments list shows. */
-export const COMMENT_KIND_LABELS: Readonly<Record<string, CommentKindKey>> = Object.freeze({
+// The kind of a comment for each PDF annotation subtype the comments list shows.
+export const COMMENT_KIND_LABELS: Readonly<Record<string, CommentKindKey>> = {
   Text: 'kindNote', FreeText: 'kindTextBox', Highlight: 'kindHighlight', Underline: 'kindUnderline', StrikeOut: 'kindStrikeout',
   Squiggly: 'kindSquiggly', Square: 'kindRectangle', Circle: 'kindEllipse', Line: 'kindLine', Ink: 'kindDrawing', Polygon: 'kindPolygon',
   PolyLine: 'kindPolyline', Stamp: 'kindStamp', Caret: 'kindInsert', FileAttachment: 'kindAttachment', Sound: 'kindSound',
-});
+};
 
 /** A stable code for each kind of failure given to `onError`. */
 export type ViewerErrorCode = 'LOAD_FAILED' | 'INVALID_PDF' | 'PASSWORD_REQUIRED' | 'PRINT_BLOCKED' | 'RENDER_FAILED';
@@ -328,11 +328,7 @@ export interface ViewerErrorDetails {
   reason?: 'input' | 'not-loaded' | 'failed';
 }
 
-/**
- * What `onError` receives: an `Error` with a stable `code`, closed `details` and, where something was thrown, the
- * original value in `cause` (pdf.js's exception, the browser's `TypeError`, …). Its `message` is the text the labels
- * give for it (English by default). Its `name` is `"Error"`.
- */
+/** What `onError` gets: a stable `code`, closed `details`, the original thrown value in `cause`. */
 export class ViewerError extends Error {
   readonly code: ViewerErrorCode;
   readonly details: ViewerErrorDetails;
@@ -343,24 +339,25 @@ export class ViewerError extends Error {
   }
 }
 
-/** The internal kinds of failure, each with its code, its text and its details. */
+const reasonOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
+
+// The internal kinds of failure, each with its code, its text and its details.
 export const ERRORS = {
   http: (l: ResolvedLabels, address: string, status: number, cause: unknown): ViewerError =>
     new ViewerError('LOAD_FAILED', l.errorHttp(address, status), { status }, cause),
   input: (l: ResolvedLabels, cause: unknown): ViewerError => new ViewerError('LOAD_FAILED', l.errorInput, { reason: 'input' }, cause),
   unreadable: (l: ResolvedLabels, name: string, cause: unknown): ViewerError => {
-    const reason = cause instanceof Error ? cause.message : String(cause);
     const kind = (cause as { name?: unknown } | null)?.name;
     const code = kind === 'InvalidPDFException' || kind === 'FormatError' ? 'INVALID_PDF' : 'LOAD_FAILED';
-    return new ViewerError(code, l.errorUnreadable(name, reason), {}, cause);
+    return new ViewerError(code, l.errorUnreadable(name, reasonOf(cause)), {}, cause);
   },
   locked: (l: ResolvedLabels, name: string): ViewerError => new ViewerError('PASSWORD_REQUIRED', l.locked(name)),
   load: (l: ResolvedLabels, cause: unknown): ViewerError =>
-    new ViewerError('LOAD_FAILED', l.errorOther(cause instanceof Error ? cause.message : String(cause)), {}, cause),
+    new ViewerError('LOAD_FAILED', l.errorOther(reasonOf(cause)), {}, cause),
   printNotLoaded: (l: ResolvedLabels, cause: unknown): ViewerError =>
     new ViewerError('PRINT_BLOCKED', l.errorPrintNotLoaded, { reason: 'not-loaded' }, cause),
   printBlocked: (l: ResolvedLabels, cause: unknown): ViewerError => new ViewerError('PRINT_BLOCKED', l.errorPrintBlocked, {}, cause),
   printFailed: (l: ResolvedLabels, cause: unknown): ViewerError =>
-    new ViewerError('PRINT_BLOCKED', l.errorOther(cause instanceof Error ? cause.message : String(cause)), { reason: 'failed' }, cause),
+    new ViewerError('PRINT_BLOCKED', l.errorOther(reasonOf(cause)), { reason: 'failed' }, cause),
   render: (l: ResolvedLabels, page: number, cause: unknown): ViewerError => new ViewerError('RENDER_FAILED', l.errorRender(page), { page }, cause),
 };

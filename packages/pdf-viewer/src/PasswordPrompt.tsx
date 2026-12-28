@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type JSX } from 'react';
 import { Icon } from '@inkvero/core/Icon';
 import type { ResolvedLabels } from './labels';
 
-/** The prompt's text with the first occurrence of the file name in bold (none when the text does not hold it). */
+// The prompt's text with the first occurrence of the file name in bold (none when the text does not hold it).
 function Message({ text, name }: { text: string; name: string }): JSX.Element {
   const at = name ? text.indexOf(name) : -1;
   if (at < 0) return <p>{text}</p>;

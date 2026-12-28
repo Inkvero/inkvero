@@ -22,14 +22,15 @@ export type FileErrorCode = 'http' | 'input' | 'print-not-loaded' | 'print-block
 /** An Error with a `code` (and the HTTP `status` for `http`). */
 export interface FileError extends Error { code: FileErrorCode; status?: number }
 
-const fileError = (message: string, code: FileErrorCode, status?: number): FileError =>
-  Object.assign(new Error(message), status === undefined ? { code } : { code, status });
+// an Error with a code (FileError)
+const fileError = (message: string, code: FileErrorCode, status?: number): FileError => Object.assign(new Error(message), { code, status });
 
 let printFrame: { el: HTMLIFrameElement; url: string } | null = null;
 
 /** Print a PDF through the browser's own PDF viewer in a hidden frame. Rejects when the frame does not load; the
  *  print dialog itself opens a moment later (print() blocks in some browsers). `onBlocked` is told when the browser
- *  refuses to print from the frame. `title` is the hidden frame's title. */
+ *  refuses to print from the frame. */
+// `title`: the hidden frame's title.
 export async function printPdf(blob: Blob, onBlocked: (e: Error) => void, parent?: HTMLElement | null, title = 'Print'): Promise<void> {
   const url = URL.createObjectURL(blob);
   // The previous frame must outlive its print dialog, so it is only discarded now.
