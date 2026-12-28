@@ -75,6 +75,7 @@ Tools are looked up on `PATH` (`scripts/lib/tools.mjs`). CI installs Poppler, th
 | `test-autosave` | Recovery copies: helpers, several tabs over an in-memory IndexedDB | |
 | `test-touch` | Pinch maths, tap / double-tap / long-press, hit sizes | |
 | `test-viewer` | The viewer's document logic: loading with and without a password, page sizes, search matches and boxes, bookmarks, comments with replies, links | |
+| `test-labels` | No text of the viewer is written outside `packages/pdf-viewer/src/labels.ts`: no JSX text, no string with a letter outside a closed set of places (imports, keys, types, comparisons, class names and other attributes that are never shown, style objects, lower-case tokens), and no literal at all where text is shown or spoken. It first checks itself on the 0.3.0 sources and on three planted literals | git (the 0.3.0 check) |
 
 Test outputs (rendered pages, saved PDFs) go to `node_modules/.tmp/`, so they never end up in a commit.
 
@@ -86,7 +87,7 @@ Test outputs (rendered pages, saved PDFs) go to `node_modules/.tmp/`, so they ne
 
 ## Checking in a browser
 
-Beyond the smoke tests and the content security policy check below, the UI (pointer handling, rendering, dialogs) has no automated browser tests yet. Before opening a pull request that changes it, run `npm run dev` and check the change by hand in the development app. In the pull request, say which browser you used; checks in Safari and Firefox are especially welcome, since the project is verified in Chrome only so far.
+Beyond the smoke tests and the two browser checks below (content security policy, labels), the UI (pointer handling, rendering, dialogs) has no automated browser tests yet. Before opening a pull request that changes it, run `npm run dev` and check the change by hand in the development app. In the pull request, say which browser you used; checks in Safari and Firefox are especially welcome, since the project is verified in Chrome only so far.
 
 ### Content security policy check
 
@@ -111,3 +112,24 @@ For each document the check reports the WebAssembly attempts (an init script wra
 - The editor opens the same documents in both halves (first page only), and a separate one-page password-protected document is opened with a wrong and then the right password. Printing is recorded, not asserted: under this policy the browser refuses the frame printing uses.
 
 WebKit raises no `securitypolicyviolation` event and sends no report for a compile that a worker's policy refuses; it prints a console line instead. Zero events in WebKit therefore proves less than zero events in Chromium, which is why the check counts the attempts themselves and the console lines as well.
+
+### Labels check
+
+`npm run check:labels` opens the built viewer in Chromium on a page served with the same strict policy, walks it through every state (empty, loading, the password prompt, every kind of load error, the toolbar, search, each sidebar view, links, printing) on documents it generates, and does so twice: as an Apple device and as another system, so both forms of the shortcut tooltips are seen. It needs the built packages and Chromium, and fetches the released `@inkvero/pdf-viewer` it compares with (`--base <version>`, default 0.3.0) with `npm pack`:
+
+```sh
+npm run build:packages
+npx playwright-core install --with-deps chromium-headless-shell   # once
+npm run check:labels
+npm run check:labels -- --self-check --work /some/folder
+```
+
+- **Texts:** with a label set in which every text is a marker, no text holding a letter may remain once the markers are removed: in the text and shown attributes ever written under the viewer (a recorder is installed before it mounts, so short states are caught), in Chromium's accessibility tree, in the live regions and in the messages given to `onError`. The documents' own data is written as markers too. Excepted by place only: the page's own text, a web link's address, and what the check types into the two search fields.
+- **Keys:** every key of `ViewerLabels` must show its marker somewhere; `errorPrintNotLoaded` and `errorRender` are reached in the component tests instead.
+- **Errors:** every error given to `onError` has a code, details with closed values only, and a cause where something was thrown, and none is given while the password prompt is open.
+- **Changed labels:** after a new label set is passed to a mounted viewer, every place shows it.
+- **Same as released:** without labels, each state must show and announce what the released build does (elements, attributes and text, the accessibility tree, the live regions, the errors), apart from how text is split into text nodes and the new error fields and calls.
+- **Accessibility:** with a German label set, axe-core must find no violation that the released build without labels does not have.
+- `--self-check` also runs the marker walk on the released build, which ignores labels: it must find a text outside a marker in every state, or the check would prove nothing.
+
+The host page is `scripts/labels-host/`; the report is written to `report.json` in the working folder (`--work`, default `node_modules/.tmp/labels-check`).

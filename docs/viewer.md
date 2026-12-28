@@ -33,16 +33,194 @@ Shortcuts act only while focus is inside the viewer; nothing is attached to the 
 - **`toolbar`**: show it, hide it, or pick and order its parts: `"sidebar"`, `"pages"`, `"zoom"`, `"search"`, `"print"`, `"download"`.
 - **`sidebar`**: start with the sidebar on thumbnails, bookmarks or comments, or closed.
 - **`initialPage`** and **`initialZoom`** (a number, `"fit-width"` or `"fit-page"`).
-- **Events**: `onDocumentLoad`, `onPageChange`, `onError`.
+- **Events**: `onDocumentLoad`, `onPageChange`, `onError` (with a stable error code; see [Errors](#errors)).
+- **`labels`**: every text the viewer shows or speaks, for another language; see [Texts and languages](#texts-and-languages).
 - **Handle** (`ref`): `goToPage`, `setZoom`, `search`, `print`, `download`, `getCurrentPage`, `getPageCount`. Use it to build your own toolbar with `toolbar={false}`.
 - **Theming**: colours are `--inkvero-*` custom properties; see the README's [Theming](../packages/pdf-viewer/README.md#theming) section.
 
 Several viewers can be used on one page; each keeps its own document, zoom, search and sidebar.
 
+## Texts and languages
+
+Every text the viewer shows or speaks comes from the `labels` prop: visible text, tooltips, placeholders, accessible
+names, what screen readers hear announced (loading, search status, a wrong password), the empty, status and error
+texts, and texts with a number in them. Pass the keys you want in your language; every key you leave out shows the
+English default. Without the prop the viewer shows and announces exactly what it did before.
+
+- `ViewerLabels` is the type with every key, and `defaultViewerLabels` the English texts. Typing a full set as
+  `Required<ViewerLabels>` makes a key added in a later version a type error, so nothing stays English unnoticed.
+- Texts with a number or a name are functions with named arguments. Numbers are plain numbers (pages and matches
+  count from 1): plural forms and number formats are yours. `commentCount` is never called with 0; its English
+  default writes `1 comment and mark-ups` for one.
+- A `shortcut` argument is the key combination for the platform: `⌘` and the key on Apple devices, your `ctrlKey`
+  text and the key elsewhere (`Ctrl+` by default; German keyboards say `Strg+`).
+- A missing key, `undefined`, an empty or blank string, a value of the wrong kind, and a function that throws or does
+  not return a non-empty string all show the English default for that place.
+- Labels are shown as plain text, never as HTML. In `passwordMessage` the first occurrence of the file name in your
+  text is set in bold (nothing is bold when your text does not contain the name).
+- A new `labels` object shows on the next render everywhere, the open password prompt and the sidebar included. An
+  error already given to `onError` keeps its text.
+- What the viewer does not translate: the document's own content (page text, bookmark titles, comment authors and
+  texts, link addresses, the file name), what the browser draws itself (the print dialog, the download prompt, the
+  clear button of the comments' search field), and a network failure's reason, which is the browser's own text
+  (it reaches `errorOther` as its argument, so you can leave it out). Right-to-left layout is not supported yet.
+- The editor's texts are English only for now.
+
+<!-- example: packages/pdf-viewer/test/labels-example.tsx -->
+```tsx
+import { useState, type JSX } from 'react';
+import { defaultViewerLabels, PdfViewer, type ViewerError, type ViewerLabels } from '@inkvero/pdf-viewer';
+
+// Every key, typed: a key added in a later version shows up here as a type error.
+const all: Required<ViewerLabels> = defaultViewerLabels;
+
+// A few texts in German; every key left out stays English.
+const german: Partial<ViewerLabels> = {
+  search: 'Text suchen',
+  searchStatus: (current, total) => `${current} von ${total}`,
+  noMatches: 'Keine Treffer',
+  commentCount: (count) => (count === 1 ? '1 Kommentar' : `${count} Kommentare`),
+  zoomOutTitle: (shortcut) => `Verkleinern (${shortcut})`,
+  ctrlKey: 'Strg+',
+  errorHttp: (address, status) => `${address} konnte nicht geladen werden (HTTP ${status}).`,
+};
+
+export function Report({ file }: { file: string }): JSX.Element {
+  const [problem, setProblem] = useState<string | null>(null);
+  const onError = (error: ViewerError) => {
+    // the code is stable; the host can show its own words for it
+    if (error.code === 'PASSWORD_REQUIRED') setProblem('Die Datei ist geschützt.');
+    else if (error.code === 'LOAD_FAILED' && error.details.status === 404) setProblem('Die Datei wurde nicht gefunden.');
+    else setProblem(error.message);
+  };
+  return (
+    <div style={{ height: 600 }}>
+      {problem && <p role="alert">{problem}</p>}
+      <PdfViewer file={file} labels={{ ...all, ...german }} onError={onError} />
+    </div>
+  );
+}
+```
+
+### Errors
+
+`onError` receives a `ViewerError`: an `Error` (its `name` is `"Error"`) with a stable `code`, closed `details` and,
+where something was thrown, the original value in the standard `cause`. Its `message` is the text the labels give
+for it. Show your own words by `code`, without reading the English.
+
+| `code` | When | `details` | Text key |
+| --- | --- | --- | --- |
+| `LOAD_FAILED` | The address answered with an HTTP error | `status` | `errorHttp` |
+| `LOAD_FAILED` | `file` is of no supported type | `reason: 'input'` | `errorInput` |
+| `LOAD_FAILED` | Anything else while loading, a network failure included (`cause` is the browser's `TypeError`) | | `errorOther` |
+| `LOAD_FAILED` | PDF.js could not open the file for another reason (an unsupported encryption, say) | | `errorUnreadable` |
+| `INVALID_PDF` | The bytes are not a PDF PDF.js can read | | `errorUnreadable` |
+| `PASSWORD_REQUIRED` | The user cancelled the password prompt (Cancel or Escape) | | `locked` |
+| `PRINT_BLOCKED` | The browser refused to print | | `errorPrintBlocked` |
+| `PRINT_BLOCKED` | The print preview did not load within 20 seconds | `reason: 'not-loaded'` | `errorPrintNotLoaded` |
+| `PRINT_BLOCKED` | Printing failed otherwise | `reason: 'failed'` | `errorOther` |
+| `RENDER_FAILED` | A page could not be drawn (reported once per page and document; the page stays blank) | `page` (from 1) | `errorRender` |
+
+`details` holds only these closed values, never free text: `status` (a number), `page` (a number) and `reason`, one
+of `'input'`, `'not-loaded'` and `'failed'` (a new value will be named in the release notes). PDF.js's own reason
+for an unreadable file is the `reason` argument of `errorUnreadable`, and its exception is in `cause`.
+
+### Every key
+
+Functions are shown with their arguments in braces.
+
+| Key | Arguments | Default (English) | Where |
+| --- | --- | --- | --- |
+| `toolbar` | text | `Viewer` | Accessible name of the toolbar. |
+| `sidebar` | text | `Sidebar` | Accessible name of the sidebar button. |
+| `showSidebar` | text | `Show the sidebar` | Tooltip of the sidebar button while the sidebar is closed. |
+| `hideSidebar` | text | `Hide the sidebar` | Tooltip of the sidebar button while the sidebar is open. |
+| `zoomOut` | text | `Zoom out` | Accessible name of the zoom-out button. |
+| `zoomIn` | text | `Zoom in` | Accessible name of the zoom-in button. |
+| `fitWidth` | text | `Fit width` | Accessible name of the fit-width button. |
+| `zoomOutTitle` | `shortcut` | `Zoom out ({shortcut})` | Tooltip of the zoom-out button. |
+| `zoomInTitle` | `shortcut` | `Zoom in ({shortcut})` | Tooltip of the zoom-in button. |
+| `fitWidthTitle` | `shortcut` | `Fit width ({shortcut})` | Tooltip of the fit-width button. |
+| `zoomPercent` | `percent` | `{percent}%` | Text (and so the accessible name) of the zoom button; `percent` is the zoom in percent, rounded. |
+| `zoomResetTitle` | text | `Zoom to 100%` | Tooltip of the zoom button. |
+| `print` | text | `Print` | Accessible name of the print button. |
+| `download` | text | `Download` | Accessible name of the download button. |
+| `printTitle` | `shortcut` | `Print ({shortcut})` | Tooltip of the print button. |
+| `downloadTitle` | `shortcut` | `Download ({shortcut})` | Tooltip of the download button. |
+| `ctrlKey` | text | `Ctrl+` | The modifier key in shortcuts on systems other than Apple's, put before the key. |
+| `previousPage` | text | `Previous page` | Accessible name and tooltip of the previous-page button. |
+| `nextPage` | text | `Next page` | Accessible name and tooltip of the next-page button. |
+| `pageNumber` | text | `Page number` | Accessible name of the page-number field. |
+| `pageNumberTitle` | text | `Go to page` | Tooltip of the page-number field. |
+| `pageCount` | `total` | `/ {total}` | After the page-number field; `total` is the number of pages. |
+| `search` | text | `Search text` | Placeholder and accessible name of the search field. |
+| `searchTitle` | `shortcut` | `Search the document ({shortcut}), Enter to run` | Tooltip of the search field. |
+| `searching` | text | `Searching…` | Announced while a search runs. |
+| `searchStatus` | `current, total` | `{current} of {total}` | Announced after a search with matches; `current` is the shown match (from 1), `total` the number of matches. |
+| `noMatches` | text | `No matches` | Announced after a search without a match. |
+| `previousMatch` | text | `Previous match` | Accessible name of the previous-match button. |
+| `previousMatchTitle` | text | `Previous match (Shift+Enter)` | Tooltip of the previous-match button. |
+| `nextMatch` | text | `Next match` | Accessible name of the next-match button. |
+| `nextMatchTitle` | text | `Next match (Enter)` | Tooltip of the next-match button. |
+| `clearSearch` | text | `Clear search` | Accessible name of the clear-search button. |
+| `clearSearchTitle` | text | `Clear search (Esc)` | Tooltip of the clear-search button. |
+| `document` | text | `Document` | Accessible name of the page area while no document is open. |
+| `noDocument` | text | `No document.` | Shown when there is no document. |
+| `opening` | `name` | `Opening {name}…` | Announced while a document opens; `name` is its file name. |
+| `locked` | `name` | `"{name}" is password-protected.` | Shown after the password prompt was cancelled; `name` is the file name. |
+| `untitled` | text | `document.pdf` | The file name when the input carries none (shown, and the name of a download). |
+| `linkToPlace` | text | `Go to the linked place` | Tooltip of a link to another place in the document. |
+| `passwordRequired` | text | `Password required` | Accessible name and heading of the password prompt. |
+| `passwordMessage` | `name` | `{name} is password-protected. Enter its password to open it.` | Text of the password prompt; `name` is the file name. Its first occurrence in the text is set in bold. |
+| `password` | text | `Password` | Label of the password field. |
+| `passwordWrong` | text | `That password is not right. Try again.` | Announced after a wrong password. |
+| `cancel` | text | `Cancel` | The password prompt's cancel button. |
+| `open` | text | `Open` | The password prompt's open button. |
+| `sidebarRegion` | text | `Document outline` | Accessible name of the sidebar. |
+| `sidebarViews` | text | `Sidebar view` | Accessible name of the sidebar's tab list. |
+| `pages` | text | `Pages` | Tab of the thumbnails, and the name of their list. |
+| `bookmarks` | text | `Bookmarks` | Tab of the bookmarks, and the name of their tree. |
+| `comments` | text | `Comments` | Tab of the comments, and the name of their list. |
+| `thumbnail` | `page` | `Page {page}` | Accessible name of a thumbnail; `page` counts from 1. |
+| `thumbnailNumber` | `page` | `{page}` | The number under a thumbnail; `page` counts from 1. |
+| `readingBookmarks` | text | `Reading bookmarks…` | Shown while the bookmarks are read. |
+| `noBookmarks` | text | `This document has no bookmarks.` | Shown when the document has no bookmarks. |
+| `readingComments` | text | `Reading comments…` | Shown while the comments are read. |
+| `noComments` | text | `This document has no comments.` | Shown when the document has no comments. |
+| `commentsPage` | `page` | `Page {page}` | Heading over the comments of a page; `page` counts from 1. |
+| `searchComments` | text | `Search comments` | Placeholder and accessible name of the comments filter. |
+| `commentCount` | `count` | `{count} comments and mark-ups` | Over the comments list; `count` is the number of comments and mark-ups (replies not counted, never 0). |
+| `noCommentMatches` | text | `No comment matches.` | Shown when the comments filter matches nothing. |
+| `commentDate` | `time` | the date in the browser’s locale, such as `Dec 3, 2026` | A comment's date; `time` is in milliseconds since 1970. Default: the browser's locale. |
+| `kindNote` | text | `Note` | Kind of a comment (sticky note). |
+| `kindTextBox` | text | `Text box` | Kind of a comment (text box). |
+| `kindHighlight` | text | `Highlight` | Kind of a comment (highlight). |
+| `kindUnderline` | text | `Underline` | Kind of a comment (underline). |
+| `kindStrikeout` | text | `Strikeout` | Kind of a comment (strikeout). |
+| `kindSquiggly` | text | `Squiggly` | Kind of a comment (squiggly underline). |
+| `kindRectangle` | text | `Rectangle` | Kind of a comment (rectangle). |
+| `kindEllipse` | text | `Ellipse` | Kind of a comment (ellipse). |
+| `kindLine` | text | `Line` | Kind of a comment (line). |
+| `kindDrawing` | text | `Drawing` | Kind of a comment (freehand drawing). |
+| `kindPolygon` | text | `Polygon` | Kind of a comment (polygon). |
+| `kindPolyline` | text | `Polyline` | Kind of a comment (polyline). |
+| `kindStamp` | text | `Stamp` | Kind of a comment (stamp). |
+| `kindInsert` | text | `Insert` | Kind of a comment (insertion mark). |
+| `kindAttachment` | text | `Attachment` | Kind of a comment (file attachment). |
+| `kindSound` | text | `Sound` | Kind of a comment (sound). |
+| `errorHttp` | `address, status` | `Could not load {address} (HTTP {status}).` | Error: the address answered with an HTTP error; `address` is the URL as given, `status` the HTTP status. |
+| `errorInput` | text | `Unsupported document input.` | Error: `file` is of no supported type. |
+| `errorUnreadable` | `name, reason` | `Could not read "{name}" as a PDF ({reason}).` | Error: pdf.js could not read the file; `name` is the file name, `reason` pdf.js's own text. |
+| `errorOther` | `reason` | `{reason}` | Error: any other failure; `reason` is the text of what was thrown (the browser's own text for a network failure). |
+| `errorPrintNotLoaded` | text | `The print preview did not load. Download the PDF and print it instead.` | Error (to `onError` only): the print preview did not load. |
+| `errorPrintBlocked` | text | `This browser blocked printing. Download the PDF and print it instead.` | Error (to `onError` only): the browser refused to print. |
+| `errorRender` | `page` | `Page {page} could not be shown.` | Error (to `onError` only): a page could not be drawn; `page` counts from 1. |
+| `printFrame` | text | `Print` | Title of the hidden frame used for printing. |
+
 ## Things to know
 
 - The file never leaves the browser. The viewer reads it from what you pass and draws it locally. A URL is fetched by the browser from wherever it points.
-- Print and download use the original bytes. Printing goes through the browser's own PDF viewer in a hidden frame; where the browser has none or blocks it, `onError` is called with a message suggesting a download.
+- Print and download use the original bytes. Printing goes through the browser's own PDF viewer in a hidden frame; where the browser has none or blocks it, `onError` is called with the code `PRINT_BLOCKED` and a message suggesting a download.
 - Form fields and annotations are shown as the PDF draws them. The viewer does not fill forms or change the file; use the [editor](editor.md) for that.
 - A document's own scripts are never run.
 - Search match boxes are approximated from the width of each text item, so a highlight can be slightly off on unusually spaced text.

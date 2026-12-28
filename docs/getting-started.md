@@ -188,9 +188,23 @@ Warning: Failed to compile PostScript function to wasm, falling back to JS
 
 It is not a policy violation and the result is correct. In Firefox, each page pdf.js draws also logs `The execution of microtasks on this page was reordered to avoid unsafe execution.` (shown as a JavaScript warning). It is Firefox's own warning for a stream pdf.js uses, appears with or without a policy, and is not a violation. A host whose tests fail on console output can allow these two lines.
 
+### What the viewer needs from a policy
+
+- **Styles:** the viewer adds no `<style>` element and no `style` attribute in markup. Its stylesheet is a file you
+  serve (`style.css`), and the sizes and positions it sets at run time go through React's `style` prop, which writes
+  them with the CSSOM; `style-src` does not govern that. So `style-src 'self'` is enough, as in the policy above.
+- **Scripts and the worker:** `script-src 'self'` (the pdf.js worker falls under `worker-src`, which falls back to
+  `script-src`), with the assets served from your own origin.
+- **Fonts and pictures:** `font-src 'self'` for the fonts pdf.js loads from the assets, and `img-src 'self' data: blob:`.
+- **Printing:** `frame-src blob:` (or a `default-src` that allows `blob:`); without it the print frame is refused, as
+  the next section describes.
+
+`npm run check:csp` runs the viewer under the policy above in Chromium, WebKit and Firefox, so a viewer that needed
+more (an inline style element, say) would show violations there.
+
 ### Printing and where the assets come from
 
-Printing goes through a hidden frame that shows the document from a `blob:` URL. Under the policy above that frame falls under `default-src` and is refused, whatever the prop says. Chromium reports it through `onError` ("This browser blocked printing. Download the PDF and print it instead."). WebKit and Firefox do not report it reliably, so the user may see nothing happen. Download is not affected and saves the original bytes.
+Printing goes through a hidden frame that shows the document from a `blob:` URL. Under the policy above that frame falls under `default-src` and is refused, whatever the prop says. Chromium reports it through `onError` (code `PRINT_BLOCKED`, "This browser blocked printing. Download the PDF and print it instead."). WebKit and Firefox do not report it reliably, so the user may see nothing happen. Download is not affected and saves the original bytes.
 
 Serve the assets from your own origin. A worker loaded from another origin is started from a `blob:` URL, which this policy does not allow.
 

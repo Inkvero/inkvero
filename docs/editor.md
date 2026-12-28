@@ -92,6 +92,8 @@ The [package README](../packages/pdf-editor/README.md) has every prop and type. 
 - **Handle** (`ref`): `open(file)`, `getPdf()` (the document as Download would save it, with pending redactions applied), `isDirty()`, `undo()`, `redo()`.
 - **Theming**: colours are `--inkvero-*` custom properties; see the README's [Theming](../packages/pdf-editor/README.md#theming) section.
 
+**Texts.** The editor's texts are English only for now; the viewer's can be given in any language (see the [Viewer guide](viewer.md#texts-and-languages)).
+
 **One editor per page.** The editor keeps its document in one store per page, so only one `<PdfEditor>` can be mounted at a time. Viewers can be used alongside it.
 
 The editor also uses some browser storage of your origin: IndexedDB `inkvero-recovery` for recovery copies, and localStorage `inkvero-signatures`, `inkvero-author` and `inkvero-redact-clean` for saved signature pictures, the name on comment replies and a redaction option.
