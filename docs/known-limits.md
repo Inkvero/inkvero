@@ -73,6 +73,9 @@ What applying a redaction does is described in [Features: Redaction](features.md
 - Moved and edited text is set ragged right, even when the original was justified.
 - *Cover* skips text shown at a slant.
 - *Rewrite* leaves alone: Type 3 fonts, vertical text, hidden text (text render modes 3 and 7, such as a scan's searchable text layer), matches inside a ligature, text in annotation appearances, tiling patterns, inline forms, and a shared graphic whose uses would need different edits. It reports how many matches it left.
+- **Counts differ by method.** *Rewrite* and *Cover* find text in different ways and may count letter-spaced text differently: *Rewrite* reads the page's text operators and finds a word whose letters are set apart, *Cover* uses the page's text as the viewer extracts it, which can split such a word into single letters. The find panel counts with the method that is chosen.
+- *Rewrite* also changes the page's own text under a line made editable with *Edit text*, where the patch hides it, so the old words leave the file there too. Those hidden matches are not in the find count or in the number replaced.
+- Find and replace does not find a match that runs across a line break or over a hyphen at the end of a line, and *Cover* does not yet count, highlight and replace from the same reading of the page as *Rewrite*.
 - In find and replace over form fields, only text field values are covered (not dropdown, list, checkbox or password values); read-only fields are left as they are.
 - **Edit text** lifts a line or paragraph into a text box placed over a patch: like *Cover*, the original stays in the file underneath. While a box is being edited the browser picks fallback letters itself, so widths can differ slightly until the box loses focus.
 - In a small-caps font, a missing lower-case letter is set as a capital at a smaller size.

@@ -66,8 +66,10 @@ function Panel({ findInput, onClose }: { findInput: RefObject<HTMLInputElement |
   const page = scope === 'page' ? cur ?? undefined : undefined;
   const options = { matchCase, wholeWord, page };
   const criteria = JSON.stringify([query, matchCase, wholeWord, page ?? null]);
+  /** The method joins what is counted: Rewrite text counts the matches it works on, which can differ from Cover's. */
+  const counting = JSON.stringify([criteria, method]);
 
-  const [found, setFound] = useState<{ criteria: string; count: number } | null>(null);
+  const [found, setFound] = useState<{ counting: string; count: number } | null>(null);
   const [outcome, setOutcome] = useState<{ criteria: string; replacement: string; method: Method; before: DocState; result: ReplaceResult } | null>(null);
   /** The report of a replace that still describes what is in the panel. */
   const report = outcome && outcome.criteria === criteria && outcome.replacement === replacement && outcome.method === method
@@ -89,15 +91,15 @@ function Panel({ findInput, onClose }: { findInput: RefObject<HTMLInputElement |
     const timer = setTimeout(async () => {
       // Jump to a match only for new criteria. Never in page scope: scrolling could change the current page.
       const scroll = scope === 'document' && shown.current !== criteria;
-      const count = await previewMatches(query, { matchCase, wholeWord, page }, scroll);
+      const count = await previewMatches(query, { matchCase, wholeWord, page, mode: method }, scroll);
       if (count === null) return;
       shown.current = criteria;
-      setFound({ criteria, count });
+      setFound({ counting, count });
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [criteria, doc, paused, query, matchCase, wholeWord, page, scope]);
+  }, [criteria, counting, doc, paused, query, matchCase, wholeWord, page, scope, method]);
 
-  const count = query && found?.criteria === criteria ? found.count : null;
+  const count = query && found?.counting === counting ? found.count : null;
   const status = report
     ? `Replaced ${report.replaced}${report.skipped ? ` · ${report.skipped} skipped` : ''}`
     : !query ? 'Type the text to find.'
