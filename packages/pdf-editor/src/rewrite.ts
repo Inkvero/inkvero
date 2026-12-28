@@ -30,6 +30,8 @@ const SPACE_EM = 0.2;   // a TJ gap or inter-operator gap wider than this (in em
 const LINE_GAP = 1.2;   // operators further apart than this (em) along the baseline start a new line
 const LINE_BACK = 0.5;  // ... or overlapping the previous one by more than this
 const BASELINE = 0.5;   // max perpendicular distance (device units) between operators of one line
+const RIDER_RISE = 0.5; // a rider's baseline is at most this many em (of the line's largest) off the line's
+const RIDER_MARK = '\uFFFC'; // set around a rider's letters in the line's text: no match crosses it
 
 /** Per-operator geometry in device (page user) space. `ok`: usable for line building; `t3`: a Type 3 font,
  *  which joins lines like any other text (so matches touching it are found and reported) but is never edited. */
@@ -57,12 +59,16 @@ interface Line { ops: number[]; text: string; chars: LChar[]; spaceTJ: number[];
 
 const normU = (u: string) => (/[ﬀ-ﬆ]/.test(u) ? u.normalize('NFKC') : u);
 
+/** Lines of operators on one baseline. A raised or lowered run (footnote mark, superscript, subscript) that is
+ *  smaller than the line and starts where the line's text ends is a rider: it joins the line, so it and what follows
+ *  it move with the line's text. Its letters stay in the text between two U+FFFC, so no match spans its edge. */
 function buildLines(shows: Show[], geo: Geo[]): Line[] {
   const lines: Line[] = [];
   let cur: Line | null = null;
+  let curEm = 0; // the current line's largest em
   for (let k = 0; k < shows.length; k++) {
     const g = geo[k];
-    let join = false;
+    let join = false, rider = false;
     if (cur && g.ok) {
       const j = cur.ops[cur.ops.length - 1], h = geo[j], first = geo[cur.ops[0]];
       if (h.ok && g.dx * first.dx + g.dy * first.dy > 0.9999) {
@@ -70,10 +76,14 @@ function buildLines(shows: Show[], geo: Geo[]): Line[] {
         const s = shows[k].M[4] * first.dx + shows[k].M[5] * first.dy;
         const prevEnd = h.vend;
         const em = Math.max(g.em, h.em);
-        join = Math.abs(p - first.p) <= BASELINE && s - prevEnd >= -LINE_BACK * em && s - prevEnd <= LINE_GAP * em;
+        const near = s - prevEnd >= -LINE_BACK * em && s - prevEnd <= LINE_GAP * em;
+        const off = Math.abs(p - first.p);
+        join = off <= BASELINE && near;
+        if (!join && near && off <= RIDER_RISE * curEm && g.em < curEm) { join = true; rider = true; }
       }
     }
-    if (!join || !cur) { cur = { ops: [], text: '', chars: [], spaceTJ: [], gapSpaces: [] }; lines.push(cur); }
+    if (!join || !cur) { cur = { ops: [], text: '', chars: [], spaceTJ: [], gapSpaces: [] }; lines.push(cur); curEm = 0; }
+    curEm = Math.max(curEm, g.em);
     const line = cur;
     if (line.ops.length) {
       const j = line.ops[line.ops.length - 1];
@@ -85,6 +95,8 @@ function buildLines(shows: Show[], geo: Geo[]): Line[] {
       }
     }
     line.ops.push(k);
+    const mark = () => { line.chars.push({ ch: RIDER_MARK, op: -1, it: -1, first: true, last: true, syn: true }); line.text += RIDER_MARK; };
+    if (rider) mark();
     shows[k].items.forEach((it, i) => {
       if (it.g) {
         const u = [...normU(it.u)];
@@ -96,11 +108,12 @@ function buildLines(shows: Show[], geo: Geo[]): Line[] {
         line.spaceTJ.push(it.v);
       }
     });
+    if (rider) mark();
   }
   // A synthetic space right before a real one is redundant.
   for (const l of lines) {
     for (let c = l.chars.length - 2; c >= 0; c--) {
-      if (l.chars[c].syn && /\s/.test(l.chars[c + 1].ch)) { l.chars.splice(c, 1); l.text = l.text.slice(0, c) + l.text.slice(c + 1); }
+      if (l.chars[c].syn && l.chars[c].ch !== RIDER_MARK && /\s/.test(l.chars[c + 1].ch)) { l.chars.splice(c, 1); l.text = l.text.slice(0, c) + l.text.slice(c + 1); }
     }
   }
   return lines;
