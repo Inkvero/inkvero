@@ -33,19 +33,12 @@ type Status =
 
 interface Hit { page: number; boxes: Box[] }
 
-/** The longest query that is searched (UTF-16 code units); a longer one finds nothing and reads no page. */
+// The longest query that is searched (UTF-16 code units); a longer one finds nothing and reads no page.
 export const SEARCH_QUERY_MAX = 1000;
-/** The search: none, running (from page `start`), or done with its hits and the current one. */
-type Search =
-  | { kind: 'idle' }
-  | { kind: 'running'; doc: Loaded; query: string; start: number }
-  | { kind: 'done'; doc: Loaded; query: string; hits: Hit[]; index: number };
-const IDLE: Search = { kind: 'idle' };
-const IDLE_STATE: SearchState = Object.freeze({ query: '', count: 0, index: -1, searching: false });
-const stateOf = (s: Search): SearchState => (s.kind === 'idle' ? IDLE_STATE
-  : Object.freeze(s.kind === 'running' ? { query: s.query, count: 0, index: -1, searching: true }
-    : { query: s.query, count: s.hits.length, index: s.index, searching: false }));
-const sameState = (a: SearchState, b: SearchState) => a.query === b.query && a.count === b.count && a.index === b.index && a.searching === b.searching;
+// The search: none (no doc), running (searching), or done with its hits and the current one (-1 without hits).
+interface Search { doc: Loaded | null; query: string; hits: Hit[]; index: number; searching: boolean }
+const IDLE: Search = { doc: null, query: '', hits: [], index: -1, searching: false };
+const stateOf = (s: Search): SearchState => Object.freeze({ query: s.query, count: s.hits.length, index: s.index, searching: s.searching });
 
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 // The error for a failure while loading `file` (named `name`, '' for none).
@@ -80,9 +73,9 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const [sideOpen, setSideOpen] = useState(sidebar !== false);
   const [view, setView] = useState<SidebarView>(typeof sidebar === 'string' ? sidebar : 'thumbnails');
   const [zoomMode, setZoomMode] = useState<ViewerZoom>(initialZoom);
-  /** The search as last rendered, and the number of the last change it includes. */
+  // The search as last rendered, and the number of the last change it includes.
   const [shownSearch, setShownSearch] = useState<{ s: Search; seq: number }>({ s: IDLE, seq: 0 });
-  /** The built-in search box's text. */
+  // The built-in search box's text.
   const [draft, setDraft] = useState('');
   const [flash, setFlash] = useState<{ page: number; box: Box } | null>(null);
 
@@ -95,12 +88,11 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const texts = useRef<{ doc: Loaded | null; pages: Map<number, PageText> }>({ doc: null, pages: new Map() });
   const searchRun = useRef(0);
   // The search state: changed only by searchTo; read synchronously by the ref; each change queued for onSearchChange.
-  const search = useRef<{ s: Search; state: SearchState; seq: number }>({ s: IDLE, state: IDLE_STATE, seq: 0 });
+  const search = useRef<{ s: Search; state: SearchState; seq: number }>({ s: IDLE, state: stateOf(IDLE), seq: 0 });
   const searchReports = useRef<{ state: SearchState; seq: number }[]>([]);
-  const shownZoom = useRef<{ zoom: ViewerZoom; scale: number }>({ zoom: initialZoom, scale: 1 });
   const reportedZoom = useRef<{ zoom: ViewerZoom; scale: number }>({ zoom: initialZoom, scale: 1 });
 
-  /** The zoom mode: kept in a ref for the handlers and as state so that a change is shown and reported. */
+  // The zoom mode: kept in a ref for the handlers and as state so that a change is shown and reported.
   const setMode = (z: ViewerZoom) => {
     const m = typeof z === 'number' ? clampZoom(z) : z;
     mode.current = m;
@@ -112,9 +104,9 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       : { kind: 'loading', name: fileName || nameOf(file, '') };
   const doc = status.kind === 'ready' ? status.doc : null;
   // the search as shown: a search of another document is shown as none (the state is set to none after this render)
-  const shown = shownSearch.s.kind !== 'idle' && shownSearch.s.doc !== doc ? IDLE : shownSearch.s;
-  const found = shown.kind === 'done' ? shown : null;
-  const searching = shown.kind === 'running';
+  const shown = shownSearch.s.doc !== doc ? IDLE : shownSearch.s;
+  const found = shown.doc && !shown.searching ? shown : null;
+  const searching = shown.searching;
 
   // ---- loading --------------------------------------------------------------------------------------------------
   useEffect(() => {
@@ -250,8 +242,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     return () => el.removeEventListener('wheel', onWheel);
   }, [zoom, holdPosition]);
 
-  // the zoom as shown, for getZoom(); reported once per change, when a fit mode's factor has settled
-  useLayoutEffect(() => { shownZoom.current = { zoom: zoomMode, scale: zoom }; });
+  // the zoom is reported once per change, when a fit mode's factor has settled
   useEffect(() => {
     if (doc && Math.abs(zoomFor(zoomMode) - zoom) > 1e-6) return; // not settled yet: the next render reports it
     const last = reportedZoom.current;
@@ -293,39 +284,36 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   }, [doc, goTo]);
 
   // ---- search ---------------------------------------------------------------------------------------------------
-  /** The one way the search state changes (the box and the ref both come here). */
+  // The one way the search state changes (the box and the ref both come here).
   const searchTo = useCallback((next: Search) => {
-    const cur = search.current;
-    const state = stateOf(next);
-    let seq = cur.seq;
-    if (!sameState(state, cur.state)) { seq++; searchReports.current.push({ state, seq }); }
-    search.current = { s: next, state: sameState(state, cur.state) ? cur.state : state, seq };
+    let { state, seq } = search.current;
+    const now = stateOf(next);
+    if (JSON.stringify(now) !== JSON.stringify(state)) { state = now; searchReports.current.push({ state, seq: ++seq }); }
+    search.current = { s: next, state, seq };
     setShownSearch({ s: next, seq });
   }, []);
 
   // each change is reported after the render that shows it, in order
   useEffect(() => {
-    const due = searchReports.current.filter((r) => r.seq <= shownSearch.seq);
-    if (!due.length) return;
-    searchReports.current = searchReports.current.filter((r) => r.seq > shownSearch.seq);
-    for (const r of due) latest.current.onSearchChange?.(r.state);
+    const q = searchReports.current, k = q.findIndex((r) => r.seq > shownSearch.seq);
+    for (const r of q.splice(0, k < 0 ? q.length : k)) latest.current.onSearchChange?.(r.state);
   });
 
   // a new document (or none) ends the search: a running one resolves 0; the box keeps its text
   useLayoutEffect(() => {
     const s = search.current.s;
-    if (s.kind !== 'idle' && s.doc !== doc) { searchRun.current++; searchTo(IDLE); }
+    if (s.doc && s.doc !== doc) { searchRun.current++; searchTo(IDLE); }
   }, [doc, searchTo]);
   useLayoutEffect(() => () => { searchRun.current++; }, []);
 
-  /** Bring a hit into view in the viewer's own scroll area (never the host page, never the focus). */
+  // Bring a hit into view in the viewer's own scroll area (never the host page, never the focus).
   const showHit = useCallback((h: Hit) => {
-    goTo(h.page, h.boxes[0]?.y ?? null);
+    goTo(h.page, h.boxes[0].y); // a hit has at least one box
     const el = scroller.current, p = pagesEl.current?.children[h.page] as HTMLElement | undefined;
-    if (!el || !p || !h.boxes.length) return;
-    const x0 = Math.min(...h.boxes.map((b) => b.x)), x1 = Math.max(...h.boxes.map((b) => b.x + b.w));
-    const er = el.getBoundingClientRect(), pr = p.getBoundingClientRect();
-    const left = pr.left - er.left - el.clientLeft + el.scrollLeft + x0 * zoom, right = left + (x1 - x0) * zoom;
+    if (!el || !p) return;
+    const xs = h.boxes.flatMap((b) => [b.x, b.x + b.w]), x0 = Math.min(...xs);
+    const left = p.getBoundingClientRect().left - el.getBoundingClientRect().left - el.clientLeft + el.scrollLeft + x0 * zoom;
+    const right = left + (Math.max(...xs) - x0) * zoom;
     if (left < el.scrollLeft || right > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, left - 8);
   }, [goTo, zoom]);
 
@@ -333,14 +321,14 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const id = ++searchRun.current;
     if (typeof query === 'string') setDraft(query);
     if (!doc || !query.trim()) { searchTo(IDLE); return 0; }
-    if (query.length > SEARCH_QUERY_MAX) { searchTo({ kind: 'done', doc, query, hits: [], index: -1 }); return 0; }
+    if (query.length > SEARCH_QUERY_MAX) { searchTo({ ...IDLE, doc, query }); return 0; }
     const start = current;
-    searchTo({ kind: 'running', doc, query, start });
+    searchTo({ ...IDLE, doc, query, searching: true });
     const hits: Hit[] = [];
     if (texts.current.doc !== doc) texts.current = { doc, pages: new Map() };
     const cache = texts.current.pages;
     for (let i = 0; i < doc.pdf.numPages; i++) {
-      let t = cache.get(i), vp = null;
+      let t = cache.get(i), vp;
       try {
         const page = await doc.pdf.getPage(i + 1);
         if (!t) { t = pageText(await textContent(page)); cache.set(i, t); }
@@ -353,15 +341,15 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     }
     if (id !== searchRun.current) return 0;
     const first = hits.length ? Math.max(0, hits.findIndex((h) => h.page >= start)) : -1;
-    searchTo({ kind: 'done', doc, query, hits, index: first });
+    searchTo({ ...IDLE, doc, query, hits, index: first });
     if (first >= 0) showHit(hits[first]);
     return hits.length;
   }, [doc, current, searchTo, showHit]);
 
-  /** Step to the next (1) or previous (-1) hit, wrapping; the new index, or -1 without hits. */
+  // Step to the next (1) or previous (-1) hit, wrapping; the new index, or -1 without hits.
   const stepHit = useCallback((d: 1 | -1): number => {
     const s = search.current.s;
-    if (s.kind !== 'done' || !s.hits.length || s.doc !== doc) return -1;
+    if (s.searching || !s.hits.length || s.doc !== doc) return -1;
     const n = s.hits.length, next = (s.index + d + n) % n;
     if (next !== s.index) searchTo({ ...s, index: next });
     showHit(s.hits[next]);
@@ -374,10 +362,10 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     searchTo(IDLE);
   }, [searchTo]);
 
-  /** The box's text edited: a search that is not for this text ends. */
+  // The box's text edited: a search that is not for this text ends.
   const editDraft = (text: string) => {
     setDraft(text);
-    if (search.current.s.kind !== 'idle') { searchRun.current++; searchTo(IDLE); }
+    if (search.current.s.doc) { searchRun.current++; searchTo(IDLE); }
   };
 
   // the hits of each page (rebuilt only for a new search), and the current one
@@ -392,8 +380,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   }, [found?.hits]); // eslint-disable-line react-hooks/exhaustive-deps
   const activePage = found && found.index >= 0 ? found.hits[found.index].page : -1;
 
-  const statusText = shown.kind === 'running' ? labels.searching
-    : shown.kind === 'done' ? (shown.hits.length ? labels.searchStatus(shown.index + 1, shown.hits.length) : labels.noMatches) : '';
+  const statusText = searching ? labels.searching
+    : found ? (found.hits.length ? labels.searchStatus(found.index + 1, found.hits.length) : labels.noMatches) : '';
 
   // ---- output ---------------------------------------------------------------------------------------------------
   const download = useCallback(() => {
@@ -427,12 +415,12 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     searchPrevious: () => stepHit(-1),
     clearSearch,
     getSearchState: () => search.current.state,
-    getZoom: () => ({ ...shownZoom.current }),
+    getZoom: () => ({ zoom: zoomMode, scale: zoom }),
     print,
     download,
     getCurrentPage: () => (doc ? current + 1 : 0),
     getPageCount: () => doc?.sizes.length ?? 0,
-  }), [goTo, applyZoom, runSearch, stepHit, clearSearch, print, download, doc, current]);
+  }), [goTo, applyZoom, runSearch, stepHit, clearSearch, print, download, doc, current, zoomMode, zoom]);
 
   // ---- keys (only while focus is inside this viewer) ------------------------------------------------------------
   const onKeyDown = (e: KeyboardEvent) => {
@@ -479,7 +467,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
               );
               case 'search': return (
                 <SearchBox key={t} input={searchInput} disabled={!doc} draft={draft} status={statusText} searching={searching}
-                  current={found !== null && found.query === draft} count={found?.hits.length ?? 0} labels={labels} mod={mod}
+                  count={found?.hits.length ?? 0} labels={labels} mod={mod}
                   onEdit={editDraft} onSearch={(q) => void runSearch(q)} onStep={stepHit} onClear={clearSearch} />
               );
               case 'print': return (
@@ -572,8 +560,8 @@ interface SearchBoxProps {
   /** The status text made from the search state. */
   status: string;
   searching: boolean;
-  /** The current search is for the box's text. */
-  current: boolean;
+  /** The number of matches (a search is always for the box's text: the box's text is set by every search, and
+   *  editing it ends the search). */
   count: number;
   onEdit: (text: string) => void;
   onSearch: (q: string) => void;
@@ -584,8 +572,8 @@ interface SearchBoxProps {
   mod: string;
 }
 
-/** The built-in search box: no search state of its own, it shows the viewer's. */
-function SearchBox({ input, disabled, draft, status, searching, current, count, onEdit, onSearch, onStep, onClear, labels, mod }: SearchBoxProps): JSX.Element {
+// The built-in search box: no search state of its own, it shows the viewer's.
+function SearchBox({ input, disabled, draft, status, searching, count, onEdit, onSearch, onStep, onClear, labels, mod }: SearchBoxProps): JSX.Element {
   return (
     <div className="ui-search" role="search">
       <Icon name="search" size={15} />
@@ -597,7 +585,7 @@ function SearchBox({ input, disabled, draft, status, searching, current, count, 
           if (e.key === 'Escape') { e.preventDefault(); onClear(); return; }
           if (e.key !== 'Enter' || !draft.trim() || searching) return;
           e.preventDefault();
-          if (current && count) onStep(e.shiftKey ? -1 : 1);
+          if (count) onStep(e.shiftKey ? -1 : 1);
           else onSearch(draft);
         }}
       />
