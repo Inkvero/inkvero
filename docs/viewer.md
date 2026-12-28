@@ -21,7 +21,7 @@ Shortcuts act only while focus is inside the viewer; nothing is attached to the 
 
 | Keys | Action |
 | --- | --- |
-| Ctrl/⌘ F | Search |
+| Ctrl/⌘ F | Search (when the toolbar shows the search box) |
 | Ctrl/⌘ +, Ctrl/⌘ −, Ctrl/⌘ 0 | Zoom in, zoom out, fit width |
 | Ctrl/⌘ P | Print the original file |
 | Ctrl/⌘ S | Download |
@@ -35,10 +35,24 @@ Shortcuts act only while focus is inside the viewer; nothing is attached to the 
 - **`initialPage`** and **`initialZoom`** (a number, `"fit-width"` or `"fit-page"`).
 - **Events**: `onDocumentLoad`, `onPageChange`, `onError` (with a stable error code; see [Errors](#errors)).
 - **`labels`**: every text the viewer shows or speaks, for another language; see [Texts and languages](#texts-and-languages).
-- **Handle** (`ref`): `goToPage`, `setZoom`, `search`, `print`, `download`, `getCurrentPage`, `getPageCount`. Use it to build your own toolbar with `toolbar={false}`.
+- **Handle** (`ref`): `goToPage`, `setZoom`, `getZoom`, `search`, `searchNext`, `searchPrevious`, `clearSearch`, `getSearchState`, `print`, `download`, `getCurrentPage`, `getPageCount`. Use it to build your own toolbar with `toolbar={false}`.
 - **Theming**: colours are `--inkvero-*` custom properties; see the README's [Theming](../packages/pdf-viewer/README.md#theming) section.
 
 Several viewers can be used on one page; each keeps its own document, zoom, search and sidebar.
+
+### Your own search field and zoom controls
+
+The built-in search box and the handle share one search state. Hide the box with a toolbar list without `"search"`
+(for example `toolbar={['pages', 'zoom']}`) and call `search(query)`, `searchNext()`, `searchPrevious()` and
+`clearSearch()` from your own field; `onSearchChange` tells you of every change (`{ query, count, index, searching }`),
+so you can show "3 of 12" or "No matches". Steps wrap at both ends; a new search shows the first match on or after the
+current page; queries over 1,000 characters find nothing. The focus and your page's scroll position never move. The
+viewer still announces the search status to screen readers in its own words (the labels), so do not announce it
+again. Without the box, Ctrl/⌘ F is left to your page and the browser.
+
+For zoom controls, `getZoom()` gives the mode and the factor pages are drawn at, and `onZoomChange(zoom, scale)` is
+called once per change, whatever caused it (the toolbar, `setZoom`, the keys, Ctrl/⌘ + wheel, or a fit mode following
+the viewer's size). See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
 
 ## Texts and languages
 

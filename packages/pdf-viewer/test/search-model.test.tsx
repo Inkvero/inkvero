@@ -6,6 +6,8 @@
 //
 //   SEARCH_SEQUENCES=<n> SEARCH_SEED=<seed> npx vitest run test/search-model.test.tsx
 import { act, createRef } from 'react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { createRoot } from 'react-dom/client';
 import { PdfViewer, type PdfViewerHandle, type PdfViewerProps, type SearchState, type ToolbarItem } from '../src/index';
 import { SEARCH_QUERY_MAX } from '../src/PdfViewer';
@@ -496,4 +498,22 @@ test('zoom state without a document and through setZoom: reported once per chang
   expect(calls).toEqual([[2, 2], [4, 4]]);
   await act(async () => root.unmount());
   host.remove();
+});
+
+// ---- the docs -------------------------------------------------------------------------------------------------------
+test('the README example is test/examples/own-search.tsx, word for word (the typecheck compiles that file)', () => {
+  const md = readFileSync(path.join(__dirname, '../README.md'), 'utf8');
+  const file = readFileSync(path.join(__dirname, 'examples/own-search.tsx'), 'utf8');
+  const block = /<!-- example: packages\/pdf-viewer\/test\/examples\/own-search\.tsx -->\n```tsx\n([\s\S]*?)```/.exec(md);
+  expect(block?.[1]).toBe(file);
+});
+
+test('the query cap in the docs is the one in the code', () => {
+  const cap = SEARCH_QUERY_MAX.toLocaleString('en-US');
+  for (const f of ['../README.md', '../../../docs/viewer.md']) {
+    const md = readFileSync(path.join(__dirname, f), 'utf8');
+    const said = [...md.matchAll(/([\d,]+) characters/g)].map((x) => x[1]);
+    expect(said.length).toBeGreaterThan(0);
+    for (const n of said) expect(n).toBe(cap);
+  }
 });

@@ -59,6 +59,8 @@ The viewer fills the element it is placed in: give that element a height.
 | `webAssembly` | `boolean` | `true` | With `false` the viewer never compiles WebAssembly. With the prop unset under such a policy the refused compile happens in pdf.js's worker, so a `securitypolicyviolation` listener in your page sees nothing; it shows as a console warning from the worker, and pdf.js then falls back to JavaScript by itself. See [Under a strict content security policy](https://github.com/Inkvero/inkvero/blob/main/docs/getting-started.md#under-a-strict-content-security-policy). |
 | `onDocumentLoad` | `(info: { name, pageCount, title? }) => void` | | |
 | `onPageChange` | `(page: number) => void` | | 1-based. |
+| `onSearchChange` | `(state: SearchState) => void` | | Every change of the search, from the built-in box or the handle, in order (see [Your own search field](#your-own-search-field)). |
+| `onZoomChange` | `(zoom: ViewerZoom, scale: number) => void` | | The zoom mode (a number or `"fit-width"` / `"fit-page"`) or the factor pages are drawn at changed, from any source: once per change. |
 | `onError` | `(error: ViewerError) => void` | | Failures, each with a stable `code` (see [Errors](#errors)). A document that cannot be opened also shows its message in the viewer. |
 | `labels` | `Partial<ViewerLabels>` | English | The viewer's texts, for another language (see [Texts and languages](#texts-and-languages)). A missing key shows the English default. |
 | `className`, `style` | | | On the root element. |
@@ -71,14 +73,90 @@ const viewer = useRef<PdfViewerHandle>(null);
 viewer.current?.goToPage(3);
 viewer.current?.setZoom('fit-page'); // or a number, 1 = 100%
 const matches = await viewer.current?.search('invoice'); // shows the first match; '' clears
+viewer.current?.searchNext(); viewer.current?.searchPrevious(); // the new 0-based index, -1 without matches
+viewer.current?.clearSearch();
+viewer.current?.getSearchState(); // { query, count, index, searching }
+viewer.current?.getZoom(); // { zoom, scale }
 viewer.current?.print();
 viewer.current?.download();
 viewer.current?.getCurrentPage(); viewer.current?.getPageCount();
 ```
 
+| Method | Returns | |
+| --- | --- | --- |
+| `goToPage(page)` | | Scroll to a page (1-based). |
+| `setZoom(zoom)` | | A number (1 = 100%, from 0.25 to 4) or `"fit-width"` / `"fit-page"`. |
+| `search(query)` | `Promise<number>` | Search and show the first match on or after the current page (else the first); resolves with the number of matches. |
+| `searchNext()` | `number` | Show the next match, after the last the first; the new 0-based index, or -1 without matches. |
+| `searchPrevious()` | `number` | Show the previous match, before the first the last; the new index, or -1. |
+| `clearSearch()` | | As `search('')`, and the built-in search box is emptied. |
+| `getSearchState()` | `SearchState` | The search now: `query` (as given, `''` without a search), `count` (0 while searching), `index` (0-based, -1 without a match), `searching`. |
+| `getZoom()` | `{ zoom, scale }` | The zoom mode as set and the factor pages are drawn at, as shown. |
+| `print()` | `Promise<void>` | Print the original file. |
+| `download()` | | Save the original file. |
+| `getCurrentPage()` | `number` | The page shown now (1-based; 0 while nothing is open). |
+| `getPageCount()` | `number` | |
+
+### Your own search field
+
+The built-in search box and the handle share one search state, so either can start a search and the box always shows
+the current one. A host with its own field hides the box with a toolbar list without `"search"` (or `toolbar={false}`)
+and drives the search through the handle:
+
+- `search(query)` searches the whole document and then shows the first match on or after the current page, else the
+  first. Matching ignores case, and any run of white space matches any other. An empty or blank query clears.
+  A query longer than 1,000 characters finds nothing and reads no page.
+- `searchNext()` and `searchPrevious()` wrap at both ends and return the new index; with one match they scroll back to
+  it and report nothing; without matches, or while a search runs, they return -1.
+- While a search runs, `searching` is `true` and `count` is 0. A search that is replaced, cleared or stopped by a new
+  document resolves 0; the state always describes the current one.
+- `onSearchChange` is called once per change of the state, in order, after the change is shown, including
+  "searching" and "no matches". Nothing moves the focus or scrolls your page: only the viewer's own scroll area moves.
+- Without the built-in box the viewer still announces the status to screen readers, in a visually hidden live
+  region with the labels' texts (`searching`, `searchStatus`, `noMatches`). Do not announce the same status yourself.
+
+<!-- example: packages/pdf-viewer/test/examples/own-search.tsx -->
+```tsx
+import { useRef, useState, type JSX } from 'react';
+import { PdfViewer, type PdfViewerHandle, type SearchState } from '@inkvero/pdf-viewer';
+
+// A document reader with its own find field and zoom display; the viewer's toolbar has no search box.
+export function Reader({ file }: { file: string }): JSX.Element {
+  const viewer = useRef<PdfViewerHandle>(null);
+  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState<SearchState | null>(null);
+  const [percent, setPercent] = useState(100);
+
+  const status = !search || !search.query ? ''
+    : search.searching ? 'Searching…'
+      : search.count ? `${search.index + 1} of ${search.count}` : 'No matches';
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: 600 }}>
+      <form onSubmit={(e) => { e.preventDefault(); void viewer.current?.search(query); }}>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Find in document" />
+        <button type="button" disabled={!search?.count} onClick={() => viewer.current?.searchPrevious()}>Previous</button>
+        <button type="button" disabled={!search?.count} onClick={() => viewer.current?.searchNext()}>Next</button>
+        <button type="button" onClick={() => { setQuery(''); viewer.current?.clearSearch(); }}>Clear</button>
+        <span>{status}</span>
+        <span>{percent}%</span>
+      </form>
+      <PdfViewer
+        ref={viewer}
+        file={file}
+        toolbar={['pages', 'zoom']}
+        onSearchChange={setSearch}
+        onZoomChange={(_zoom, scale) => setPercent(Math.round(scale * 100))}
+      />
+    </div>
+  );
+}
+```
+
 ### Keyboard
 
-While focus is inside the viewer: Ctrl/⌘ F (search), Ctrl/⌘ + / − / 0 (zoom, fit width), Ctrl/⌘ P (print the
+While focus is inside the viewer: Ctrl/⌘ F (search, when the toolbar shows the search box; without it the key is
+left to your page and the browser), Ctrl/⌘ + / − / 0 (zoom, fit width), Ctrl/⌘ P (print the
 original file), Ctrl/⌘ S (download), ← / → (previous / next page), and the usual scrolling keys. Ctrl/⌘ + wheel
 zooms. Nothing is attached to the window: the host page keeps its own shortcuts.
 
