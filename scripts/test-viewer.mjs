@@ -164,5 +164,45 @@ ok(dest?.page === 1 && near(dest.top, 400), 'internal link: resolves to page 2, 
   ok(B.pdfjs === 'https://cdn.example/pdfjs/' && B.pdfjsWorker === 'https://cdn.example/pdfjs/pdf.worker.min.mjs' && B.fonts === 'inkvero/fonts/' && B.ocr === '/ocr/', 'resolveAssets: single locations override the base', JSON.stringify(B));
 }
 
+// ---- search on generated documents: every hit at its planted word, in order --------------------------------
+{
+  const G = await import('./search-test-documents.mjs');
+  const pdflib = await import('pdf-lib');
+  const measure = await (await pdflib.PDFDocument.create()).embedFont(pdflib.StandardFonts.Helvetica);
+  const ASCENT = 0.718, DESCENT = 0.207; // Helvetica, in em
+  for (const pages of [3, 50, 500]) {
+    const layout = G.searchLayout(pages, 7 + pages);
+    const pdfBytes = await G.drawSearchDocument(pdflib, layout);
+    const f = await quiet(() => open(pdfBytes));
+    const read = [];
+    for (let i = 1; i <= f.numPages; i++) {
+      const page = await f.getPage(i);
+      read.push({ t: D.pageText(await D.textContent(page)), vp: page.getViewport({ scale: 1 }) });
+    }
+    const queries = [...Object.entries(G.SEARCH_VOCABULARY), ['first word', 'jigsaw'], ['last word', 'zigzag'], ...G.RANDOM_WORDS.map((w) => [w, w])];
+    for (const [role, query] of queries) {
+      const want = G.expectedHits(layout, query);
+      const got = query.length > G.QUERY_CAP ? [] : read.flatMap(({ t, vp }, page) => D.findInPage(t, query, vp).map((boxes) => ({ page, boxes })));
+      const bad = [];
+      if (got.length !== want.length) bad.push(`count ${got.length}, expected ${want.length}`);
+      for (let k = 0; k < Math.min(got.length, want.length) && bad.length < 5; k++) {
+        const g = got[k], w = want[k];
+        if (g.page !== w.page) { bad.push(`hit ${k}: page ${g.page + 1}, expected ${w.page + 1}`); continue; }
+        // the planted word's rectangle in the page's display space
+        const it = w.item, wd = measure.widthOfTextAtSize(it.str, it.size), vp = read[w.page].vp;
+        const corners = [[it.x, it.y - DESCENT * it.size], [it.x + wd, it.y - DESCENT * it.size], [it.x + wd, it.y + ASCENT * it.size], [it.x, it.y + ASCENT * it.size]]
+          .map(([x, y]) => vp.convertToViewportPoint(x, y));
+        const r = { x0: Math.min(...corners.map((c) => c[0])), y0: Math.min(...corners.map((c) => c[1])), x1: Math.max(...corners.map((c) => c[0])), y1: Math.max(...corners.map((c) => c[1])) };
+        const u = { x0: Math.min(...g.boxes.map((b) => b.x)), y0: Math.min(...g.boxes.map((b) => b.y)), x1: Math.max(...g.boxes.map((b) => b.x + b.w)), y1: Math.max(...g.boxes.map((b) => b.y + b.h)) };
+        const covers = u.x0 <= r.x0 + 0.5 && u.y0 <= r.y0 + 0.5 && u.x1 >= r.x1 - 0.5 && u.y1 >= r.y1 - 0.5;
+        const half = it.size / 2;
+        const tight = u.x0 >= r.x0 - half && u.y0 >= r.y0 - half && u.x1 <= r.x1 + half && u.y1 <= r.y1 + half;
+        if (!covers || !tight) bad.push(`hit ${k} (${it.str}, page ${w.page + 1}): box ${JSON.stringify(u)} for the word at ${JSON.stringify(r)}`);
+      }
+      ok(bad.length === 0, `search on a generated ${pages}-page document, ${role} query: ${want.length} hit(s) in order, each box on its word`, bad.join('; '));
+    }
+  }
+}
+
 console.log(fail ? `${fail} FAILED, ${pass} passed` : `all passed (${pass})`);
 process.exit(fail ? 1 : 0);
