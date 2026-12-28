@@ -23,7 +23,8 @@ export type FileErrorCode = 'http' | 'input' | 'print-not-loaded' | 'print-block
 export interface FileError extends Error { code: FileErrorCode; status?: number }
 
 // an Error with a code (FileError)
-const fileError = (message: string, code: FileErrorCode, status?: number): FileError => Object.assign(new Error(message), { code, status });
+const fileError = (message: string, code: FileErrorCode, status?: number): FileError =>
+  Object.assign(new Error(message), status === undefined ? { code } : { code, status });
 
 let printFrame: { el: HTMLIFrameElement; url: string } | null = null;
 

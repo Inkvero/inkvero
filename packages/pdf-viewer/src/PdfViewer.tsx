@@ -35,10 +35,13 @@ interface Hit { page: number; boxes: Box[] }
 
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 // The error for a failure while loading `file` (named `name`, '' for none).
+// The http path only with a whole-number HTTP status; anything else that claims it is an ordinary load failure.
 function loadError(e: unknown, file: unknown, name: string): (l: ResolvedLabels) => ViewerError {
   const f = e as Partial<FileError> | null;
+  const status = f?.status;
+  const http = f?.code === 'http' && typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599;
   return (l) => (e instanceof Unreadable ? ERRORS.unreadable(l, name || l.untitled, e.original)
-    : f?.code === 'http' ? ERRORS.http(l, String(file), Number(f.status), e)
+    : http ? ERRORS.http(l, String(file), status, e)
       : f?.code === 'input' ? ERRORS.input(l, e) : ERRORS.load(l, e));
 }
 

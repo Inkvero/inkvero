@@ -167,7 +167,7 @@ function checkError(e: ViewerError, code: ViewerErrorCode, cause?: { value: unkn
   for (const [k, v] of Object.entries(e.details)) {
     expect(['status', 'page', 'reason']).toContain(k);
     if (k === 'reason') expect(['input', 'not-loaded', 'failed']).toContain(v);
-    else expect(v).toBeTypeOf('number');
+    else { expect(v).toBeTypeOf('number'); expect(Number.isInteger(v)).toBe(true); }
   }
   if (cause) expect(e.cause).toBe(cause.value);
   else expect('cause' in e).toBe(false);
@@ -375,8 +375,28 @@ describe('errors given to onError: code, details, cause, message', () => {
     checkError(e, 'LOAD_FAILED', { value: e.cause });
     expect(e.details).toEqual({ reason: 'input' });
     expect(e.message).toBe('Unsupported document input.');
+    expect('status' in (e.cause as object)).toBe(false); // no status key on errors other than a failed download
     await m.unmount();
   });
+  for (const [label, thrown] of [
+    ['without a status', { code: 'http' }],
+    ['with a status that is not a whole number from 100 to 599', { code: 'http', status: 'x' }],
+    ['with status 99', { code: 'http', status: 99 }],
+    ['with status 600', { code: 'http', status: 600 }],
+    ['with status 404.5', { code: 'http', status: 404.5 }],
+  ] as const) {
+    test(`a thrown { code: 'http' } ${label}: an ordinary LOAD_FAILED, no status`, async () => {
+      const blob = new Blob(['x']);
+      blob.arrayBuffer = () => Promise.reject(thrown);
+      const m = await mount({ file: blob });
+      await until(() => m.errors.length > 0);
+      const [e] = m.errors;
+      checkError(e, 'LOAD_FAILED', { value: thrown });
+      expect(e.details).toEqual({});
+      expect(e.message).not.toMatch(/HTTP|NaN/);
+      await m.unmount();
+    });
+  }
   for (const [name, code] of [['InvalidPDFException', 'INVALID_PDF'], ['FormatError', 'INVALID_PDF'], ['UnknownErrorException', 'LOAD_FAILED']] as const) {
     test(`pdf.js rejects with ${name}: ${code}, the exception in cause`, async () => {
       const thrown = Object.assign(new Error('Invalid PDF structure.'), { name });
