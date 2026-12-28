@@ -7,14 +7,20 @@
 //   R2  any string or template literal holding a letter, unless it stands in one of these places: an import or export
 //       source; a property key; a type; an operand of === or !== or a case; an argument of console.*; a JSX attribute
 //       of the closed set below; a style object; or it is a lower-case token (/^[a-z][a-z0-9-]*$/: status kinds,
-//       view names, zoom modes, icon names);
+//       view names, zoom modes, icon names). Also, by callee and argument position, the arguments of platform calls
+//       that are never shown: getContext argument 1; matches, closest, querySelector, querySelectorAll argument 1;
+//       setData argument 1 (its second argument is data and stays under the rule); window.open arguments 2 and 3;
+//       the right side of an assignment to .className; the rootMargin of the options of new IntersectionObserver;
+//       and the one CSS colour template, cssColor in doc.ts;
 //   R3  any literal at all (conditionals, ||, &&, ?? and + and template parts followed) in a place that is shown or
 //       spoken: a JSX child; the attributes title, placeholder, aria-label, aria-description, aria-roledescription,
 //       aria-valuetext, alt; an assignment to .title, .textContent or .ariaLabel; setAttribute of those names; the
 //       arguments of an Error constructor.
 // Before its zero is trusted the rule checks itself: on the sources of the released 0.3.0 (git show v0.3.0:…) it
 // must flag every text the viewer had there, and on the current sources with three planted literals (a JSX text, a
-// title="…", a template literal in new Error) it must flag all three.
+// title="…", a template literal in new Error, a sentence as the argument of a call not in R2's list, and a sentence
+// as the second argument of setData) it must flag all five. R3 is checked apart from R2, so a literal in a shown or
+// spoken place is flagged even where R2 allows it.
 import { parseSync } from 'vite';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -33,6 +39,13 @@ const SAFE_ATTRS = new Set(['className', 'key', 'type', 'role', 'inputMode', 'au
 const SHOWN_ATTRS = new Set(['title', 'placeholder', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext', 'alt']);
 const SHOWN_PROPS = new Set(['title', 'textContent', 'ariaLabel']);
 const TOKEN = /^[a-z][a-z0-9-]*$/;
+/** R2's platform calls: method name -> the argument positions (from 0) that are never shown. */
+const SAFE_CALL_ARGS = new Map([['getContext', [0]], ['matches', [0]], ['closest', [0]], ['querySelector', [0]],
+  ['querySelectorAll', [0]], ['setData', [0]]]);
+/** window.open: the target and the features (arguments 2 and 3). */
+const WINDOW_OPEN_ARGS = [1, 2];
+/** The one CSS colour template: file and the name of the function that holds it. */
+const CSS_COLOR = { file: 'doc.ts', name: 'cssColor' };
 const LETTER = /\p{L}/u;
 
 const attrName = (n) => (n.name.type === 'JSXNamespacedName' ? `${n.name.namespace.name}:${n.name.name.name}` : n.name.name);
@@ -109,13 +122,36 @@ export function scan(file, src, errorClasses = new Set()) {
         if (c.type === 'MemberExpression' && !c.computed && c.property.name === 'setAttribute' && n.arguments[0]?.type === 'Literal' && SHOWN_ATTRS.has(n.arguments[0].value)) {
           shownLiterals(n.arguments[1]);
         }
+        const method = c.type === 'MemberExpression' && !c.computed ? c.property.name : '';
+        const safeArgs = method === 'open' && c.object.type === 'Identifier' && c.object.name === 'window' ? WINDOW_OPEN_ARGS
+          : SAFE_CALL_ARGS.get(method);
+        if (safeArgs) {
+          visit(c, ctx);
+          n.arguments.forEach((a, i) => visit(a, safeArgs.includes(i) ? { ...ctx, safe: true } : ctx));
+          return;
+        }
         break;
       }
       case 'NewExpression':
         if (isErrorCtor(n.callee)) for (const a of n.arguments) shownLiterals(a);
+        if (n.callee.type === 'Identifier' && n.callee.name === 'IntersectionObserver' && n.arguments[1]?.type === 'ObjectExpression') {
+          visit(n.arguments[0], ctx);
+          for (const q of n.arguments[1].properties) {
+            const isMargin = q.type === 'Property' && !q.computed && q.key.type === 'Identifier' && q.key.name === 'rootMargin';
+            visit(isMargin ? q.value : q, isMargin ? { ...ctx, safe: true } : ctx);
+          }
+          visit(n.arguments.slice(2), ctx);
+          return;
+        }
         break;
       case 'AssignmentExpression':
         if (n.left.type === 'MemberExpression' && !n.left.computed && SHOWN_PROPS.has(n.left.property.name)) shownLiterals(n.right);
+        if (n.left.type === 'MemberExpression' && !n.left.computed && n.left.property.name === 'className') {
+          visit(n.left, ctx); visit(n.right, { ...ctx, safe: true }); return;
+        }
+        break;
+      case 'VariableDeclarator':
+        if (file === CSS_COLOR.file && n.id.type === 'Identifier' && n.id.name === CSS_COLOR.name) { visit(n.init, { ...ctx, cssTemplate: true }); return; }
         break;
       case 'JSXAttribute': {
         const name = attrName(n);
@@ -138,15 +174,15 @@ export function scan(file, src, errorClasses = new Set()) {
         return;
       case 'TemplateLiteral': {
         const text = n.quasis.map((q) => q.value.cooked ?? q.value.raw).join('${}');
-        if (LETTER.test(n.quasis.map((q) => q.value.cooked ?? q.value.raw).join('')) && !ctx.safe) flag('R2', n, text);
-        visit(n.expressions, ctx);
+        if (LETTER.test(n.quasis.map((q) => q.value.cooked ?? q.value.raw).join('')) && !ctx.safe && !ctx.cssTemplate) flag('R2', n, text);
+        visit(n.expressions, { ...ctx, cssTemplate: false });
         return;
       }
       default: break;
     }
     for (const k in n) if (k !== 'parent' && k !== 'start' && k !== 'end' && k !== 'type') visit(n[k], ctx);
   };
-  visit(program, { safe: false, element: '' });
+  visit(program, { safe: false, element: '', cssTemplate: false });
   // one flag per place and rule
   const seen = new Set();
   return out.filter((f) => { const k = `${f.rule}:${f.line}:${f.text}`; if (seen.has(k)) return false; seen.add(k); return true; })
@@ -213,11 +249,14 @@ if (!released) {
   const at = s.lastIndexOf('</header>');
   s = s.slice(0, at) + '<span>Planted words</span><span title="Planted tooltip" />' + s.slice(at);
   s += '\nexport const planted = (n: number): Error => new Error(`Planted ${n} error`);\n';
+  s += "export const plantedCall = (x: { send: (t: string) => void }): void => x.send('Planted sentence for a call.');\n";
+  s += "export const plantedData = (d: DataTransfer): void => d.setData('text/plain', 'Planted sentence as data.');\n";
   planted[target] = s;
   const flags = scanAll(planted).filter((f) => f.file === target);
-  const want = [['R1', 'Planted words'], ['R3', 'Planted tooltip'], ['R3', 'Planted ']];
+  const want = [['R1', 'Planted words'], ['R3', 'Planted tooltip'], ['R3', 'Planted '], ['R2', 'Planted sentence for a call.'],
+    ['R2', 'Planted sentence as data.']];
   const missed = want.filter(([r, t]) => !flags.some((f) => f.rule === r && f.text.includes(t)));
-  ok(missed.length === 0, 'self-check: a planted JSX text, title="…" and template literal in new Error are all flagged',
+  ok(missed.length === 0, 'self-check: a planted JSX text, title="…", template literal in new Error, sentence as the argument of another call and sentence as the data of setData are all flagged',
     missed.map(([r, t]) => `    missed ${r} ${t}`).join('\n'));
 }
 
