@@ -443,6 +443,8 @@ interface Line {
   whole: boolean;                  // nothing of its run is under a patch
   /** a line none of whose original text shows any more: the text objects an earlier edit set there (their ids);
    *  its one piece is itself, with an empty run (see objectLines) */ virtual?: string[];
+  /** a line that starts with a list marker (a bullet, see markLines): this line is its text only, from the first
+   *  character after the marker and its spaces; `marker` is the whole line as drawn, marker included */ marker?: Line;
 }
 const isSpace = (ch: string) => /\s/.test(ch);
 function baselinePt(run: Run, k: number, styles: Styles): [number, number] {
@@ -558,6 +560,57 @@ function joinPieces(pieces: Line[], counted: Map<Line, Map<string, { n: number; 
     };
   });
 }
+/** Bullets that mark a list item in any font (U+F0A7 and U+F0B7: the private-use bullets of Word's symbol fonts). */
+const LIST_MARKS = new Set(['\u2022', '\u2023', '\u2043', '\u25AA', '\u25AB', '\u25CF', '\u25E6', '\u25A0', '\u25A1', '\u2219', '\u00B7', '\uF0A7', '\uF0B7']);
+/** Fonts any of whose glyphs in front of a line's text is a list marker. */
+const SYMBOL_FONT = /symbol|wingding|dingbat|zapf/i;
+function fontNameOf(pc: PageCtx, item: Item): string {
+  let name = pc.docFonts?.get(item.fontName)?.name ?? '';
+  try { name ||= (pc.page.commonObjs.get(item.fontName) as PdfFont)?.name ?? ''; } catch { /* font not resolved */ }
+  return name;
+}
+/** Lines as Cover's rewrap sees them: a list marker is not the start of its line's text. The marker is the first
+ *  character of a line's first piece when it is in a symbol font or one of LIST_MARKS, and is followed by white space
+ *  in that piece (or, when the piece is that one character alone, by the next piece at least 0.3 x size after it).
+ *  Such a line becomes its text only (Line.marker keeps the line as drawn), so it starts, and its paragraph's left
+ *  edge is, where the first character after the marker and its spaces starts, and the marker is never covered or set
+ *  again by a rewrap. Numbered items ("1.", "a)") and ASCII hyphens stay text. */
+function markLines(pc: PageCtx, lines: Line[]): Line[] {
+  return lines.map((L) => {
+    const f = L.parts[0];
+    if (L.virtual || f.a >= f.b) return L;
+    const text = f.run.text.slice(f.a, f.b), ch = String.fromCodePoint(text.codePointAt(0)!);
+    const item = f.run.map[f.a].item;
+    if (!LIST_MARKS.has(ch) && !SYMBOL_FONT.test(fontNameOf(pc, item))) return L;
+    let rest: Line[];
+    if (text.length === ch.length) {
+      const next = L.parts[1], along = (q: [number, number]) => q[0] * item.cos + q[1] * item.sin;
+      if (!next || along(next.P0) - along(f.P1) < 0.3 * L.size) return L;
+      rest = L.parts.slice(1);
+    } else {
+      if (!isSpace(text[ch.length])) return L;
+      let a = f.a + ch.length;
+      while (a < f.b && isSpace(f.run.text[a])) a++;
+      const piece: Line = { ...f, parts: [], a, item: f.run.map[a].item, P0: baselinePt(f.run, a, pc.styles), box: spanBox(pc.M, f.run, a, f.b, pc.styles) };
+      piece.parts.push(piece);
+      rest = [piece, ...L.parts.slice(1)];
+    }
+    const first = rest[0];
+    if (L.parts.length === 1 || rest.length === 1) {
+      const line: Line = { ...first, parts: [], marker: L };
+      line.parts.push(line);
+      return line;
+    }
+    // several pieces: the line's frame and baseline stay those of its main piece (joinPieces)
+    const m = L.item, sOf = (q: [number, number]) => q[0] * m.cos + q[1] * m.sin, pOf = (q: [number, number]) => -q[0] * m.sin + q[1] * m.cos;
+    const x0 = Math.min(...rest.map((r) => r.box.x)), y0 = Math.min(...rest.map((r) => r.box.y));
+    const x1 = Math.max(...rest.map((r) => r.box.x + r.box.w)), y1 = Math.max(...rest.map((r) => r.box.y + r.box.h));
+    return {
+      ...L, parts: rest, run: first.run, a: first.a, b: first.b, P0: toPdf(m, sOf(first.P0), pOf(L.P0)),
+      box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, whole: rest.every((r) => r.whole), marker: L,
+    };
+  });
+}
 /** The line under display point (x, y): boxes grown by a little slack (0.2 x size, at least 1 pt); a box that
  *  contains the point without slack wins, then the nearest baseline as displayed. */
 function lineAt(pc: PageCtx, lines: Line[], x: number, y: number): Line | null {
@@ -597,7 +650,10 @@ interface Para {
  *    the smallest gap among the first two on either side that another of them agrees with (else the smallest
  *    one if at most 1.75 x size); a gap over 2.2 x size always ends it;
  *  - common left edge: a line that starts more than max(1 pt, 0.15 x size) right of the block's left edge
- *    begins a paragraph (first-line indent); so a short line followed by an indented one ends one. */
+ *    begins a paragraph (first-line indent); so a short line followed by an indented one ends one;
+ *  - list items (Cover's lines, see markLines): a line with a list marker begins a paragraph, whose left edge is
+ *    where the line's text starts; the lines after it continue it while they start within max(1 pt, 0.15 x size)
+ *    of that edge. */
 function paragraphOf(pc: PageCtx, lines: Line[], L: Line, colours = true): Para {
   const ref = L.item, { cos, sin } = ref;
   const cache = new Map<Line, Geo>();
@@ -646,12 +702,22 @@ function paragraphOf(pc: PageCtx, lines: Line[], L: Line, colours = true): Para 
   };
   const block = [...take(up).reverse(), L, ...take(down)];
   const left = Math.min(...block.map((l) => geo(l).s0)), right = Math.max(...block.map((l) => geo(l).s1));
-  const indented = (l: Line) => geo(l).s0 > left + tolX;
+  // the block's paragraphs, top to bottom: an indented line begins one; so does a line with a list marker (Cover's
+  // lines, markLines), and the lines after it continue its paragraph only while they start where its text starts
   const i = block.indexOf(L);
-  let st = i, en = i;
-  while (st > 0 && !indented(block[st])) st--;
-  while (en + 1 < block.length && !indented(block[en + 1])) en++;
-  return { lines: block.slice(st, en + 1), block, lead: block.length > 1 ? lead : null, left, right, ref, geo };
+  let st = 0, list = !!block[0].marker, edge = list ? geo(block[0]).s0 : left;
+  for (let j = 1; j <= i; j++) {
+    const l = block[j], s = geo(l).s0;
+    if (!(l.marker || (list ? Math.abs(s - edge) > tolX : s > left + tolX))) continue;
+    st = j; list = !!l.marker; edge = list ? s : left;
+  }
+  let en = i;
+  while (en + 1 < block.length) {
+    const l = block[en + 1], s = geo(l).s0;
+    if (l.marker || (list ? Math.abs(s - edge) > tolX : s > left + tolX)) break;
+    en++;
+  }
+  return { lines: block.slice(st, en + 1), block, lead: block.length > 1 ? lead : null, left: edge, right, ref, geo };
 }
 
 // ---- reflow -----------------------------------------------------------------------------------------------
@@ -1077,10 +1143,17 @@ function planReflow(pc: PageCtx, lines: Line[], para: Para, k: number, W: PageWo
       push = pushed;
     }
   }
-  const patches: Obj[] = [], texts: Obj[] = [];
+  const patches: Obj[] = [], texts: Obj[] = [], markerRuns: Run[] = [];
   let substitute = false;
   for (const r of rows) {
     if (r.line && !r.line.virtual) patches.push(patchOver(pc, r.line.box)); // (a virtual line's original is patched already)
+    if (r.line?.marker && d0) {
+      // a list item moved down by a rewrap above: its marker moves down with it, unchanged
+      const o = r.line.marker.parts[0], f = r.line.parts[0];
+      const lay = layoutSpan(pc, o.run, o.a, o.run === f.run ? f.a : o.b, [], '', T, 0, d0);
+      patches.push(lay.patch); texts.push(...lay.objs);
+      if (o.run !== f.run) markerRuns.push(o.run);
+    }
     const [s0, p0] = frame(r.at);
     const color = fgOf(pc, (r.line ?? P[P.length - 1]).item);
     let x = 0;
@@ -1097,7 +1170,7 @@ function planReflow(pc: PageCtx, lines: Line[], para: Para, k: number, W: PageWo
       x += adv;
     }
   }
-  return { patches, texts, runs: rows.flatMap((r) => r.line?.parts.map((q) => q.run) ?? []), replaced, substitute, absorbed, push };
+  return { patches, texts, runs: [...rows.flatMap((r) => r.line?.parts.map((q) => q.run) ?? []), ...markerRuns], replaced, substitute, absorbed, push };
 }
 
 /** Make room for D more points of paragraph `para` by moving the text below it in the same column down by D:
@@ -1249,7 +1322,7 @@ export async function replaceAll(query: string, replacement: string, o: FindOpti
     const { done } = W;
     const hiddenOf = hiddenChars(pc);
     const ends = new Map<Run, number>(); // where a run set again now ends along its baseline (its items' frame)
-    const allLines = () => { const v = visibleLines(pc); return [...v, ...objectLines(pc, W, v)]; };
+    const allLines = () => { const v = markLines(pc, visibleLines(pc)); return [...v, ...objectLines(pc, W, v)]; };
     // Text objects already on the page (set by an earlier replacement, or typed there) that start on the baseline
     // of `it` at or after `from` along it move `by` further along, so text that grew in front of them is not
     // drawn over them.
@@ -1271,7 +1344,7 @@ export async function replaceAll(query: string, replacement: string, o: FindOpti
       for (const id of plan.absorbed) absorbed.add(id);
       if (!plan.push) return;
       const { lines: region, D, objs, ref } = plan.push;
-      for (const l of region) for (const q of l.parts) W.drop.set(q.run, (W.drop.get(q.run) ?? 0) + D);
+      for (const l of region) for (const q of (l.marker ?? l).parts) W.drop.set(q.run, (W.drop.get(q.run) ?? 0) + D);
       if (region.length || objs.length) pushed += plan.replaced;
       for (const id of objs) {
         const v = downBy(pc.M, ref, D), m = moved.get(id) ?? [0, 0];
@@ -1431,7 +1504,7 @@ export async function replaceAll(query: string, replacement: string, o: FindOpti
         // earlier): the gap between them is kept, but a word space wider than a natural one becomes a natural one.
         // Not across text under a patch (an earlier edit's objects there keep their places).
         let prevEnd: number | null = null, prevWas = 0, prevItem: Item | null = null;
-        for (const q of L.parts) {
+        for (const q of (L.marker ?? L).parts) { // (a list marker moves down with its line)
           const d = W.drop.get(q.run), s0 = sAt(q.run, q.a, pc.styles), s1 = sAt(q.run, q.b, pc.styles);
           if (!d || done.has(q.run) || !q.whole) {
             prevEnd = q.whole ? ends.get(q.run) ?? (d ? null : s1) : null; prevWas = s1; prevItem = q.item;
