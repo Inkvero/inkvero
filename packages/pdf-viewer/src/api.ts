@@ -23,6 +23,18 @@ export interface ViewerDocumentInfo {
   title?: string;
 }
 
+/** The search state, the same for the built-in search box and the ref. */
+export interface SearchState {
+  /** The query of the current search, as given; '' when there is none. */
+  query: string;
+  /** The number of matches; 0 while searching, without a match, or without a search. */
+  count: number;
+  /** The current match, 0-based; -1 when there is none. */
+  index: number;
+  /** True while the document is being searched. */
+  searching: boolean;
+}
+
 export interface PdfViewerProps {
   /** The document to show. Without one the viewer shows an empty state. */
   file?: PdfInput | null;
@@ -46,6 +58,12 @@ export interface PdfViewerProps {
   /** A failure: loading, printing, a page that could not be drawn, or the password prompt cancelled. The error's
    *  `code` says which; its `message` is the text the labels give for it. */
   onError?: (error: ViewerError) => void;
+  /** The search state changed, from the built-in search box or the ref: called once per change, in order, after the
+   *  change is shown. */
+  onSearchChange?: (state: SearchState) => void;
+  /** The zoom changed (the mode, or the factor pages are drawn at), from any source: called once per change, after
+   *  the change is shown. */
+  onZoomChange?: (zoom: ViewerZoom, scale: number) => void;
   /** The viewer's texts, for another language. A missing key shows the English default (`defaultViewerLabels`). */
   labels?: Partial<ViewerLabels>;
   className?: string;
@@ -57,8 +75,20 @@ export interface PdfViewerHandle {
   /** Scroll to a page (1-based). */
   goToPage(page: number): void;
   setZoom(zoom: ViewerZoom): void;
-  /** Search the text and show the first match; resolves with the number of matches. An empty query clears. */
+  /** Search the text and show the first match on or after the current page (else the first); resolves with the
+   *  number of matches. An empty query clears; a query longer than 1,000 characters finds nothing; a search that is
+   *  replaced, cleared or stopped by a new document resolves 0. */
   search(query: string): Promise<number>;
+  /** Show the next match (after the last, the first); returns its 0-based index, or -1 without matches. */
+  searchNext(): number;
+  /** Show the previous match (before the first, the last); returns its 0-based index, or -1 without matches. */
+  searchPrevious(): number;
+  /** Clear the search, as `search('')`, and empty the built-in search box. */
+  clearSearch(): void;
+  /** The search state now (also right after `searchNext()` or inside `onSearchChange`). */
+  getSearchState(): SearchState;
+  /** The zoom mode (a factor, or a fit) and the factor pages are drawn at, as shown. */
+  getZoom(): { zoom: ViewerZoom; scale: number };
   /** Print the original file. */
   print(): Promise<void>;
   /** Save the original file. */
