@@ -32,7 +32,7 @@ const ok = (cond, msg, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'}  
 const near = (a, b, eps = 1) => Math.abs(a - b) <= eps;
 const assets = resolveAssets({ pdfjs: path.join(root, 'node_modules/pdfjs-dist') + '/', pdfjsWorker: legacyWorker });
 const never = () => Promise.reject(new Error('no password expected'));
-const open = (bytes, ask = never) => D.openDocument(bytes, 'f.pdf', assets, true, ask, new AbortController().signal);
+const open = (bytes, ask = never) => D.openDocument(bytes, assets, true, ask, new AbortController().signal);
 const quiet = async (fn) => { const w = console.warn; console.warn = () => {}; try { return await fn(); } finally { console.warn = w; } };
 
 // ---- fixture: text on three pages (one turned by /Rotate), an outline, links ----------------------------------
@@ -111,7 +111,7 @@ ok(dest?.page === 1 && near(dest.top, 400), 'internal link: resolves to page 2, 
   const all = [];
   for (let i = 1; i <= f.numPages; i++) all.push(...await D.pageComments(await f.getPage(i)));
   const hl = all.find((x) => x.kind === 'Highlight');
-  ok(!!hl && hl.author === 'Alice' && hl.text === 'Highlighted note' && hl.label === 'Highlight' && hl.page === 0, 'comment: kind, author, text, page', JSON.stringify(hl && { ...hl, replies: hl.replies.length }));
+  ok(!!hl && hl.author === 'Alice' && hl.text === 'Highlighted note' && hl.label === 'kindHighlight' && hl.page === 0, 'comment: kind, author, text, page', JSON.stringify(hl && { ...hl, replies: hl.replies.length }));
   ok(hl && near(hl.box.x, 100) && near(hl.box.y, 792 - 640) && near(hl.box.w, 200), 'comment box in display space', JSON.stringify(hl?.box));
   ok(all.every((x) => x.kind !== 'Link' && x.kind !== 'Popup' && x.kind !== 'Widget'), 'links, pop-ups and fields are not comments');
   const replies = all.flatMap((x) => x.replies);
@@ -131,7 +131,7 @@ ok(dest?.page === 1 && near(dest.top, 400), 'internal link: resolves to page 2, 
   const f = await quiet(() => open(saved));
   const list = await D.pageComments(await f.getPage(1));
   ok(list.length === 1 && list[0].replies.map((x) => x.text).join('|') === 'Answer.|Thanks', 'a note with two replies: one entry, replies in order', JSON.stringify(list.map((x) => [x.text, x.replies.map((y) => y.text)])));
-  ok(/2024/.test(list[0].date), 'the date is shown', list[0].date);
+  ok(typeof list[0].time === 'number' && new Date(list[0].time).getUTCFullYear() === 2024, 'the date is read (as a time)', String(list[0].time));
 }
 
 // ---- passwords -----------------------------------------------------------------------------------------------
@@ -147,7 +147,7 @@ ok(dest?.page === 1 && near(dest.top, 400), 'internal link: resolves to page 2, 
   ok(err instanceof D.PasswordCancelled, 'cancelled: PasswordCancelled', String(err));
   err = null;
   try { await quiet(() => open(new TextEncoder().encode('not a pdf at all'))); } catch (e) { err = e; }
-  ok(err instanceof Error && /Could not read "f\.pdf" as a PDF/.test(err.message), 'not a PDF: a readable error', err?.message);
+  ok(err instanceof D.Unreadable && err.original?.name === 'InvalidPDFException' && !err.message, 'not a PDF: Unreadable, pdf.js\'s exception kept, no text made here', String(err?.original?.name));
 }
 
 // ---- input helpers (core/files.ts) ---------------------------------------------------------------------------
