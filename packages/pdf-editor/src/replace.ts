@@ -8,6 +8,7 @@ import { renderWith } from './annots';
 import { COLUMN_GAP } from '@inkvero/core/textLine'; // a gap on a line this many sizes wide separates columns
 import { scanFonts } from './pdftext';
 import type { FontInfo } from './pdftext';
+import type { ChangedLine } from './rewrite';
 import { apply, baseStyle, invert } from './geom';
 import type { Mat } from './geom';
 import { checkpoint, getState, setDoc, setUI, uid } from './store';
@@ -1212,8 +1213,10 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export async function replaceAll(query: string, replacement: string, o: FindOptions = {}): Promise<ReplaceResult> {
   if (!query) return { replaced: 0, skipped: 0 };
   if (o.mode === 'rewrite') {
-    const over = await rewriteOverflow(query, replacement, o).catch(() => 0);
-    const r = await (await import('./rewrite')).rewriteAll(query, replacement, o);
+    const rw = await import('./rewrite');
+    const planned = await rw.prepareRewrite(query, replacement, o);
+    const over = await rewriteOverflow(rw.changedLines(planned)).catch(() => 0);
+    const r = await rw.applyRewrite(planned);
     return r.replaced && over ? { ...r, overflowed: over, overflowReason: `${plural(over, 'replaced line now runs', 'replaced lines now run')} past the paragraph’s right edge (Rewrite text does not rewrap).` } : r;
   }
   const re = buildRegex(query, o);
@@ -1505,31 +1508,29 @@ export async function replaceAll(query: string, replacement: string, o: FindOpti
   };
 }
 
-/** Rewrite mode (rewrite.ts) edits the text in place and never rewraps. Estimate, before it runs, how many lines
- *  with matches will end past their paragraph's right edge: each match grows its line by the replacement's
- *  width in the document's font (from its glyph widths) minus the width the match takes now. Matches whose
- *  letters the font lacks are skipped by rewrite mode and do not count. */
-async function rewriteOverflow(query: string, replacement: string, o: FindOptions): Promise<number> {
+/** Rewrite mode (rewrite.ts) edits the text in place and never rewraps. Estimate, before it runs, how many of the
+ *  lines it changes will end past their paragraph's right edge. `changed` comes from rewrite mode's own planning
+ *  pass: only lines with a match it rewrites, each with how much longer it gets in the document's font (glyph
+ *  widths and letter spacing), so lines it leaves alone (hidden text, letters the font lacks) never count. */
+async function rewriteOverflow(changed: ChangedLine[]): Promise<number> {
   let n = 0;
-  const byPage = new Map<PageRec, RunMatches[]>();
-  for (const f of await findRuns(query, o)) byPage.set(f.rec, [...(byPage.get(f.rec) ?? []), f]);
-  for (const [rec, list] of byPage) {
+  const pages = getState().doc.pages;
+  const byPage = new Map<string, ChangedLine[]>();
+  for (const c of changed) if (c.growth > 0) byPage.set(c.page, [...(byPage.get(c.page) ?? []), c]);
+  for (const [id, list] of byPage) {
+    const rec = pages.find((p) => p.id === id);
+    if (!rec) continue;
     const pc = await pageCtx(rec, false);
     const lines = visibleLines(pc);
-    for (const { run, ms } of list) {
-      const L = lines.find((l) => l.parts.some((q) => q.run === run && q.a <= ms[0].index && ms[0].index < q.b));
-      if (!L || L.T === null) continue;
-      let growth = 0;
-      for (const m of ms) {
-        const it = run.map[m.index].item, fi = pc.docFonts?.get(it.fontName);
-        const chars = Array.from(replacement);
-        if (!fi || !chars.every((ch) => ch === ' ' || fi.glyphs.has(ch))) continue;
-        const w = chars.reduce((a, ch) => a + ((fi.glyphs.get(ch)?.width ?? 250) / 1000) * it.height, 0);
-        growth += w - (sAt(run, m.index + m.len, pc.styles) - sAt(run, m.index, pc.styles));
-      }
-      if (growth <= REFLOW_TOL) continue;
+    const growth = new Map<Line, number>();
+    for (const c of list) {
+      const L = lineAt(pc, lines, c.at[0], c.at[1]);
+      if (L && L.T !== null) growth.set(L, (growth.get(L) ?? 0) + c.growth);
+    }
+    for (const [L, g] of growth) {
+      if (g <= REFLOW_TOL) continue;
       const para = paragraphOf(pc, lines, L, false);
-      if (para.block.length > 1 && para.geo(L).s1 + growth > para.right + REFLOW_TOL) n++;
+      if (para.block.length > 1 && para.geo(L).s1 + g > para.right + REFLOW_TOL) n++;
     }
   }
   return n;

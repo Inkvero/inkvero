@@ -9,13 +9,14 @@
 // carries a running shift S; every later operator on the line gets a leading TJ adjustment that puts its first
 // glyph exactly at (original position + S). Positioning operators themselves are never changed.
 import { PDFDict, PDFDocument, PDFName, PDFRawStream, PDFRef } from 'pdf-lib';
-import { addSource, sources } from './pdf';
+import { addSource, getPage, pageMatrix, sources } from './pdf';
+import { apply } from './geom';
 import { checkpoint, getState, setDoc, setUI } from './store';
 import { analyzePage, pjShowsDeep, scanFonts, writeWidths } from './pdftext';
 import type { FontInfo, GlyphInfo, GlyphItem, NumItem, Show, ShowItem, Unit } from './pdftext';
 import { findMatches } from './replace';
 import type { FindOptions, ReplaceResult } from './replace';
-import type { PageRec } from './types';
+import type { Hit, PageRec, Rect } from './types';
 import { moveAnnotKeys } from './annots';
 import { dropUnreachable } from './redact';
 
@@ -108,38 +109,46 @@ function buildLines(shows: Show[], geo: Geo[]): Line[] {
 interface Edit { opA: number; ia: number; opB: number; ib: number; R: ShowItem[]; m0: number; delta: number }
 type SkipKind = 'glyph' | 'page' | 'form' | 'formvar' | 'direct' | 'type3' | 'hidden' | 'ligature' | 'edge' | 'vertical' | 'lost';
 const KINDS: SkipKind[] = ['glyph', 'page', 'form', 'formvar', 'direct', 'type3', 'hidden', 'ligature', 'edge', 'vertical', 'lost'];
+/** What rewrite mode does with a match: rewrites it, or leaves it alone for one of the skip reasons. */
+export type MatchKind = 'replace' | SkipKind;
 const newTally = (): Tally => ({ replaced: 0, skip: Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<SkipKind, number>, missing: new Set() });
-const seenOf = (t: Tally) => t.replaced + KINDS.reduce((a, k) => a + t.skip[k], 0);
-function merge(into: Tally, from: Tally) {
-  into.replaced += from.replaced;
-  for (const k of KINDS) into.skip[k] += from.skip[k];
-  for (const c of from.missing) into.missing.add(c);
-}
 interface Tally { replaced: number; skip: Record<SkipKind, number>; missing: Set<string> }
 
 const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 const fmt = (n: number) => { const r = Math.round(n * 1000) / 1000; return Object.is(r, -0) ? '0' : String(r); };
 const hex = (codes: number[]) => '<' + codes.map((c) => c.toString(16).padStart(2, '0')).join('') + '>';
 
-/** Plan and apply all matches in one validated content stream (page or form). Lines never continue across a
- *  stream boundary. Returns the new content bytes, or null if nothing changed. */
-function rewriteStream(shows: Show[], content: Uint8Array, fonts: Map<string, FontInfo>, re: RegExp, replacement: string, t: Tally): Uint8Array | null {
+/** Highlight box of a match, across its baseline: this much of the text height above it and below it. The height
+ *  is the font size on the operator's vertical axis, so text stretched or squeezed horizontally (a scan's text
+ *  layer fitted to the words' widths) still gets a box as high as its letters. */
+const BOX_UP = 1.0, BOX_DOWN = 0.25;
+
+/** A match found in one content stream: its kind, the edit that rewrites it (kind 'replace' with a replacement),
+ *  its line (index into the stream's lines) and the corners of its box in page user space. */
+interface Located { kind: MatchKind; edit?: Edit; line: number; corners: [number, number][]; missing?: string[] }
+
+/** Find every match in one validated content stream (page or form) and decide what rewrite mode does with it.
+ *  Lines never continue across a stream boundary. With `replacement` null only what does not depend on it is
+ *  worked out (the find panel's count and boxes): letters the font lacks are not checked and nothing is edited. */
+function planStream(shows: Show[], fonts: Map<string, FontInfo> | null, re: RegExp, replacement: string | null) {
   const geo = shows.map(geometry);
   const lines = buildLines(shows, geo);
   const itemStart = (k: number, i: number) => geo[k].s0 + geo[k].pos[i] * geo[k].scale;
+  const found: Located[] = [];
 
-  const editsByLine = new Map<Line, Edit[]>();
-  for (const line of lines) {
-    const edits: Edit[] = [];
+  lines.forEach((line, ln) => {
     for (const m of line.text.matchAll(re)) {
       if (!m[0].length) continue;
       const c0 = line.chars[m.index], c1 = line.chars[m.index + m[0].length - 1];
-      if (c0.op < 0 || c1.op < 0 || !shows[c0.op].items[c0.it].g || !shows[c1.op].items[c1.it].g) { t.skip.edge++; continue; }
-      if (!c0.first || !c1.last) { t.skip.ligature++; continue; }
+      const corners = boxCorners(shows, geo, line.chars.slice(m.index, m.index + m[0].length), itemStart);
+      const skip = (kind: SkipKind) => found.push({ kind, line: ln, corners });
+      if (c0.op < 0 || c1.op < 0 || !shows[c0.op].items[c0.it].g || !shows[c1.op].items[c1.it].g) { skip('edge'); continue; }
+      if (!c0.first || !c1.last) { skip('ligature'); continue; }
       const opA = c0.op, ia = c0.it, opB = c1.op, ib = c1.it;
-      if (line.ops.some((k) => k >= opA && k <= opB && (geo[k].t3 || !geo[k].ok))) { t.skip.type3++; continue; }
+      if (line.ops.some((k) => k >= opA && k <= opB && (geo[k].t3 || !geo[k].ok))) { skip('type3'); continue; }
       // Text render modes 3 (invisible) and 7 (clipping only) paint nothing: such a match is not rewritten.
-      if (line.ops.some((k) => k >= opA && k <= opB && (shows[k].mode === 3 || shows[k].mode === 7))) { t.skip.hidden++; continue; }
+      if (line.ops.some((k) => k >= opA && k <= opB && (shows[k].mode === 3 || shows[k].mode === 7))) { skip('hidden'); continue; }
+      if (replacement === null || !fonts) { found.push({ kind: 'replace', line: ln, corners }); continue; }
       const A = shows[opA], gA = geo[opA];
       const inv = fonts.get(A.css);
       const unit = (A.size * A.Th) / 1000; // text-space length of one TJ unit
@@ -165,15 +174,39 @@ function rewriteStream(shows: Show[], content: Uint8Array, fonts: Map<string, Fo
         } else if (/\s/.test(ch)) R.push({ g: false, v: spaceTJ, adv: -spaceTJ * unit });
         else missing.push(ch);
       }
-      if (missing.length || !inv) { t.skip.glyph++; missing.forEach((c) => t.missing.add(c)); continue; }
+      if (missing.length || !inv) { found.push({ kind: 'glyph', line: ln, corners, missing }); continue; }
       writeWidths(A.font, used); // letters the document never drew: /Widths must give them their width
       const m0 = itemStart(opA, ia);
       const m1 = itemStart(opB, ib) + shows[opB].items[ib].adv * geo[opB].scale;
       const advR = R.reduce((a, it) => a + it.adv, 0) * gA.scale;
-      edits.push({ opA, ia, opB, ib, R, m0, delta: advR - (m1 - m0) });
+      found.push({ kind: 'replace', line: ln, corners, edit: { opA, ia, opB, ib, R, m0, delta: advR - (m1 - m0) } });
     }
-    if (edits.length) editsByLine.set(line, edits);
-  }
+  });
+  return { geo, lines, found };
+}
+
+/** Corners (page user space) of the box over a match's characters: from its first glyph's start to its last glyph's
+ *  end along the baseline, and across it BOX_UP / BOX_DOWN of the first glyph's text height. */
+function boxCorners(shows: Show[], geo: Geo[], chars: LChar[], itemStart: (k: number, i: number) => number): [number, number][] {
+  const real = chars.filter((c) => c.op >= 0 && shows[c.op].items[c.it].g);
+  const ends = real.length ? real : chars.filter((c) => c.op >= 0);
+  if (!ends.length) return [];
+  const a = ends[0], b = ends[ends.length - 1];
+  const g = geo[a.op], M = shows[a.op].M;
+  const s0 = itemStart(a.op, a.it), s1 = itemStart(b.op, b.it) + shows[b.op].items[b.it].adv * geo[b.op].scale;
+  const h = Math.abs(shows[a.op].size) * Math.hypot(M[2], M[3]);
+  // which way is up for the glyphs: the operator's vertical axis, against the baseline frame's normal
+  const up = (M[2] * -g.dy + M[3] * g.dx) * shows[a.op].size < 0 ? -1 : 1;
+  const out: [number, number][] = [];
+  for (const s of [s0, s1]) for (const p of [g.p - up * BOX_DOWN * h, g.p + up * BOX_UP * h]) out.push([s * g.dx - p * g.dy, s * g.dy + p * g.dx]);
+  return out;
+}
+
+/** Put the planned edits of one content stream into its bytes. Returns the new content, or null if nothing changed. */
+function applyStream(shows: Show[], content: Uint8Array, geo: Geo[], lines: Line[], found: Located[]): Uint8Array | null {
+  const itemStart = (k: number, i: number) => geo[k].s0 + geo[k].pos[i] * geo[k].scale;
+  const editsByLine = new Map<Line, Edit[]>();
+  for (const f of found) if (f.edit) editsByLine.set(lines[f.line], [...(editsByLine.get(lines[f.line]) ?? []), f.edit]);
   if (!editsByLine.size) return null;
 
   // Walk every operator in stream order, tracking how far each one's end moved (text-space units), because an
@@ -230,7 +263,6 @@ function rewriteStream(shows: Show[], content: Uint8Array, fonts: Map<string, Fo
       const prefix = s.op === "'" ? 'T* ' : s.op === '"' ? `${fmt(s.aw)} Tw ${fmt(s.ac)} Tc T* ` : '';
       splices.push({ b0: s.b0, b1: s.b1, text: `${prefix}[${parts.join(' ')}] TJ` });
     }
-    t.replaced += edits.length;
   }
 
   splices.sort((a, b) => a.b0 - b.b0);
@@ -297,31 +329,54 @@ function reasonOf(t: Tally): string | undefined {
  *  /Resources, otherwise (recursively) the unit that paints it. */
 const ownerOf = (u: Unit): Unit => (u.parent === null || u.ownRes ? u : ownerOf(u.parent));
 
-interface Instance { page: number; unit: Unit; t: Tally; bytes: Uint8Array | null }
+/** One match as rewrite mode sees it. */
+export interface PlannedMatch {
+  /** PageRec.id */ page: string;
+  kind: MatchKind;
+  /** display space (pageMatrix), over the match's glyphs; null when the match could not be located in the content */
+  box: Rect | null;
+  /** false: under the patch of an earlier edit (Edit text), so the user never sees it: it is rewritten with the rest
+   *  but neither shown nor counted */
+  counted: boolean;
+  /** rewritten matches: the content line they are on (for the overflow estimate) and how much longer the line gets
+   *  by this match (page units along the baseline) */
+  line?: string; growth?: number;
+  missing?: string[];
+}
+/** A line rewrite mode changes: where it is (a display point on its first changed match) and how much it grows. */
+export interface ChangedLine { page: string; at: [number, number]; growth: number }
+
+interface Instance { page: number; unit: Unit; found: PlannedMatch[]; bytes: Uint8Array | null }
 const sameBytes = (a: Uint8Array | null, b: Uint8Array | null) =>
   a === b || (!!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]));
+/** One source's share of a rewrite: its pdf-lib document and the new content of its pages and forms. */
+interface SrcWork { src: number; lib: PDFDocument; pageBytes: Map<number, Uint8Array>; edited: Map<string, Uint8Array>; toPoint: Instance[] }
+/** Every match in scope and what rewrite mode does with it; with a replacement, also the edits ready to write. */
+export interface RewritePlan {
+  query: string; replacement: string | null; o: FindOptions;
+  matches: PlannedMatch[];
+  /** matches inside text objects the user added (replaced in place, counted, not boxed) */ inObjs: number;
+  srcs: SrcWork[];
+}
 
-/** Replace every match by editing page content. One undo step.
- *
- *  Form XObjects are edited copy-on-write: each edited form gets ONE new stream object, shared by every page
- *  in scope that paints it; those pages get private copies of their /Resources and /XObject dictionaries
- *  pointing at the copy (and enclosing forms are copied the same way). Pages outside the scope keep the
- *  original objects, so nothing changes outside the requested scope. Counts are per visible occurrence:
- *  a form painted on 40 pages in scope with one match counts 40 — the same way findMatches counts. */
-export async function rewriteAll(query: string, replacement: string, o: FindOptions = {}): Promise<ReplaceResult> {
-  if (!query) return { replaced: 0, skipped: 0 };
+const centreIn = (b: Rect, r: Rect, pad = 0) => {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  return cx >= r.x - pad && cx <= r.x + r.w + pad && cy >= r.y - pad && cy <= r.y + r.h + pad;
+};
+
+/** The planning pass: what rewriteAll does up to writing the file. Page analysis, lines, every skip rule, the form
+ *  instance rule, the floor of what the cover-mode finder sees, and the text objects. The find panel counts and
+ *  highlights from it in rewrite mode (replacement null), and rewriteAll edits from it, so the two cannot differ. */
+async function plan(query: string, o: FindOptions, replacement: string | null): Promise<RewritePlan> {
   const re = buildRegex(query, o);
   const doc = getState().doc;
   const scope = doc.pages.filter((p) => !o.page || p.id === o.page);
-  const total = newTally();
+  const out: RewritePlan = { query, replacement, o, matches: [], inObjs: 0, srcs: [] };
 
-  // What the cover-mode finder sees per page: a floor for honest skip counts.
-  let cover: Map<string, number> | null = null;
-  try {
-    const { hits } = await findMatches(query, { ...o, mode: 'cover' });
-    cover = new Map();
-    for (const h of hits) cover.set(h.page, (cover.get(h.page) ?? 0) + 1);
-  } catch { cover = null; }
+  // What the cover-mode finder sees per page: a floor for honest skip counts, and where a page that cannot be
+  // analysed has its matches.
+  let cover: Hit[] | null = null;
+  try { cover = (await findMatches(query, { ...o, mode: 'cover' })).hits; } catch { cover = null; }
 
   const bySrc = new Map<number, Map<number, PageRec>>(); // src -> page index -> first PageRec showing it
   for (const rec of scope) {
@@ -330,56 +385,161 @@ export async function rewriteAll(query: string, replacement: string, o: FindOpti
     bySrc.set(rec.src, m);
   }
 
-  const newSrc = new Map<number, number>();
   for (const [src, pages] of bySrc) {
     const lib = await PDFDocument.load(sources[src].bytes, { updateMetadata: false });
-    const ctx = lib.context;
-    const fonts = await scanFonts(src);
-    const perPage = new Map<number, Tally>();
-    const pageBytes = new Map<number, Uint8Array>();
+    const fonts = replacement === null ? null : await scanFonts(src);
+    const work: SrcWork = { src, lib, pageBytes: new Map(), edited: new Map(), toPoint: [] };
+    out.srcs.push(work);
+    const perPage = new Map<number, PlannedMatch[]>();
+    const failed = new Set<number>();
     const instances = new Map<string, Instance[]>(); // form ref tag -> its paintings on pages in scope
 
     for (const index of [...pages.keys()].sort((a, b) => a - b)) {
-      const t = newTally();
-      perPage.set(index, t);
-      const pt = await analyzePage(lib, src, index);
-      for (const u of pt.units) {
-        if (!u.ok) {
-          if (!u.inherited) {
-            const n = countLoose(pjShowsDeep(u.pj), re);
-            if (u.vertical) t.skip.vertical += n; else if (u.parent) t.skip.form += n; else t.skip.page += n;
-            console.warn(`[rewrite] ${u.parent ? `form /${u.names.join('/')}` : 'content'} of page ${index + 1} of ${sources[src].name} not edited: ${u.reason}`);
+      const rec = pages.get(index)!;
+      const list: PlannedMatch[] = [];
+      perPage.set(index, list);
+      try {
+        const M = pageMatrix(await getPage(rec), rec, 1);
+        const patches = doc.objs.filter((ob) => ob.page === rec.id && ob.type === 'whiteout');
+        const toDisplay = (c: [number, number][]): Rect | null => {
+          if (!c.length) return null;
+          const q = c.map(([x, y]) => apply(M, x, y)), xs = q.map((v) => v[0]), ys = q.map((v) => v[1]);
+          const x = Math.min(...xs), y = Math.min(...ys);
+          return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+        };
+        const pt = await analyzePage(lib, src, index);
+        let ownBytes: Uint8Array | null = null;
+        const paintings: [string, Instance][] = [];
+        pt.units.forEach((u, ui) => {
+          if (!u.ok) {
+            if (!u.inherited) {
+              const n = countLoose(pjShowsDeep(u.pj), re);
+              const kind: SkipKind = u.vertical ? 'vertical' : u.parent ? 'form' : 'page';
+              for (let i = 0; i < n; i++) list.push({ page: rec.id, kind, box: null, counted: true });
+              if (replacement !== null) console.warn(`[rewrite] ${u.parent ? `form /${u.names.join('/')}` : 'content'} of page ${index + 1} of ${sources[src].name} not edited: ${u.reason}`);
+            }
+            return;
           }
-          continue;
-        }
-        if (!u.parent) {
-          const bytes = rewriteStream(u.shows, u.content, fonts, re, replacement, t);
-          if (bytes) pageBytes.set(index, bytes);
-          continue;
-        }
-        const ti = newTally();
-        const bytes = rewriteStream(u.shows, u.content, fonts, re, replacement, ti);
-        let direct = false;
-        for (let a: Unit | null = u; a && a.parent; a = a.parent) if (!a.form) direct = true;
-        if (direct) { t.skip.direct += seenOf(ti); continue; } // a form stored inline in a dictionary: no ref to repoint
-        const key = u.form!.tag;
-        instances.set(key, [...(instances.get(key) ?? []), { page: index, unit: u, t: ti, bytes }]);
+          const ps = planStream(u.shows, fonts, re, replacement);
+          const found = ps.found.map((f): PlannedMatch => {
+            const box = toDisplay(f.corners);
+            const counted = !(box && patches.some((p) => centreIn(box, p)));
+            return {
+              page: rec.id, kind: f.kind, box, counted, missing: f.missing,
+              ...(f.kind === 'replace' ? { line: `${src}:${index}:${ui}:${f.line}`, growth: f.edit?.delta ?? 0 } : null),
+            };
+          });
+          const bytes = replacement === null ? null : applyStream(u.shows, u.content, ps.geo, ps.lines, ps.found);
+          if (!u.parent) { list.push(...found); ownBytes = bytes; return; }
+          let direct = false;
+          for (let a: Unit | null = u; a && a.parent; a = a.parent) if (!a.form) direct = true;
+          if (direct) { // a form stored inline in a dictionary: no ref to repoint
+            for (const f of found) { f.kind = 'direct'; delete f.line; delete f.growth; }
+            list.push(...found);
+            return;
+          }
+          paintings.push([u.form!.tag, { page: index, unit: u, found, bytes }]);
+        });
+        // the page is taken in only once it was analysed without an error
+        if (ownBytes) work.pageBytes.set(index, ownBytes);
+        for (const [key, x] of paintings) instances.set(key, [...(instances.get(key) ?? []), x]);
+      } catch (e) {
+        // Fails closed: the page is left as it is and its matches (as the cover-mode finder sees them) are reported
+        // as not located, never dropped.
+        failed.add(index);
+        list.length = 0;
+        console.warn(`[rewrite] page ${index + 1} of ${sources[src].name} could not be analysed: ${e instanceof Error ? e.message : e}`);
       }
     }
 
     // A form must come out the same in every place it is painted (it is one stream); otherwise leave it alone.
-    const edited = new Map<string, Uint8Array>();
-    const toPoint: Instance[] = [];
     for (const [key, list] of instances) {
-      if (list.every((x) => sameBytes(x.bytes, list[0].bytes))) {
-        for (const x of list) merge(perPage.get(x.page)!, x.t);
-        if (list[0].bytes) { edited.set(key, list[0].bytes); toPoint.push(...list); }
-      } else {
-        for (const x of list) perPage.get(x.page)!.skip.formvar += seenOf(x.t);
+      const same = list.every((x) => sameBytes(x.bytes, list[0].bytes));
+      for (const x of list) {
+        if (!same) for (const f of x.found) { f.kind = 'formvar'; delete f.line; delete f.growth; }
+        perPage.get(x.page)!.push(...x.found);
       }
+      if (same && list[0].bytes) { work.edited.set(key, list[0].bytes); work.toPoint.push(...list); }
     }
 
-    // ---- write back ----
+    for (const [index, rec] of [...pages].sort((a, b) => a[0] - b[0])) {
+      const list = perPage.get(index)!;
+      const seen = cover?.filter((h) => h.page === rec.id) ?? [];
+      if (failed.has(index)) {
+        for (const h of seen) list.push({ page: rec.id, kind: 'lost', box: { x: h.x, y: h.y, w: h.w, h: h.h }, counted: true });
+      } else {
+        const counted = list.filter((m) => m.counted).length;
+        for (let i = counted; i < seen.length; i++) list.push({ page: rec.id, kind: 'lost', box: null, counted: true });
+        // Matches this pass counts but could not place (text it cannot edit, the floor above): the boxes the
+        // cover-mode finder has on the page that no placed match already shows, in order.
+        const placed = list.filter((m) => m.counted && m.box).map((m) => m.box!);
+        const pool = seen.filter((h) => !placed.some((b) => centreIn(h, b, 1)));
+        for (const m of list) if (m.counted && !m.box && pool.length) { const h = pool.shift()!; m.box = { x: h.x, y: h.y, w: h.w, h: h.h }; }
+      }
+      out.matches.push(...list);
+    }
+  }
+
+  for (const ob of doc.objs) if (ob.type === 'text' && (!o.page || ob.page === o.page) && ob.text) out.inObjs += [...ob.text.matchAll(re)].length;
+  return out;
+}
+
+/** Every match of `query` in scope as rewrite mode sees it, and the find panel's view of it: the count (matches in
+ *  the page content that are shown, plus those in text objects) and the boxes to highlight, in page order. */
+export async function planRewrite(query: string, o: FindOptions = {}): Promise<{ count: number; hits: Hit[]; matches: PlannedMatch[] }> {
+  if (!query) return { count: 0, hits: [], matches: [] };
+  const p = await plan(query, o, null);
+  const shown = p.matches.filter((m) => m.counted);
+  return { count: shown.length + p.inObjs, hits: shown.flatMap((m) => (m.box ? [{ page: m.page, ...m.box }] : [])), matches: p.matches };
+}
+
+/** The planning pass with the replacement: what rewriteAll will do, nothing written yet. */
+export function prepareRewrite(query: string, replacement: string, o: FindOptions = {}): Promise<RewritePlan> {
+  return plan(query, o, replacement);
+}
+
+/** The lines a prepared rewrite changes (shown text only), each with how much longer it gets. */
+export function changedLines(p: RewritePlan): ChangedLine[] {
+  const byLine = new Map<string, ChangedLine>();
+  for (const m of p.matches) {
+    if (m.kind !== 'replace' || !m.counted || !m.line || !m.box) continue;
+    const l = byLine.get(m.line);
+    if (l) l.growth += m.growth ?? 0;
+    else byLine.set(m.line, { page: m.page, at: [m.box.x + m.box.w / 2, m.box.y + m.box.h / 2], growth: m.growth ?? 0 });
+  }
+  return [...byLine.values()];
+}
+
+/** Replace every match by editing page content. One undo step.
+ *
+ *  Form XObjects are edited copy-on-write: each edited form gets ONE new stream object, shared by every page
+ *  in scope that paints it; those pages get private copies of their /Resources and /XObject dictionaries
+ *  pointing at the copy (and enclosing forms are copied the same way). Pages outside the scope keep the
+ *  original objects, so nothing changes outside the requested scope. Counts are per visible occurrence:
+ *  a form painted on 40 pages in scope with one match counts 40 — the same way findMatches counts. Matches under
+ *  the patch of an earlier edit are rewritten too (the old words leave the file) but not counted: the find panel
+ *  never shows them. */
+export async function rewriteAll(query: string, replacement: string, o: FindOptions = {}): Promise<ReplaceResult> {
+  if (!query) return { replaced: 0, skipped: 0 };
+  return applyRewrite(await prepareRewrite(query, replacement, o));
+}
+
+/** Write a prepared rewrite into the document (one undo step) and report it. */
+export async function applyRewrite(p: RewritePlan): Promise<ReplaceResult> {
+  const replacement = p.replacement ?? '';
+  const re = buildRegex(p.query, p.o);
+  const doc = getState().doc;
+  const total = newTally();
+  for (const m of p.matches) {
+    if (!m.counted) continue;
+    if (m.kind === 'replace') total.replaced++;
+    else total.skip[m.kind]++;
+    if (m.kind === 'glyph') m.missing?.forEach((c) => total.missing.add(c));
+  }
+
+  const newSrc = new Map<number, number>();
+  for (const { src, lib, pageBytes, edited, toPoint } of p.srcs) {
+    const ctx = lib.context;
     for (const [index, bytes] of pageBytes) lib.getPage(index).node.set(PDFName.of('Contents'), ctx.register(ctx.flateStream(bytes)));
     const copies = new Map<string, { ref: PDFRef; stream: PDFRawStream; xo?: PDFDict }>();
     const pageXO = new Map<number, PDFDict>();
@@ -435,12 +595,6 @@ export async function rewriteAll(query: string, replacement: string, o: FindOpti
     };
     for (const x of toPoint) point(x.unit, x.page);
 
-    for (const [index, rec] of pages) {
-      const t = perPage.get(index)!;
-      const floor = cover?.get(rec.id) ?? 0;
-      if (floor > seenOf(t)) t.skip.lost += floor - seenOf(t);
-      merge(total, t);
-    }
     if (pageBytes.size || toPoint.length) {
       dropUnreachable(lib); // the replaced content streams must not stay in the file as leftovers
       const out = await lib.save({ updateFieldAppearances: false });
@@ -451,7 +605,7 @@ export async function rewriteAll(query: string, replacement: string, o: FindOpti
   // Text objects the user added are plain strings: replace in place (as cover mode does).
   let objHits = 0;
   const nextObjs = doc.objs.map((ob) => {
-    if (ob.type !== 'text' || (o.page && ob.page !== o.page) || !ob.text) return ob;
+    if (ob.type !== 'text' || (p.o.page && ob.page !== p.o.page) || !ob.text) return ob;
     const n = [...ob.text.matchAll(re)].length;
     if (!n) return ob;
     objHits += n;

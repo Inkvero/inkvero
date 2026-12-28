@@ -579,12 +579,17 @@ export function clearHits() {
 }
 
 /** Find `query` and publish the boxes of the matches that are on a visible part of their page.
- *  `count` is the engine's total (it includes added text objects). Null = superseded by a newer request. */
+ *  `count` is the engine's total (it includes added text objects). Null = superseded by a newer request.
+ *  With `mode: 'rewrite'` the matches are those rewrite mode works on (its own planning pass), so the count is
+ *  what a replace in that mode changes or reports as skipped. */
 async function showMatches(query: string, options: FindOptions, startAtCurrent: boolean) {
   const run = ++hitsRun;
   const { pages } = getState().doc;
+  const inText = options.mode === 'rewrite'
+    ? import('./rewrite').then((m) => m.planRewrite(query, options))
+    : findMatches(query, options);
   // page text and form field values; a page's field hits come after its text hits
-  const [found, inFields] = await Promise.all([findMatches(query, options), findFieldMatches(query, options)]);
+  const [found, inFields] = await Promise.all([inText, findFieldMatches(query, options)]);
   if (run !== hitsRun || getState().doc.pages !== pages) return null;
   const order = new Map(pages.map((p, i) => [p.id, i]));
   const all = [...found.hits, ...inFields.hits].sort((a, b) => order.get(a.page)! - order.get(b.page)!); // stable
@@ -612,7 +617,8 @@ export async function search(query: string): Promise<Hit[] | null> {
   }
 }
 
-/** Highlight what a replace would touch. Resolves with the number of matches, or null if superseded. */
+/** Highlight what a replace would touch (`options.mode` as for replaceMatches). Resolves with the number of
+ *  matches, or null if superseded. */
 export async function previewMatches(query: string, options: FindOptions, scroll: boolean): Promise<number | null> {
   try {
     const found = await showMatches(query, options, true);
