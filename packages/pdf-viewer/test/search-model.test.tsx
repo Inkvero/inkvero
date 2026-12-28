@@ -35,6 +35,7 @@ function fakePdf(docId: number) {
   const d = DOCS[docId];
   const load = { id: docId, held: new Map() as Held, dead: false };
   loads.push(load);
+  if (loads.length > 8) loads.shift(); // only the open load is released by the tests; keep memory flat over long runs
   const pages = new Map<number, unknown>();
   const page = (n: number) => {
     const items = d.layout.pages[n - 1].items.map((it) => ({
@@ -87,14 +88,15 @@ vi.mock('pdfjs-dist', async (importOriginal) => {
   return {
     ...actual,
     TextLayer,
-    getDocument: vi.fn((arg: { data: Uint8Array }) => {
+    // a plain function (a vi.fn would keep every document it returned)
+    getDocument: (arg: { data: Uint8Array }) => {
       const id = arg.data[0];
       const promise = id === NOT_A_PDF
         ? Promise.reject(Object.assign(new Error('Invalid PDF structure.'), { name: 'InvalidPDFException' }))
         : Promise.resolve(fakePdf(id));
       promise.catch(() => {});
-      return { promise, destroy: vi.fn(async () => {}), onPassword: null };
-    }),
+      return { promise, destroy: async () => {}, onPassword: null };
+    },
   };
 });
 
