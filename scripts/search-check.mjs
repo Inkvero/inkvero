@@ -464,9 +464,17 @@ async function compareWithBase() {
     for (const toolbar of ['off', 'all']) {
       for (const start of [1, Math.ceil(pageCount(doc) / 2)]) {
         for (const q of Object.values(SEARCH_VOCABULARY)) {
-          const [a, b] = [await searchOnly('base', doc, toolbar, start, q), await searchOnly('head', doc, toolbar, start, q)];
-          cases++;
           const where = `${doc}, toolbar ${toolbar}, from page ${start}, ${JSON.stringify(q.slice(0, 12))}`;
+          let a, b;
+          try {
+            a = await searchOnly('base', doc, toolbar, start, q);
+            b = await searchOnly('head', doc, toolbar, start, q);
+          } catch (e) {
+            bad.push(`${where}: ${String(e).split('\n')[0]}`);
+            if (!browser.isConnected()) browser = await chromium.launch();
+            continue;
+          }
+          cases++;
           if (a.n !== b.n) bad.push(`${where}: count ${b.n}, released ${a.n}`);
           if (a.page !== b.page) bad.push(`${where}: current page ${b.page}, released ${a.page}`);
           if (Math.abs(a.scrollTop - b.scrollTop) > 1) bad.push(`${where}: scrollTop ${b.scrollTop}, released ${a.scrollTop}`);

@@ -500,7 +500,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
           ) : <Empty status={status} labels={labels} />}
         </div>
       </div>
-      {doc && !hasBox && <span className="ui-live-hidden" aria-live="polite">{statusText}</span>}
+      {!hasBox && <span className="ui-live-hidden" aria-live="polite">{statusText}</span>}
       {status.kind === 'loading' && (
         <div className="ui-busy" role="status"><div><i /><span>{labels.opening(status.name || labels.untitled)}</span></div></div>
       )}
