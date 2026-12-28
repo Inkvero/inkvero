@@ -1,5 +1,13 @@
 # @inkvero/pdf-editor
 
+## 0.3.0
+
+### Minor Changes
+
+- 9a7ed21: Cover no longer sets the first line of a bulleted item over its bullet when it rewraps.
+- c7ab37e: Rewrite text moves footnote marks, superscripts and subscripts, and the text after them, with the replaced text on their line.
+- 9acfa51: In Rewrite text, the find panel now counts and highlights exactly the matches Replace all will change or report as skipped, including letter-spaced text the search did not see; a line made editable with Edit text is no longer counted twice; the warning about lines running past the paragraph edge counts only lines that change.
+
 ## 0.2.1
 
 ### Patch Changes
