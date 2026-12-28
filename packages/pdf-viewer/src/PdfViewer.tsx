@@ -46,7 +46,7 @@ function loadError(e: unknown, file: unknown, name: string): (l: ResolvedLabels)
 export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes<PdfViewerHandle>> = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(props, ref) {
   const { file, fileName, assets, initialZoom = 'fit-width', toolbar = true, sidebar = true, className, style } = props;
   const webAssembly = props.webAssembly !== false;
-  const labels = resolveLabels(props.labels);
+  const labels = useMemo(() => resolveLabels(props.labels), [props.labels]);
   // the labels as they are now (for texts made after this render)
   const now = () => resolveLabels(latest.current.labels);
   const latest = useRef(props);
