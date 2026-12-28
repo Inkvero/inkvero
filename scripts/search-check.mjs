@@ -1,0 +1,567 @@
+// Copyright 2026 The Inkvero Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Checks the viewer's search and zoom state in Chromium. The viewer, as built in packages/pdf-viewer/dist, is mounted
+// in a host page (scripts/search-host/) served with the strict policy of scripts/csp-policy.mjs, on documents with
+// known hits (scripts/search-test-documents.mjs).
+//
+//   npm run build:packages
+//   npm run check:search
+//   node scripts/search-check.mjs --sequences 200 --seed 7 --work <dir>
+//
+//   --sequences <n>      random sequences of ref calls, box input and document changes (default 30); 90 % of them
+//                        on the 3- and 50-page documents, the rest on the 500-page one
+//   --seed <n>           first seed of the sequences (default 1)
+//   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.3.0; fetched with npm pack)
+//   --base-dist <dir>    use this dist/ folder as the released build instead of fetching it
+//   --no-compare         skip the comparison with the released build
+//   --target base        run the sequences on the released build instead (it must fail: its box does not show a
+//                        search made through the ref)
+//   --work <dir>         working folder (default node_modules/.tmp/search-check); the report is report.json in it
+//
+// What it checks:
+//   model     After every event of a sequence: getSearchState(), the numbers searchNext()/searchPrevious() return,
+//             the counts search() resolves with and every onSearchChange call equal a reference model of the search.
+//   view      After a step or a finished search with hits, the current highlight lies wholly inside the scroll
+//             area's visible part (at fit-width, and at zoom 4 with the hit near the right edge of a page).
+//   announce  One search live region; a status that changes is written exactly once, an unchanged one never; every
+//             status is one of the labels' texts (searching, "n of m" counted from 1, no matches).
+//   box       The box's status is the state's, its previous/next buttons are enabled exactly when there are matches,
+//             it shows the query, and the current highlight is on the current hit's page.
+//   focus     A host button that calls the ref keeps the focus (at once and 500 ms later); the page does not scroll.
+//   compare   A host that only calls search(query) sees the released build's count, first hit (page and box),
+//             scroll position and current page, toolbar on and off, from page 1 and from a middle page.
+//   keys      Ctrl/Cmd+F with the search box: prevented, the box focused; without the box: not prevented, it reaches
+//             a listener of the host page.
+//   zoom      getZoom() equals the last onZoomChange call; each change of mode or scale is reported once, none
+//             without a change; the scale is the percentage shown and the pages' drawn size.
+import { build } from 'vite';
+import { chromium } from 'playwright-core';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as pdflib from 'pdf-lib';
+import { POLICY } from './csp-policy.mjs';
+import { drawSearchDocument, expectedHits, PAGE_W, RANDOM_WORDS, rng, SEARCH_VOCABULARY, searchLayout } from './search-test-documents.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const { defaultViewerLabels: L } = await import('../packages/pdf-viewer/src/labels.ts');
+const argv = process.argv.slice(2);
+const option = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
+const SEQUENCES = Number(option('--sequences', 30));
+const SEED = Number(option('--seed', 1));
+const baseVersion = option('--base', '0.3.0');
+const compare = !argv.includes('--no-compare');
+const target = option('--target', 'head');
+const work = path.resolve(option('--work', path.join(root, 'node_modules/.tmp/search-check')));
+mkdirSync(work, { recursive: true });
+const logFile = path.join(work, 'log.txt');
+writeFileSync(logFile, '');
+const log = (...a) => { const s = a.join(' '); console.log(s); writeFileSync(logFile, s + '\n', { flag: 'a' }); };
+
+// ---- builds and documents ---------------------------------------------------------------------------------------
+function baseDist() {
+  if (option('--base-dist')) return path.resolve(option('--base-dist'));
+  const dir = path.join(work, `base-${baseVersion}`);
+  const dist = path.join(dir, 'package/dist');
+  if (!existsSync(path.join(dist, 'index.js'))) {
+    mkdirSync(dir, { recursive: true });
+    const tgz = execFileSync('npm', ['pack', `@inkvero/pdf-viewer@${baseVersion}`, '--pack-destination', dir, '--silent'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop();
+    execFileSync('tar', ['-xzf', path.join(dir, tgz), '-C', dir]);
+  }
+  return dist;
+}
+const headDist = path.join(root, 'packages/pdf-viewer/dist');
+if (!existsSync(path.join(headDist, 'index.js'))) { console.error('packages/pdf-viewer/dist is missing: run npm run build:packages'); process.exit(2); }
+
+async function site(name, dist) {
+  const out = path.join(work, 'sites', name);
+  await build({
+    root: path.join(root, 'scripts/search-host'), base: './', logLevel: 'warn', cacheDir: path.join(work, 'vite-cache', name),
+    resolve: {
+      alias: [
+        { find: /^@inkvero\/pdf-viewer\/style\.css$/, replacement: path.join(dist, 'style.css') },
+        { find: /^@inkvero\/pdf-viewer$/, replacement: path.join(dist, 'index.js') },
+      ],
+      dedupe: ['react', 'react-dom', 'pdfjs-dist'],
+    },
+    build: { outDir: out, emptyOutDir: true, target: 'esnext', sourcemap: false, chunkSizeWarningLimit: 8000 },
+  });
+  execFileSync(process.execPath, [path.join(root, 'packages/pdf-viewer/bin/copy-assets.mjs'), path.join(out, 'inkvero'), '--no-ocr'], { stdio: 'ignore' });
+  return out;
+}
+
+const DOCS = { d3: searchLayout(3, 31), d50: searchLayout(50, 32), d500: searchLayout(500, 33), e3: searchLayout(3, 34) };
+const docsDir = path.join(work, 'docs');
+mkdirSync(docsDir, { recursive: true });
+for (const [name, layout] of Object.entries(DOCS)) writeFileSync(path.join(docsDir, `${name}.pdf`), await drawSearchDocument(pdflib, layout));
+const pageCount = (name) => DOCS[name]?.pages.length ?? 0;
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
+  '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.json': 'application/json', '.ttf': 'font/ttf', '.otf': 'font/otf', '.bcmap': 'application/octet-stream' };
+function startServer(sites) {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    const [, name, ...rest] = url.pathname.split('/');
+    const base = rest[0] === 'docs' ? work : sites[name];
+    const file = base && path.join(base, path.normalize(decodeURIComponent(rest.join('/'))).replace(/^(\.\.[/\\])+/, ''));
+    let body;
+    try { if (!statSync(file).isFile()) throw new Error(); body = readFileSync(file); } catch { res.writeHead(404).end('not found'); return; }
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Security-Policy': POLICY }).end(body);
+  });
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })));
+}
+
+// ---- the page -----------------------------------------------------------------------------------------------------
+let browser, port;
+async function open(build, file, toolbar) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`http://127.0.0.1:${port}/${build}/index.html?file=${file}&toolbar=${toolbar}`, { waitUntil: 'load' });
+  const P = { context, page, errors, build, file, toolbar };
+  if (file !== 'none') await loaded(P, 1);
+  return P;
+}
+const loaded = (P, n) => P.page.waitForFunction((n) => window.__rec.loads + window.__rec.errors >= n, n, { timeout: 30000 });
+/** Wait until the viewer is idle: no search running, and the main thread quiet for a moment. */
+async function settle(P, { hit = false } = {}) {
+  await P.page.waitForFunction(() => {
+    const v = window.__viewer;
+    const s = v?.getSearchState?.();
+    if (s) return !s.searching;
+    const st = document.querySelector('.ui-search-status')?.textContent;
+    return st !== 'Searching…';
+  }, null, { timeout: 60000 });
+  if (hit) await P.page.waitForSelector('.search-hit.on', { timeout: 10000 }).catch(() => {});
+  await P.page.waitForTimeout(250);
+}
+
+/** What the viewer shows now, for the checks. */
+const view = (P) => P.page.evaluate(() => {
+  const v = window.__viewer;
+  const sc = document.querySelector('.ui-viewer-scroll');
+  const r = sc.getBoundingClientRect();
+  const vis = { left: r.left + sc.clientLeft, top: r.top + sc.clientTop, right: r.left + sc.clientLeft + sc.clientWidth, bottom: r.top + sc.clientTop + sc.clientHeight };
+  const on = [...document.querySelectorAll('.search-hit.on')].map((e) => {
+    const b = e.getBoundingClientRect(), pg = e.closest('.page'), pr = pg.getBoundingClientRect();
+    return { page: Number(pg.dataset.pageNumber), left: b.left, top: b.top, right: b.right, bottom: b.bottom, inPage: { x: b.left - pr.left, y: b.top - pr.top, w: b.width, h: b.height } };
+  });
+  const input = document.querySelector('.ui-search input');
+  const buttons = [...document.querySelectorAll('.ui-search > button')].map((b) => b.disabled);
+  const regions = [...document.querySelectorAll('[aria-live]')].filter((e) => e.matches('.ui-search-status, .ui-live-hidden'));
+  return {
+    state: v.getSearchState ? v.getSearchState() : null,
+    page: v.getCurrentPage(), scrollTop: sc.scrollTop, scrollLeft: sc.scrollLeft, vis, on,
+    box: input ? { value: input.value, buttons } : null,
+    regions: regions.map((e) => e.textContent),
+    active: document.activeElement?.id || document.activeElement?.className || document.activeElement?.tagName,
+    scrollX, scrollY,
+    writes: window.__rec.writes.length, reports: window.__rec.search.length,
+  };
+});
+
+// ---- the reference model (the table of the search; it reads the start page and the generator's hits) ------------
+const pub = (s) => (s.kind === 'idle' ? { query: '', count: 0, index: -1, searching: false }
+  : s.kind === 'running' ? { query: s.query, count: 0, index: -1, searching: true }
+    : { query: s.query, count: s.pages.length, index: s.index, searching: false });
+const same = (a, b) => a.query === b.query && a.count === b.count && a.index === b.index && a.searching === b.searching;
+const statusOf = (s) => (s.kind === 'running' ? L.searching : s.kind === 'done' ? (s.pages.length ? L.searchStatus(s.index + 1, s.pages.length) : L.noMatches) : '');
+class Model {
+  constructor(doc) { this.doc = doc; this.s = { kind: 'idle' }; this.draft = ''; this.reports = []; }
+  set(s) { if (!same(pub(s), pub(this.s))) this.reports.push(pub(s)); this.s = s; }
+  /** search(q) started on `start`; the scan runs to its end before the next event unless `interrupted`. */
+  search(q, start, interrupted = false) {
+    this.draft = q;
+    if (!this.doc || !q.trim()) { this.set({ kind: 'idle' }); return 0; }
+    if (q.length > 1000) { this.set({ kind: 'done', query: q, pages: [], index: -1 }); return 0; }
+    this.set({ kind: 'running', query: q });
+    if (interrupted) return 0;
+    const pages = expectedHits(DOCS[this.doc], q).map((h) => h.page);
+    const index = pages.length ? Math.max(0, pages.findIndex((p) => p >= start)) : -1;
+    this.set({ kind: 'done', query: q, pages, index });
+    return pages.length;
+  }
+  step(d) {
+    const s = this.s;
+    if (s.kind !== 'done' || !s.pages.length) return -1;
+    const n = s.pages.length, next = (s.index + d + n) % n;
+    if (next !== s.index) this.set({ ...s, index: next });
+    return next;
+  }
+  clear() { this.draft = ''; this.set({ kind: 'idle' }); }
+  edit(t) { this.draft = t; if (this.s.kind !== 'idle') this.set({ kind: 'idle' }); }
+  document(d) { this.set({ kind: 'idle' }); this.doc = DOCS[d] ? d : null; }
+}
+
+/** The checks after an event. `before` is the view before it, `stepOrHit` whether a hit must be in view now. */
+function checkView(P, m, before, now, stepOrHit, label) {
+  const bad = [];
+  const want = pub(m.s);
+  if (P.build === 'head') {
+    if (!same(now.state, want)) bad.push(`model: getSearchState ${JSON.stringify(now.state)}, expected ${JSON.stringify(want)}`);
+  }
+  // announce
+  if (m.doc && now.regions.length !== 1) bad.push(`announce: ${now.regions.length} search live regions`);
+  const status = now.regions[0] ?? '';
+  const allowed = status === '' || status === L.searching || status === L.noMatches || /^(\d+) of (\d+)$/.test(status) && +status.split(' ')[0] >= 1;
+  if (!allowed) bad.push(`announce: status "${status}" is not a labels text`);
+  if (m.doc && status !== statusOf(m.s)) bad.push(`box: status "${status}", the state's "${statusOf(m.s)}"`);
+  // box
+  if (now.box) {
+    const count = want.count;
+    if (now.box.buttons[0] !== !count || now.box.buttons[1] !== !count) bad.push(`box: buttons disabled ${now.box.buttons} with ${count} matches`);
+    if (want.query && now.box.value !== want.query) bad.push(`box: shows "${now.box.value.slice(0, 20)}", query "${want.query.slice(0, 20)}"`);
+  }
+  const hitPage = m.s.kind === 'done' && m.s.index >= 0 ? m.s.pages[m.s.index] + 1 : 0;
+  for (const o of now.on) if (o.page !== hitPage) bad.push(`box: current highlight on page ${o.page}, the hit is on ${hitPage}`);
+  // view
+  if (stepOrHit && hitPage) {
+    if (!now.on.length) bad.push(`view: no current highlight in the DOM (hit on page ${hitPage})`);
+    for (const o of now.on) {
+      if (o.left < now.vis.left - 0.5 || o.right > now.vis.right + 0.5 || o.top < now.vis.top - 0.5 || o.bottom > now.vis.bottom + 0.5) {
+        bad.push(`view: the current highlight ${JSON.stringify([o.left, o.top, o.right, o.bottom].map(Math.round))} is outside the visible area ${JSON.stringify(Object.values(now.vis).map(Math.round))}`);
+      }
+    }
+  }
+  return bad.map((b) => `${label}: ${b}`);
+}
+
+/** Every live-region write since `from`: a changed status written once, an unchanged one never. */
+async function checkWrites(P, from, prevStatus, label) {
+  const writes = await P.page.evaluate((from) => window.__rec.writes.slice(from), from);
+  const bad = [];
+  let prev = prevStatus;
+  for (const w of writes) {
+    if (w.text === prev) bad.push(`announce: "${w.text}" written again`);
+    prev = w.text;
+  }
+  return { bad: bad.map((b) => `${label}: ${b}`), last: prev, count: writes.length };
+}
+
+// ---- sequences ----------------------------------------------------------------------------------------------------
+const VOCAB = [...Object.values(SEARCH_VOCABULARY), ...RANDOM_WORDS, 'jigsaw', 'zigzag'];
+async function sequence(build, seed, big) {
+  const r = rng(seed);
+  const pick = (a) => a[Math.floor(r() * a.length)];
+  const toolbar = pick(['all', 'all', 'nobox', 'off']);
+  const doc = big ? 'd500' : pick(['d3', 'd3', 'd50']);
+  const P = await open(build, doc, toolbar);
+  const m = new Model(doc);
+  let current = doc;
+  const problems = [];
+  const labels = [];
+  const promises = [];
+  let status = '';
+  let writesSeen = await P.page.evaluate(() => window.__rec.writes.length);
+  status = (await view(P)).regions[0] ?? '';
+  // through the host button, so that it has focus (the action is a closure made here; the page allows no eval)
+  const viaButton = async (name, arg) => {
+    await P.page.evaluate(([name, arg]) => {
+      window.__action = () => {
+        const v = window.__viewer;
+        const out = name === 'search' ? v.search(arg) : name === 'twice' ? (v.search(arg[0]), v.search(arg[1]))
+          : name === 'next' ? v.searchNext() : name === 'previous' ? v.searchPrevious() : name === 'clear' ? v.clearSearch()
+            : name === 'goTo' ? v.goToPage(arg) : undefined;
+        if (out && typeof out.then === 'function') {
+          window.__pending = window.__pending ?? [];
+          const k = window.__pending.length;
+          window.__pending.push('pending');
+          out.then((x) => { window.__pending[k] = x; }, () => { window.__pending[k] = 'rejected'; });
+          window.__result = { promise: k };
+        } else window.__result = { value: out };
+      };
+    }, [name, arg]);
+    const sy = await P.page.evaluate(() => scrollY);
+    await P.page.click('#host-button');
+    const res = await P.page.evaluate(() => window.__result);
+    const a1 = await P.page.evaluate(() => document.activeElement?.id);
+    return { res, a1, sy };
+  };
+  const focusChecks = async (label, a1, sy) => {
+    await P.page.waitForTimeout(500);
+    const a2 = await P.page.evaluate(() => document.activeElement?.id);
+    const sy2 = await P.page.evaluate(() => scrollY);
+    const bad = [];
+    if (a1 !== 'host-button' || a2 !== 'host-button') bad.push(`focus: moved (${a1}, then ${a2})`);
+    if (sy2 !== sy) bad.push(`focus: the host page scrolled (${sy} to ${sy2})`);
+    return bad.map((b) => `${label}: ${b}`);
+  };
+  const n = 1 + Math.floor(r() * 25);
+  for (let e = 0; e < n && problems.length === 0; e++) {
+    const before = await view(P);
+    const start = before.page - 1;
+    const reportsBefore = m.reports.length;
+    const k = r();
+    let label = '', hitCheck = false, focus = null;
+    const hasBox = toolbar === 'all' && m.doc;
+    if (k < 0.25) {
+      const q = pick(VOCAB);
+      label = `search(${JSON.stringify(q.slice(0, 12))}${q.length > 12 ? '…' + q.length : ''})`;
+      const want = m.search(q, start);
+      const { res, a1, sy } = await viaButton('search', q);
+      promises.push({ k: res.promise, want, label });
+      await settle(P, { hit: want > 0 });
+      hitCheck = want > 0;
+      focus = await focusChecks(label, a1, sy);
+    } else if (k < 0.35 && build === 'head') {
+      const d = r() < 0.5 ? 1 : -1;
+      label = d > 0 ? 'searchNext()' : 'searchPrevious()';
+      const want = m.step(d);
+      const { res, a1, sy } = await viaButton(d > 0 ? 'next' : 'previous');
+      if (res.value !== want) problems.push(`${label}: returned ${res.value}, model ${want}`);
+      await settle(P, { hit: want >= 0 });
+      hitCheck = want >= 0;
+      focus = await focusChecks(label, a1, sy);
+    } else if (k < 0.4 && build === 'head') {
+      label = 'clearSearch()';
+      m.clear();
+      const { a1, sy } = await viaButton('clear');
+      await settle(P);
+      focus = await focusChecks(label, a1, sy);
+    } else if (k < 0.45) {
+      const [q1, q2] = [pick(VOCAB.slice(0, 2)), pick(VOCAB)];
+      label = `search(${q1.slice(0, 8)}) then search(${q2.slice(0, 8)}) at once`;
+      m.search(q1, start, true);
+      const want = m.search(q2, start);
+      const { res } = await viaButton('twice', [q1, q2]);
+      promises.push({ k: res.promise, want, label });
+      await settle(P, { hit: want > 0 });
+      hitCheck = want > 0;
+    } else if (k < 0.55 && hasBox) {
+      const t = pick(VOCAB.filter((q) => q.length < 40 && q.trim()));
+      label = `type "${t.trim()}" + Enter`;
+      if (t !== (before.box?.value ?? '')) m.edit(t);
+      await P.page.fill('.ui-search input', t);
+      const s = m.s;
+      if (s.kind === 'done' && s.query === m.draft && s.pages.length) m.step(1); else m.search(t, start);
+      await P.page.press('.ui-search input', 'Enter');
+      await settle(P, { hit: pub(m.s).count > 0 });
+      hitCheck = pub(m.s).count > 0;
+    } else if (k < 0.65 && hasBox) {
+      const which = Math.floor(r() * 4);
+      label = ['Enter', 'Shift+Enter', 'next button', 'previous button'][which];
+      const s = m.s;
+      if (which < 2) {
+        if (m.draft.trim() && s.kind !== 'running') {
+          if (s.kind === 'done' && s.query === m.draft && s.pages.length) m.step(which ? -1 : 1); else m.search(m.draft, start);
+        }
+        await P.page.press('.ui-search input', which ? 'Shift+Enter' : 'Enter');
+      } else {
+        if (pub(m.s).count) m.step(which === 2 ? 1 : -1);
+        await P.page.click(`.ui-search > button:nth-of-type(${which === 2 ? 2 : 1})`, { force: true }).catch(() => {});
+      }
+      await settle(P, { hit: pub(m.s).count > 0 });
+      hitCheck = pub(m.s).count > 0;
+    } else if (k < 0.7 && hasBox) {
+      label = r() < 0.5 ? 'Escape' : 'clear button';
+      if (label === 'Escape' || m.draft) m.clear();
+      if (label === 'Escape') await P.page.press('.ui-search input', 'Escape');
+      else await P.page.click('.ui-search > button:nth-of-type(3)', { force: true }).catch(() => {});
+      await settle(P);
+    } else if (k < 0.8) {
+      const p = 1 + Math.floor(r() * Math.max(1, pageCount(m.doc)));
+      label = `goToPage(${p})`;
+      const { a1, sy } = await viaButton('goTo', p);
+      await settle(P);
+      focus = await focusChecks(label, a1, sy);
+    } else if (k < 0.85) {
+      label = "search('')";
+      m.search('', start);
+      const { res } = await viaButton('search', '');
+      promises.push({ k: res.promise, want: 0, label });
+      await settle(P);
+    } else if (k < 0.9) {
+      const d = pick(['d3', 'd50', 'e3', 'none', 'notpdf']);
+      label = `document ${d}`;
+      const reload = d !== current || d === 'notpdf'; // the same address again is no new document
+      if (reload) m.document(d);
+      const before2 = await P.page.evaluate(() => window.__rec.loads + window.__rec.errors);
+      await P.page.evaluate((d) => window.__open(d), d);
+      if (reload && d !== 'none') await loaded(P, before2 + 1);
+      current = d;
+      await settle(P);
+    } else {
+      label = 'wait';
+      await settle(P);
+    }
+    labels.push(label);
+    const now = await view(P);
+    if (focus) problems.push(...focus);
+    problems.push(...checkView(P, m, before, now, hitCheck, `event ${e + 1} (${label})`));
+    const w = await checkWrites(P, writesSeen, status, `event ${e + 1} (${label})`);
+    problems.push(...w.bad);
+    const newStatus = now.regions[0] ?? '';
+    // the statuses the model passed through in this event: each change may be written once (a quick search may be
+    // shown only at its end), never more often; a changed status at least once
+    let changes = 0, sPrev = status;
+    for (const st of m.reports.slice(reportsBefore)) { const t = statusOf(st.searching ? { kind: 'running' } : st.query ? { kind: 'done', pages: Array(st.count), index: st.index } : { kind: 'idle' }); if (t !== sPrev) { changes++; sPrev = t; } }
+    if (m.doc && w.count > changes) problems.push(`event ${e + 1} (${label}): announce: ${w.count} writes for ${changes} status change(s)`);
+    if (m.doc && newStatus !== status && w.count === 0) problems.push(`event ${e + 1} (${label}): announce: status changed to "${newStatus}" without a write`);
+    writesSeen += w.count;
+    status = newStatus;
+  }
+  if (!problems.length && P.build === 'head') {
+    const reports = await P.page.evaluate(() => window.__rec.search);
+    if (JSON.stringify(reports) !== JSON.stringify(m.reports)) problems.push(`model: onSearchChange calls ${JSON.stringify(reports.slice(-3))} (${reports.length}), model ${JSON.stringify(m.reports.slice(-3))} (${m.reports.length})`);
+    const results = await P.page.evaluate(() => window.__pending ?? []);
+    for (const p of promises) if (results[p.k] !== p.want) problems.push(`model: ${p.label} resolved ${results[p.k]}, model ${p.want}`);
+  }
+  if (P.errors.length) problems.push(`page errors: ${P.errors.slice(0, 3).join('; ')}`);
+  await P.context.close();
+  return problems.length ? [`seed ${seed} (${build}, ${doc}, toolbar ${toolbar}): ${labels.join(', ')}`, ...problems.slice(0, 6)] : [];
+}
+
+// ---- horizontal reach: a hit near the right edge of a page at zoom 4 --------------------------------------------
+async function zoomedHit(build) {
+  const P = await open(build, 'd3', 'all');
+  await P.page.evaluate(() => window.__viewer.setZoom(4));
+  await P.page.waitForTimeout(400);
+  await P.page.evaluate(() => window.__viewer.search('zephyr'));
+  await settle(P, { hit: true });
+  const now = await view(P);
+  const m = new Model('d3');
+  m.search('zephyr', 0);
+  const bad = checkView(P, m, now, now, true, 'zoom 4, a hit at the right edge');
+  await P.context.close();
+  return bad;
+}
+
+// ---- Ctrl/Cmd+F ---------------------------------------------------------------------------------------------------
+async function keys(build) {
+  const bad = [];
+  for (const toolbar of ['all', 'nobox', 'off']) {
+    const P = await open(build, 'd3', toolbar);
+    await P.page.evaluate(() => { window.__keys = []; document.addEventListener('keydown', (e) => { if (e.key === 'f') window.__keys.push(e.defaultPrevented); }); });
+    await P.page.focus('.ui-viewer-scroll');
+    await P.page.keyboard.press('Control+f');
+    const r = await P.page.evaluate(() => ({ keys: window.__keys, active: document.activeElement?.matches('.ui-search input') ? 'box' : document.activeElement?.className }));
+    if (toolbar === 'all' && !(r.keys.length === 1 && r.keys[0] === true && r.active === 'box')) bad.push(`with the box: ${JSON.stringify(r)}`);
+    if (toolbar !== 'all' && !(r.keys.length === 1 && r.keys[0] === false)) bad.push(`toolbar ${toolbar}: ${JSON.stringify(r)}`);
+    await P.context.close();
+  }
+  return bad;
+}
+
+// ---- a host that only calls search(query): head against the released build --------------------------------------
+async function searchOnly(build, doc, toolbar, start, q) {
+  const P = await open(build, doc, toolbar);
+  if (start > 1) { await P.page.evaluate((p) => window.__viewer.goToPage(p), start); await P.page.waitForTimeout(400); }
+  const n = await P.page.evaluate((q) => window.__viewer.search(q), q);
+  await settle(P, { hit: n > 0 });
+  const v = await view(P);
+  await P.context.close();
+  const on = v.on[0];
+  return { n, page: v.page, scrollTop: v.scrollTop, hit: on ? { page: on.page, ...on.inPage } : null };
+}
+async function compareWithBase() {
+  const bad = [];
+  let cases = 0;
+  for (const doc of ['d3', 'd50', 'd500']) {
+    for (const toolbar of ['off', 'all']) {
+      for (const start of [1, Math.ceil(pageCount(doc) / 2)]) {
+        for (const q of Object.values(SEARCH_VOCABULARY)) {
+          const [a, b] = [await searchOnly('base', doc, toolbar, start, q), await searchOnly('head', doc, toolbar, start, q)];
+          cases++;
+          const where = `${doc}, toolbar ${toolbar}, from page ${start}, ${JSON.stringify(q.slice(0, 12))}`;
+          if (a.n !== b.n) bad.push(`${where}: count ${b.n}, released ${a.n}`);
+          if (a.page !== b.page) bad.push(`${where}: current page ${b.page}, released ${a.page}`);
+          if (Math.abs(a.scrollTop - b.scrollTop) > 1) bad.push(`${where}: scrollTop ${b.scrollTop}, released ${a.scrollTop}`);
+          const hitDiff = !a.hit !== !b.hit || (a.hit && (a.hit.page !== b.hit.page || ['x', 'y', 'w', 'h'].some((k) => Math.abs(a.hit[k] - b.hit[k]) > 1)));
+          if (hitDiff) bad.push(`${where}: first hit ${JSON.stringify(b.hit)}, released ${JSON.stringify(a.hit)}`);
+        }
+      }
+    }
+  }
+  return { bad, cases };
+}
+
+// ---- zoom ---------------------------------------------------------------------------------------------------------
+async function zoomSequence() {
+  const P = await open('head', 'd3', 'all');
+  const bad = [];
+  const shown = () => P.page.evaluate((w) => {
+    const z = document.querySelector('.ui-zoom')?.textContent ?? '';
+    const pg = document.querySelector('.page');
+    return { zoom: window.__viewer.getZoom(), calls: window.__rec.zoom.slice(), percent: parseInt(z, 10), ratio: pg.getBoundingClientRect().width / w };
+  }, PAGE_W);
+  let prev = await shown();
+  if (prev.calls.length !== 1) bad.push(`opening at fit-width: ${prev.calls.length} calls (${JSON.stringify(prev.calls)})`);
+  const steps = [
+    ['setZoom(2)', () => P.page.evaluate(() => window.__viewer.setZoom(2))],
+    ['setZoom(2) again', () => P.page.evaluate(() => window.__viewer.setZoom(2))],
+    ["setZoom('fit-page')", () => P.page.evaluate(() => window.__viewer.setZoom('fit-page'))],
+    ['zoom in', () => P.page.click('.ui-group:has(> .ui-zoom) > button:nth-child(3)')],
+    ['zoom out', () => P.page.click('.ui-group:has(> .ui-zoom) > button:nth-child(1)')],
+    ['fit width', () => P.page.click('.ui-group:has(> .ui-zoom) > button:nth-child(4)')],
+    ...[1, 2, 3].map((i) => [`Ctrl+wheel ${i}`, async () => {
+      const b = await P.page.locator('.ui-viewer-scroll').boundingBox();
+      await P.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await P.page.keyboard.down('Control'); await P.page.mouse.wheel(0, -100); await P.page.keyboard.up('Control');
+    }]),
+    ['fit width again', () => P.page.click('.ui-group:has(> .ui-zoom) > button:nth-child(4)')],
+    ['host element resized', () => P.page.evaluate(() => document.getElementById('frame').classList.add('narrow'))],
+    ['another document', async () => { await P.page.evaluate(() => window.__open('d50')); await loaded(P, 2); }],
+  ];
+  for (const [label, act] of steps) {
+    await act();
+    await P.page.waitForTimeout(500);
+    const now = await shown();
+    const added = now.calls.slice(prev.calls.length);
+    const changed = now.zoom.zoom !== prev.zoom.zoom || now.zoom.scale !== prev.zoom.scale;
+    if (added.length !== (changed ? 1 : 0)) bad.push(`${label}: ${added.length} calls for ${changed ? 'a change' : 'no change'} (${JSON.stringify(added)})`);
+    const lastCall = now.calls[now.calls.length - 1];
+    if (lastCall && (lastCall[0] !== now.zoom.zoom || lastCall[1] !== now.zoom.scale)) bad.push(`${label}: getZoom ${JSON.stringify(now.zoom)}, last call ${JSON.stringify(lastCall)}`);
+    if (now.percent !== Math.round(now.zoom.scale * 100)) bad.push(`${label}: shows ${now.percent}%, scale ${now.zoom.scale}`);
+    if (Math.abs(now.ratio / now.zoom.scale - 1) > 0.005) bad.push(`${label}: pages drawn at ${now.ratio.toFixed(4)}, scale ${now.zoom.scale}`);
+    prev = now;
+  }
+  await P.context.close();
+  return bad;
+}
+
+// ---- run ----------------------------------------------------------------------------------------------------------
+const sites = { head: await site('head', headDist) };
+if (compare || target === 'base') sites.base = await site('base', baseDist());
+const { server, port: p } = await startServer(sites);
+port = p;
+browser = await chromium.launch();
+const report = { sequences: SEQUENCES, seed: SEED, target, base: baseVersion, verdicts: {} };
+let failed = 0;
+const verdict = (name, ok, text) => { report.verdicts[name] = { ok, text }; if (!ok) failed++; log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${text}`); };
+
+// the types the docs name are exported from the built package
+{
+  const dts = readFileSync(path.join(headDist, 'index.d.ts'), 'utf8');
+  const exported = /export\s*(type\s*)?\{[^}]*\bSearchState\b[^}]*\}/.test(dts) || /export (interface|type) SearchState\b/.test(dts);
+  const members = ['searchNext', 'searchPrevious', 'clearSearch', 'getSearchState', 'getZoom', 'onSearchChange', 'onZoomChange'].filter((k) => !dts.includes(k));
+  verdict('types', exported && !members.length, exported && !members.length ? 'dist/index.d.ts exports SearchState and names every new method and prop' : `SearchState exported: ${exported}; missing: ${members.join(', ')}`);
+}
+const failures = [];
+const big = Math.round(SEQUENCES / 10);
+for (let i = 0; i < SEQUENCES; i++) {
+  const f = await sequence(target, SEED + i, i >= SEQUENCES - big);
+  if (f.length) { failures.push(f); log(f.join('\n    ')); }
+  if (failures.length >= 5) break;
+}
+verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
+if (target === 'head') {
+  const z4 = await zoomedHit('head');
+  verdict('view at zoom 4', z4.length === 0, z4.length ? z4.join('; ') : 'a hit near the right edge of a page is brought into view');
+  const k = await keys('head');
+  verdict('keys', k.length === 0, k.length ? k.join('; ') : 'Ctrl+F prevented with the box (box focused), not prevented without it (toolbar list without "search", and no toolbar)');
+  const z = await zoomSequence();
+  verdict('zoom', z.length === 0, z.length ? z.join('; ') : 'getZoom equals the last onZoomChange; one call per change, none without; scale is the percentage and the drawn size');
+  if (compare) {
+    const c = await compareWithBase();
+    verdict('compare', c.bad.length === 0, c.bad.length ? `${c.bad.length} difference(s):\n    ${c.bad.slice(0, 20).join('\n    ')}` : `${c.cases} search-only cases: count, first hit, scrollTop and current page as in ${baseVersion}`);
+  }
+}
+writeFileSync(path.join(work, 'report.json'), JSON.stringify({ ...report, failures }, null, 1));
+await browser.close();
+server.close();
+log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
+process.exit(failed ? 1 : 0);
