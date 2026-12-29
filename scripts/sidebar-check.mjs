@@ -27,9 +27,9 @@
 //             getSidebar() and every onSidebarChange call equal a reference model; the button (aria-pressed, title),
 //             the sidebar, the selected tab and the pane are the drawn state; a host button that calls the ref keeps
 //             the focus (at once and 500 ms later); a removed part that had the focus gives it to the pages (close) or
-//             to the new tab (view change), never to body; the host page never scrolls; at fit-width, getZoom()
+//             to the new tab (view change), never to body; the host page never scrolls; in a fit mode, getZoom()
 //             equals the last onZoomChange call, a factor change is called once and no call comes without a change
-//             (for a sidebar change during a search in a fit mode, only once that search has settled: a known limit);
+//             (for a sidebar change during a search in 'fit-page', only once that search has settled: a known limit);
 //             after a sidebar change during a search, the current hit is inside the scroll area once the search ends
 //             (also as fixed cases on 50 and 500 pages, the sidebar opened, closed or switched 30 ms after the search).
 //   focus     Fixed cases: the focus on a thumbnail, in the comments' filter or on a tab, then a close or a view change
@@ -196,7 +196,7 @@ function checkState(m, now, toolbar, label) {
   return bad.map((b) => `${label}: ${b}`);
 }
 
-/** The zoom reports of an event at fit-width: getZoom() is the last call, no call repeats the one before, and a
+/** The zoom reports of an event in a fit mode: getZoom() is the last call, no call repeats the one before, and a
  *  sidebar change alone gives one call when the factor changed and none when it did not. */
 function checkZoom(before, now, calls, alone, label) {
   const bad = [];
@@ -357,7 +357,7 @@ async function sequence(seed, ctlStart) {
         hitCheck = running && expectedHits(DOCS[doc], 'zigzag').length > 0;
         if (!running) label += ' (the search had ended)';
         sideChange = true;
-        fitSearch = typeof before.zoom?.zoom === 'string';
+        fitSearch = before.zoom?.zoom === 'fit-page';
       } else {
         label = 'wait';
       }
@@ -378,10 +378,10 @@ async function sequence(seed, ctlStart) {
         if (later.focus !== 'host-button') problems.push(`${where}: focus on ${later.focus} 500 ms later`);
       }
       if (sideChange && fitSearch) {
-        // Known limit: in a fit mode a search can change the zoom several times before it settles (in 'fit-page' on
-        // a document whose pages differ in orientation or size), with or without a sidebar change. For a sidebar
-        // change during a search in a fit mode, the zoom window opens only once that search has settled: the zoom
-        // reports must stop (none for 1 s, within 15 s), and then getZoom() must equal the last report.
+        // Known limit: in 'fit-page' a search on a document whose pages differ in orientation or size can change the
+        // zoom several times before it settles, with or without a sidebar change. For a sidebar change during a
+        // search in 'fit-page', the zoom window opens only once that search has settled: the zoom reports must stop
+        // (none for 1 s, within 15 s), and then getZoom() must equal the last report. At fit-width the full rule holds.
         const t0 = Date.now();
         let n = now.zoomCalls;
         for (;;) {
