@@ -31,6 +31,10 @@ jobs:
       - name: Install
         run: npm ci
 
+      # The labels test compares with the sources of the released 0.3.0; a shallow checkout has no tags.
+      - name: Fetch the release tag
+        run: git fetch --depth 1 origin tag v0.3.0
+
       # Poppler (pdftoppm, pdftotext, pdfimages, pdfinfo, pdfsig), libjpeg tools
       # and unzip let the tests compare results with independent tools. Checks
       # that need files only macOS ships (the Bash manuals) skip here.
