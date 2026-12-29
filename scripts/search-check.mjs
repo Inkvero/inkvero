@@ -79,15 +79,12 @@
 //             the top of the scroll area (or the scroll at the end with it in view), a place or a hit inside the area,
 //             both ways; the zoom reported once per change. A width change with no explicit scroll since the last one,
 //             or after a user scroll, a setZoom or a document change keeps the reading place.
-import { build } from 'vite';
 import { chromium } from 'playwright-core';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as pdflib from 'pdf-lib';
-import { POLICY } from './csp-policy.mjs';
+import { hostSite, releasedDist, startServer } from './lib/viewer-host.mjs';
 import { drawSearchDocument, expectedHits, PAGE_H, PAGE_W, RANDOM_WORDS, rng, SEARCH_VOCABULARY, searchLayout } from './search-test-documents.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -111,34 +108,12 @@ const log = (...a) => { const s = a.join(' '); console.log(s); writeFileSync(log
 // ---- builds and documents ---------------------------------------------------------------------------------------
 function baseDist() {
   if (option('--base-dist')) return path.resolve(option('--base-dist'));
-  const dir = path.join(work, `base-${baseVersion}`);
-  const dist = path.join(dir, 'package/dist');
-  if (!existsSync(path.join(dist, 'index.js'))) {
-    mkdirSync(dir, { recursive: true });
-    const tgz = execFileSync('npm', ['pack', `@inkvero/pdf-viewer@${baseVersion}`, '--pack-destination', dir, '--silent'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop();
-    execFileSync('tar', ['-xzf', path.join(dir, tgz), '-C', dir]);
-  }
-  return dist;
+  return releasedDist(work, baseVersion);
 }
 const headDist = option('--head-dist') ? path.resolve(option('--head-dist')) : path.join(root, 'packages/pdf-viewer/dist');
 if (!existsSync(path.join(headDist, 'index.js'))) { console.error(`${headDist} has no index.js: run npm run build:packages`); process.exit(2); }
 
-async function site(name, dist) {
-  const out = path.join(work, 'sites', name);
-  await build({
-    root: path.join(root, 'scripts/search-host'), base: './', logLevel: 'warn', cacheDir: path.join(work, 'vite-cache', name),
-    resolve: {
-      alias: [
-        { find: /^@inkvero\/pdf-viewer\/style\.css$/, replacement: path.join(dist, 'style.css') },
-        { find: /^@inkvero\/pdf-viewer$/, replacement: path.join(dist, 'index.js') },
-      ],
-      dedupe: ['react', 'react-dom', 'pdfjs-dist'],
-    },
-    build: { outDir: out, emptyOutDir: true, target: 'esnext', sourcemap: false, chunkSizeWarningLimit: 8000 },
-  });
-  execFileSync(process.execPath, [path.join(root, 'packages/pdf-viewer/bin/copy-assets.mjs'), path.join(out, 'inkvero'), '--no-ocr'], { stdio: 'ignore' });
-  return out;
-}
+const site = (name, dist) => hostSite(work, name, dist);
 
 const DOCS = { d3: searchLayout(3, 31), d50: searchLayout(50, 32), d500: searchLayout(500, 33), e3: searchLayout(3, 34) };
 const docsDir = path.join(work, 'docs');
@@ -177,21 +152,6 @@ async function shortDocument(name, pages, h) {
 await shortDocument('s2', 2, 250);
 await shortDocument('s1', 1, 400);
 const pageCount = (name) => DOCS[name]?.pages.length ?? 0;
-
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
-  '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.json': 'application/json', '.ttf': 'font/ttf', '.otf': 'font/otf', '.bcmap': 'application/octet-stream' };
-function startServer(sites) {
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    const [, name, ...rest] = url.pathname.split('/');
-    const base = rest[0] === 'docs' ? work : sites[name];
-    const file = base && path.join(base, path.normalize(decodeURIComponent(rest.join('/'))).replace(/^(\.\.[/\\])+/, ''));
-    let body;
-    try { if (!statSync(file).isFile()) throw new Error(); body = readFileSync(file); } catch { res.writeHead(404).end('not found'); return; }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Security-Policy': POLICY }).end(body);
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })));
-}
 
 // ---- the page -----------------------------------------------------------------------------------------------------
 let browser, port;
@@ -1286,7 +1246,7 @@ async function zoomSequence() {
 // ---- run ----------------------------------------------------------------------------------------------------------
 const sites = { head: await site('head', headDist) };
 if ((compare && wanted('compare')) || target === 'base' || RESIZE_ON === 'base') sites.base = await site('base', baseDist());
-const { server, port: p } = await startServer(sites);
+const { server, port: p } = await startServer(work, sites);
 port = p;
 browser = await chromium.launch();
 const report = { sequences: SEQUENCES, seed: SEED, target, base: baseVersion, verdicts: {} };
