@@ -291,118 +291,122 @@ async function sequence(build, seed, big) {
     return bad.map((b) => `${label}: ${b}`);
   };
   const n = 1 + Math.floor(r() * 25);
-  for (let e = 0; e < n && problems.length === 0; e++) {
-    const before = await view(P);
-    const start = before.page - 1;
-    const reportsBefore = m.reports.length;
-    const k = r();
-    let label = '', hitCheck = false, focus = null;
-    const hasBox = toolbar === 'all' && m.doc;
-    if (k < 0.25) {
-      const q = pick(VOCAB);
-      label = `search(${JSON.stringify(q.slice(0, 12))}${q.length > 12 ? '…' + q.length : ''})`;
-      const want = m.search(q, start);
-      const { res, a1, sy } = await viaButton('search', q);
-      promises.push({ k: res.promise, want, label });
-      await settle(P, { hit: want > 0 });
-      hitCheck = want > 0;
-      focus = await focusChecks(label, a1, sy);
-    } else if (k < 0.35 && build === 'head') {
-      const d = r() < 0.5 ? 1 : -1;
-      label = d > 0 ? 'searchNext()' : 'searchPrevious()';
-      const want = m.step(d);
-      const { res, a1, sy } = await viaButton(d > 0 ? 'next' : 'previous');
-      if (res.value !== want) problems.push(`${label}: returned ${res.value}, model ${want}`);
-      await settle(P, { hit: want >= 0 });
-      hitCheck = want >= 0;
-      focus = await focusChecks(label, a1, sy);
-    } else if (k < 0.4 && build === 'head') {
-      label = 'clearSearch()';
-      m.clear();
-      const { a1, sy } = await viaButton('clear');
-      await settle(P);
-      focus = await focusChecks(label, a1, sy);
-    } else if (k < 0.45) {
-      const [q1, q2] = [pick(VOCAB.slice(0, 2)), pick(VOCAB)];
-      label = `search(${q1.slice(0, 8)}) then search(${q2.slice(0, 8)}) at once`;
-      m.search(q1, start, true);
-      const want = m.search(q2, start);
-      const { res } = await viaButton('twice', [q1, q2]);
-      promises.push({ k: res.promise, want, label });
-      await settle(P, { hit: want > 0 });
-      hitCheck = want > 0;
-    } else if (k < 0.55 && hasBox) {
-      const t = pick(VOCAB.filter((q) => q.length < 40 && q.trim()));
-      label = `type "${t.trim()}" + Enter`;
-      if (t !== (before.box?.value ?? '')) m.edit(t);
-      await P.page.fill('.ui-search input', t);
-      const s = m.s;
-      if (s.kind === 'done' && s.query === m.draft && s.pages.length) m.step(1); else m.search(t, start);
-      await P.page.press('.ui-search input', 'Enter');
-      await settle(P, { hit: pub(m.s).count > 0 });
-      hitCheck = pub(m.s).count > 0;
-    } else if (k < 0.65 && hasBox) {
-      const which = Math.floor(r() * 4);
-      label = ['Enter', 'Shift+Enter', 'next button', 'previous button'][which];
-      const s = m.s;
-      if (which < 2) {
-        if (m.draft.trim() && s.kind !== 'running') {
-          if (s.kind === 'done' && s.query === m.draft && s.pages.length) m.step(which ? -1 : 1); else m.search(m.draft, start);
+  try {
+    for (let e = 0; e < n && problems.length === 0; e++) {
+      const before = await view(P);
+      const start = before.page - 1;
+      const reportsBefore = m.reports.length;
+      const k = r();
+      let label = '', hitCheck = false, focus = null;
+      const hasBox = toolbar === 'all' && m.doc;
+      if (k < 0.25) {
+        const q = pick(VOCAB);
+        label = `search(${JSON.stringify(q.slice(0, 12))}${q.length > 12 ? '…' + q.length : ''})`;
+        const want = m.search(q, start);
+        const { res, a1, sy } = await viaButton('search', q);
+        promises.push({ k: res.promise, want, label });
+        await settle(P, { hit: want > 0 });
+        hitCheck = want > 0;
+        focus = await focusChecks(label, a1, sy);
+      } else if (k < 0.35 && build === 'head') {
+        const d = r() < 0.5 ? 1 : -1;
+        label = d > 0 ? 'searchNext()' : 'searchPrevious()';
+        const want = m.step(d);
+        const { res, a1, sy } = await viaButton(d > 0 ? 'next' : 'previous');
+        if (res.value !== want) problems.push(`${label}: returned ${res.value}, model ${want}`);
+        await settle(P, { hit: want >= 0 });
+        hitCheck = want >= 0;
+        focus = await focusChecks(label, a1, sy);
+      } else if (k < 0.4 && build === 'head') {
+        label = 'clearSearch()';
+        m.clear();
+        const { a1, sy } = await viaButton('clear');
+        await settle(P);
+        focus = await focusChecks(label, a1, sy);
+      } else if (k < 0.45) {
+        const [q1, q2] = [pick(VOCAB.slice(0, 2)), pick(VOCAB)];
+        label = `search(${q1.slice(0, 8)}) then search(${q2.slice(0, 8)}) at once`;
+        m.search(q1, start, true);
+        const want = m.search(q2, start);
+        const { res } = await viaButton('twice', [q1, q2]);
+        promises.push({ k: res.promise, want, label });
+        await settle(P, { hit: want > 0 });
+        hitCheck = want > 0;
+      } else if (k < 0.55 && hasBox) {
+        const t = pick(VOCAB.filter((q) => q.length < 40 && q.trim()));
+        label = `type "${t.trim()}" + Enter`;
+        if (t !== (before.box?.value ?? '')) m.edit(t);
+        await P.page.fill('.ui-search input', t);
+        const s = m.s;
+        if (s.kind === 'done' && s.query === m.draft && s.pages.length) m.step(1); else m.search(t, start);
+        await P.page.press('.ui-search input', 'Enter');
+        await settle(P, { hit: pub(m.s).count > 0 });
+        hitCheck = pub(m.s).count > 0;
+      } else if (k < 0.65 && hasBox) {
+        const which = Math.floor(r() * 4);
+        label = ['Enter', 'Shift+Enter', 'next button', 'previous button'][which];
+        const s = m.s;
+        if (which < 2) {
+          if (m.draft.trim() && s.kind !== 'running') {
+            if (s.kind === 'done' && s.query === m.draft && s.pages.length) m.step(which ? -1 : 1); else m.search(m.draft, start);
+          }
+          await P.page.press('.ui-search input', which ? 'Shift+Enter' : 'Enter');
+        } else {
+          if (pub(m.s).count) m.step(which === 2 ? 1 : -1);
+          await P.page.click(`.ui-search > button:nth-of-type(${which === 2 ? 2 : 1})`, { force: true }).catch(() => {});
         }
-        await P.page.press('.ui-search input', which ? 'Shift+Enter' : 'Enter');
+        await settle(P, { hit: pub(m.s).count > 0 });
+        hitCheck = pub(m.s).count > 0;
+      } else if (k < 0.7 && hasBox) {
+        label = r() < 0.5 ? 'Escape' : 'clear button';
+        if (label === 'Escape' || m.draft) m.clear();
+        if (label === 'Escape') await P.page.press('.ui-search input', 'Escape');
+        else await P.page.click('.ui-search > button:nth-of-type(3)', { force: true }).catch(() => {});
+        await settle(P);
+      } else if (k < 0.8) {
+        const p = 1 + Math.floor(r() * Math.max(1, pageCount(m.doc)));
+        label = `goToPage(${p})`;
+        const { a1, sy } = await viaButton('goTo', p);
+        await settle(P);
+        focus = await focusChecks(label, a1, sy);
+      } else if (k < 0.85) {
+        label = "search('')";
+        m.search('', start);
+        const { res } = await viaButton('search', '');
+        promises.push({ k: res.promise, want: 0, label });
+        await settle(P);
+      } else if (k < 0.9) {
+        const d = pick(['d3', 'd50', 'e3', 'none', 'notpdf']);
+        label = `document ${d}`;
+        const reload = d !== current || d === 'notpdf'; // the same address again is no new document
+        if (reload) m.document(d);
+        const before2 = await P.page.evaluate(() => window.__rec.loads + window.__rec.errors);
+        await P.page.evaluate((d) => window.__open(d), d);
+        if (reload && d !== 'none') await loaded(P, before2 + 1);
+        current = d;
+        await settle(P);
       } else {
-        if (pub(m.s).count) m.step(which === 2 ? 1 : -1);
-        await P.page.click(`.ui-search > button:nth-of-type(${which === 2 ? 2 : 1})`, { force: true }).catch(() => {});
+        label = 'wait';
+        await settle(P);
       }
-      await settle(P, { hit: pub(m.s).count > 0 });
-      hitCheck = pub(m.s).count > 0;
-    } else if (k < 0.7 && hasBox) {
-      label = r() < 0.5 ? 'Escape' : 'clear button';
-      if (label === 'Escape' || m.draft) m.clear();
-      if (label === 'Escape') await P.page.press('.ui-search input', 'Escape');
-      else await P.page.click('.ui-search > button:nth-of-type(3)', { force: true }).catch(() => {});
-      await settle(P);
-    } else if (k < 0.8) {
-      const p = 1 + Math.floor(r() * Math.max(1, pageCount(m.doc)));
-      label = `goToPage(${p})`;
-      const { a1, sy } = await viaButton('goTo', p);
-      await settle(P);
-      focus = await focusChecks(label, a1, sy);
-    } else if (k < 0.85) {
-      label = "search('')";
-      m.search('', start);
-      const { res } = await viaButton('search', '');
-      promises.push({ k: res.promise, want: 0, label });
-      await settle(P);
-    } else if (k < 0.9) {
-      const d = pick(['d3', 'd50', 'e3', 'none', 'notpdf']);
-      label = `document ${d}`;
-      const reload = d !== current || d === 'notpdf'; // the same address again is no new document
-      if (reload) m.document(d);
-      const before2 = await P.page.evaluate(() => window.__rec.loads + window.__rec.errors);
-      await P.page.evaluate((d) => window.__open(d), d);
-      if (reload && d !== 'none') await loaded(P, before2 + 1);
-      current = d;
-      await settle(P);
-    } else {
-      label = 'wait';
-      await settle(P);
+      labels.push(label);
+      const now = await view(P);
+      if (focus) problems.push(...focus);
+      problems.push(...checkView(P, m, before, now, hitCheck, `event ${e + 1} (${label})`));
+      const w = await checkWrites(P, writesSeen, status, `event ${e + 1} (${label})`);
+      problems.push(...w.bad);
+      const newStatus = now.regions[0] ?? '';
+      // the statuses the model passed through in this event: each change may be written once (a quick search may be
+      // shown only at its end), never more often; a changed status at least once
+      let changes = 0, sPrev = status;
+      for (const st of m.reports.slice(reportsBefore)) { const t = statusOf(st.searching ? { kind: 'running' } : st.query ? { kind: 'done', pages: Array(st.count), index: st.index } : { kind: 'idle' }); if (t !== sPrev) { changes++; sPrev = t; } }
+      if (m.doc && w.count > changes) problems.push(`event ${e + 1} (${label}): announce: ${w.count} writes for ${changes} status change(s)`);
+      if (m.doc && newStatus !== status && w.count === 0) problems.push(`event ${e + 1} (${label}): announce: status changed to "${newStatus}" without a write`);
+      writesSeen += w.count;
+      status = newStatus;
     }
-    labels.push(label);
-    const now = await view(P);
-    if (focus) problems.push(...focus);
-    problems.push(...checkView(P, m, before, now, hitCheck, `event ${e + 1} (${label})`));
-    const w = await checkWrites(P, writesSeen, status, `event ${e + 1} (${label})`);
-    problems.push(...w.bad);
-    const newStatus = now.regions[0] ?? '';
-    // the statuses the model passed through in this event: each change may be written once (a quick search may be
-    // shown only at its end), never more often; a changed status at least once
-    let changes = 0, sPrev = status;
-    for (const st of m.reports.slice(reportsBefore)) { const t = statusOf(st.searching ? { kind: 'running' } : st.query ? { kind: 'done', pages: Array(st.count), index: st.index } : { kind: 'idle' }); if (t !== sPrev) { changes++; sPrev = t; } }
-    if (m.doc && w.count > changes) problems.push(`event ${e + 1} (${label}): announce: ${w.count} writes for ${changes} status change(s)`);
-    if (m.doc && newStatus !== status && w.count === 0) problems.push(`event ${e + 1} (${label}): announce: status changed to "${newStatus}" without a write`);
-    writesSeen += w.count;
-    status = newStatus;
+  } catch (e) {
+    problems.push(`event ${labels.length + 1} (after ${labels[labels.length - 1] ?? 'opening'}): ${String(e).split('\n')[0]}`);
   }
   if (!problems.length && P.build === 'head') {
     const reports = await P.page.evaluate(() => window.__rec.search);
@@ -551,7 +555,7 @@ const verdict = (name, ok, text) => { report.verdicts[name] = { ok, text }; if (
 const failures = [];
 const big = Math.round(SEQUENCES / 10);
 for (let i = 0; i < SEQUENCES; i++) {
-  const f = await sequence(target, SEED + i, i >= SEQUENCES - big);
+  const f = await sequence(target, SEED + i, i >= SEQUENCES - big).catch((e) => [`seed ${SEED + i}: ${String(e).split('\n')[0]}`]);
   if (f.length) { failures.push(f); log(f.join('\n    ')); }
   if (failures.length >= 5) break;
 }
