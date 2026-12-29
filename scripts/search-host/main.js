@@ -6,7 +6,8 @@
 // region's text after each mutation). A host button outside the viewer runs window.__action when clicked, so that a
 // ref call can be made from a button that has focus.
 // URL parameters:  file  a document under docs/ (without .pdf), "none" or "notpdf"     toolbar  all | nobox | off
-import { createElement as h } from 'react';
+//                  strict  1 to mount the viewer inside React's StrictMode
+import { createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PdfViewer } from '@inkvero/pdf-viewer';
 import '@inkvero/pdf-viewer/style.css';
@@ -35,7 +36,8 @@ document.getElementById('host-button').addEventListener('click', () => { window.
 
 const fileOf = (name) => (name === 'none' || !name ? null : name === 'notpdf' ? new TextEncoder().encode('not a PDF\n'.repeat(10)) : `docs/${name}.pdf`);
 const root = createRoot(document.getElementById('root'));
-const render = (name) => root.render(h(PdfViewer, {
+const wrap = (el) => (q.get('strict') === '1' ? h(StrictMode, null, el) : el);
+const render = (name) => root.render(wrap(h(PdfViewer, {
   ref: (v) => { window.__viewer = v; },
   file: fileOf(name),
   assets: 'inkvero/',
@@ -45,6 +47,6 @@ const render = (name) => root.render(h(PdfViewer, {
   onError: () => { rec.errors++; },
   onSearchChange: (s) => rec.search.push(s),
   onZoomChange: (zoom, scale) => rec.zoom.push([zoom, scale]),
-}));
+})));
 window.__open = (name) => render(name);
 render(q.get('file'));

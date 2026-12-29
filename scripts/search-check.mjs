@@ -33,6 +33,8 @@
 //             scroll position and current page, toolbar on and off, from page 1 and from a middle page.
 //   keys      Ctrl/Cmd+F with the search box: prevented, the box focused; without the box: not prevented, it reaches
 //             a listener of the host page.
+//   reopen    A file cleared and then given again opens again (onDocumentLoad, no page error, the viewer still
+//             mounted), another file after clearing opens, with and without React's StrictMode; runs on --target too.
 //   zoom      getZoom() equals the last onZoomChange call; each change of mode or scale is reported once, none
 //             without a change; the scale is the percentage shown and the pages' drawn size.
 import { build } from 'vite';
@@ -116,12 +118,12 @@ function startServer(sites) {
 
 // ---- the page -----------------------------------------------------------------------------------------------------
 let browser, port;
-async function open(build, file, toolbar) {
+async function open(build, file, toolbar, extra = '') {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  await page.goto(`http://127.0.0.1:${port}/${build}/index.html?file=${file}&toolbar=${toolbar}`, { waitUntil: 'load' });
+  await page.goto(`http://127.0.0.1:${port}/${build}/index.html?file=${file}&toolbar=${toolbar}${extra}`, { waitUntil: 'load' });
   const P = { context, page, errors, build, file, toolbar };
   if (file !== 'none') await loaded(P, 1);
   return P;
@@ -434,6 +436,28 @@ async function zoomedHit(build) {
   return bad;
 }
 
+// ---- a file cleared and given again ------------------------------------------------------------------------------
+async function reopen(build) {
+  const bad = [];
+  for (const strict of [false, true]) {
+    for (const [again, pages] of [['d3', 3], ['d50', 50]]) {
+      const name = `d3, none, ${again}${strict ? ' (StrictMode)' : ''}`;
+      const P = await open(build, 'd3', 'all', strict ? '&strict=1' : '');
+      await P.page.evaluate(() => window.__open('none'));
+      await P.page.waitForTimeout(300);
+      await P.page.evaluate((d) => window.__open(d), again);
+      const ok = await loaded(P, 2).then(() => true, () => false);
+      await P.page.waitForTimeout(300);
+      const r = await P.page.evaluate(() => ({ loads: window.__rec.loads, errors: window.__rec.errors, mounted: !!document.querySelector('.inkvero-viewer') && !!window.__viewer, count: window.__viewer?.getPageCount?.() }));
+      if (!ok || r.loads !== 2 || r.errors || !r.mounted || r.count !== pages || P.errors.length) {
+        bad.push(`${name}: ${ok ? '' : 'no load within 30 s, '}loads ${r.loads}, errors ${r.errors}, mounted ${r.mounted}, pages ${r.count}${P.errors.length ? `, page errors: ${P.errors.slice(0, 2).join('; ')}` : ''}`);
+      }
+      await P.context.close();
+    }
+  }
+  return bad;
+}
+
 // ---- Ctrl/Cmd+F ---------------------------------------------------------------------------------------------------
 async function keys(build) {
   const bad = [];
@@ -558,6 +582,10 @@ for (let i = 0; i < SEQUENCES; i++) {
   const f = await sequence(target, SEED + i, i >= SEQUENCES - big).catch((e) => [`seed ${SEED + i}: ${String(e).split('\n')[0]}`]);
   if (f.length) { failures.push(f); log(f.join('\n    ')); }
   if (failures.length >= 5) break;
+}
+{
+  const r = await reopen(target);
+  verdict('reopen', r.length === 0, r.length ? r.join('; ') : 'a file cleared and given again opens again, another file after clearing opens (with and without StrictMode)');
 }
 verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
 if (target === 'head') {
