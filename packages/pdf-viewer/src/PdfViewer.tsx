@@ -68,6 +68,10 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const [loaded, setLoaded] = useState<{ file: PdfViewerProps['file']; fileName?: string; resolved: typeof resolved; webAssembly: boolean; status: Status } | null>(null);
   const [ask, setAsk] = useState<{ name: string; wrong: boolean; answer: (pw: string | null) => void } | null>(null);
   const [zoom, setZoomState] = useState(1);
+  // the zoom of the last render, for a scroll made later (a search that ends after a zoom change); only read by
+  // scrolls, never by rendering
+  const zoomNow = useRef(zoom);
+  zoomNow.current = zoom; // eslint-disable-line react/refs
   const [current, setCurrent] = useState(0);
   const [near, setNear] = useState<[number, number]>([0, 2]);
   const [sideOpen, setSideOpen] = useState(sidebar !== false);
@@ -269,10 +273,10 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const i = Math.min(doc.sizes.length - 1, Math.max(0, index));
     const el = scroller.current, p = pagesEl.current?.children[i] as HTMLElement | undefined;
     if (!el || !p) return;
-    el.scrollTop = p.offsetTop + (top != null ? top * zoom - 8 : -8);
+    el.scrollTop = p.offsetTop + (top != null ? top * zoomNow.current - 8 : -8);
     track();
     if (box) setFlash({ page: i, box });
-  }, [doc, zoom, track]);
+  }, [doc, track]);
 
   useEffect(() => {
     if (!flash) return;
@@ -314,10 +318,10 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const el = scroller.current, p = pagesEl.current?.children[h.page] as HTMLElement | undefined;
     if (!el || !p) return;
     const xs = h.boxes.flatMap((b) => [b.x, b.x + b.w]), x0 = Math.min(...xs);
-    const left = p.getBoundingClientRect().left - el.getBoundingClientRect().left - el.clientLeft + el.scrollLeft + x0 * zoom;
-    const right = left + (Math.max(...xs) - x0) * zoom;
+    const left = p.getBoundingClientRect().left - el.getBoundingClientRect().left - el.clientLeft + el.scrollLeft + x0 * zoomNow.current;
+    const right = left + (Math.max(...xs) - x0) * zoomNow.current;
     if (left < el.scrollLeft || right > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, left - 8);
-  }, [goTo, zoom]);
+  }, [goTo]);
 
   const runSearch = useCallback(async (query: string): Promise<number> => {
     const id = ++searchRun.current;
