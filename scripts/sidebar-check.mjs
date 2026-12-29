@@ -31,6 +31,8 @@
 //             equals the last onZoomChange call, a factor change is called once and no call comes without a change;
 //             after a sidebar change during a search, the current hit is inside the scroll area once the search ends
 //             (also as fixed cases on 50 and 500 pages, the sidebar opened, closed or switched 30 ms after the search).
+//   focus     Fixed cases: the focus on a thumbnail, in the comments' filter or on a tab, then a close or a view change
+//             through the handle or the prop: the focus goes to the pages or the new tab; the host page does not scroll.
 //   compare   A host that uses none of the new members sees the released build's sidebar, button, tab, title, zoom,
 //             scroll position, current page, focus and thumbnail list scroll, for every `sidebar` value and three
 //             toolbars, through a fixed walk; also with sidebarState and onSidebarChange given as undefined.
@@ -517,6 +519,37 @@ async function sidebarDuringSearch() {
   return bad;
 }
 
+/** Fixed cases, the viewer's lower half below the window: the focus inside the sidebar (on a thumbnail, or in the
+ *  comments' filter), then the part removed by a close or a view change, through the handle or the controlled prop:
+ *  the focus goes to the pages or to the new tab, never to body, and the host page does not scroll. */
+async function focusMoves() {
+  const bad = [];
+  const cases = [
+    ['thumbnails', '.ui-thumb-body', false, 'ref', false, 'scroller'],
+    ['thumbnails', '.ui-thumb-body', false, 'ref', 'bookmarks', 'tab:1'],
+    ['comments', '.ui-comments-bar input', false, 'ref', false, 'scroller'],
+    ['comments', '.ui-comments-bar input', false, 'ref', 'thumbnails', 'tab:0'],
+    ['thumbnails', '.ui-thumb-body', true, 'prop', { open: false, view: 'thumbnails' }, 'scroller'],
+    ['comments', '.ui-comments-bar input', true, 'prop', { open: true, view: 'bookmarks' }, 'tab:1'],
+    ['bookmarks', '[role="tab"]', true, 'prop', { open: false, view: 'bookmarks' }, 'scroller'],
+  ];
+  for (const [view0, sel, held0, how, to, want] of cases) {
+    const where = `focus in ${sel} on ${view0}, ${how === 'ref' ? `setSidebar(${JSON.stringify(to)})` : `sidebarState ${JSON.stringify(to)}`}`;
+    const P = await open('head', `file=d50&toolbar=all&below=1${held0 ? `&state=${encodeURIComponent(JSON.stringify({ open: true, view: view0 }))}` : `&sidebar=${view0}`}`);
+    await settle(P, 500);
+    await P.page.waitForSelector(`.ui-sidebar ${sel}`, { timeout: 10000 }).catch(() => {});
+    const focused = await P.page.evaluate((sel) => { const e = document.querySelector(`.ui-sidebar ${sel}`); e?.focus({ preventScroll: true }); return !!e && document.activeElement === e; }, sel);
+    await P.page.evaluate(([how, to]) => new Promise((res) => setTimeout(() => { if (how === 'ref') window.__viewer.setSidebar(to); else window.__setSidebarState(to); res(); }, 0)), [how, to]);
+    await settle(P, 500);
+    const now = await view(P);
+    if (!focused) bad.push(`${where}: could not put the focus there`);
+    if (now.focus !== want) bad.push(`${where}: focus on ${now.focus}, expected ${want}`);
+    if (now.scrollX !== 0 || now.scrollY !== 0) bad.push(`${where}: the host page scrolled to ${now.scrollX}, ${now.scrollY}`);
+    await P.context.close();
+  }
+  return { bad, cases: cases.length };
+}
+
 /** A host file written for the released types compiles against the released and this build's types. */
 function hostTypes(baseDistDir) {
   const dir = path.join(work, 'types');
@@ -572,6 +605,10 @@ for (let i = 0; i < SEQUENCES; i++) {
 log(`exercised: ${JSON.stringify(stats)}`);
 report.stats = stats;
 verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${Math.floor(SEQUENCES / 2)} with the host holding the state): state, calls, button, tabs and pane as the model; focus kept or moved as named; the host page never scrolled; zoom reported once per change; the hit in view after a sidebar change during a search`);
+{
+  const f = await focusMoves();
+  verdict('focus', f.bad.length === 0, f.bad.length ? f.bad.join('; ') : `${f.cases} cases: a part with the focus removed by a close or a view change, through the handle and the prop, gives the focus to the pages or the new tab; the host page does not scroll`);
+}
 {
   const d = await sidebarDuringSearch();
   verdict('sidebar during search', d.length === 0, d.length ? d.join('; ') : "search('zigzag') on 50 and 500 pages, the sidebar opened, closed or switched 30 ms later: the hit is in view once the search ends, the zoom reported once");
