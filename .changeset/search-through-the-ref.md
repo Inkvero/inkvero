@@ -14,4 +14,5 @@ Behaviour changes:
 - A search stopped by a document change resolves `0` instead of rejecting, and `searching` no longer stays on.
 - Queries longer than 1,000 characters find nothing.
 - The match is also scrolled into view horizontally.
+- A hit found after the zoom changed during the search is now scrolled into view at the new zoom.
 - `PdfViewerHandle` and `PdfViewerProps` gain members: a host that implements `PdfViewerHandle` itself (a mock, for example) gets type errors for the new methods.

@@ -58,8 +58,9 @@ export interface PdfViewerProps {
   /** A failure: loading, printing, a page that could not be drawn, or the password prompt cancelled. The error's
    *  `code` says which; its `message` is the text the labels give for it. */
   onError?: (error: ViewerError) => void;
-  /** The search state changed, from the built-in search box or the ref: called once per change, in order, after the
-   *  change is shown. */
+  /** The search state changed, from the built-in search box or the ref: called once per change, in order. Every
+   *  state is reported, also one the screen does not show: a search that finishes within one render may be shown by its
+   *  result only, while this still reports the running state first. */
   onSearchChange?: (state: SearchState) => void;
   /** The zoom changed (the mode, or the factor pages are drawn at), from any source: called once per change, after
    *  the change is shown. */

@@ -1,5 +1,6 @@
 ---
 "@inkvero/pdf-viewer": minor
+"@inkvero/pdf-editor": minor
 ---
 
 Add a `labels` prop: every text the viewer shows or speaks (visible text, tooltips, placeholders, accessible names, announcements, the loading, empty, status and error texts) can now be given by the host, for example in another language. Texts with a number or a name are functions with named arguments. A missing or unusable label shows the English default, so without the prop the viewer shows and announces exactly what it did before. The type `ViewerLabels` (every key) and the English `defaultViewerLabels` are exported. The editor's texts stay English only for now.

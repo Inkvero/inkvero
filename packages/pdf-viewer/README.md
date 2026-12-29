@@ -110,10 +110,14 @@ and drives the search through the handle:
   it and report nothing; without matches, or while a search runs, they return -1.
 - While a search runs, `searching` is `true` and `count` is 0. A search that is replaced, cleared or stopped by a new
   document resolves 0; the state always describes the current one.
-- `onSearchChange` is called once per change of the state, in order, after the change is shown, including
-  "searching" and "no matches". Nothing moves the focus or scrolls your page: only the viewer's own scroll area moves.
+- `onSearchChange` is called once per change of the state, in order, including "searching" and "no matches". It
+  reports every state, even one the screen does not show: a search that finishes within one render may be shown
+  by its result only, while `onSearchChange` still reports the running state first. Nothing moves the focus or
+  scrolls your page: only the viewer's own scroll area moves.
 - Without the built-in box the viewer still announces the status to screen readers, in a visually hidden live
-  region with the labels' texts (`searching`, `searchStatus`, `noMatches`). Do not announce the same status yourself.
+  region with the labels' texts (`searching`, `searchStatus`, `noMatches`). The region writes a status only when its
+  text changes, so a result equal to the status already shown is not announced again. Do not announce the same status
+  yourself.
 
 <!-- example: packages/pdf-viewer/test/examples/own-search.tsx -->
 ```tsx
