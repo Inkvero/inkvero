@@ -15,7 +15,15 @@ import './host.css';
 
 const q = new URLSearchParams(location.search);
 const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false };
-const rec = (window.__rec = { search: [], zoom: [], writes: [], loads: 0, errors: 0 });
+const rec = (window.__rec = { search: [], zoom: [], writes: [], reads: [], loads: 0, errors: 0 });
+
+// the times at which page text is asked from the pdf.js worker (a search that waits for one cannot finish within one
+// render, so its "Searching…" must be written)
+const post = Worker.prototype.postMessage;
+Worker.prototype.postMessage = function postMessage(message, ...rest) {
+  if (message?.action === 'GetTextContent') rec.reads.push(performance.now());
+  return post.call(this, message, ...rest);
+};
 window.__viewer = null;
 
 // live-region writes: one entry per mutation that leaves a region's text different from before
@@ -27,7 +35,7 @@ new MutationObserver((ms) => {
     if (!region) continue;
     const text = region.textContent;
     if (last.get(region) === text && m.type !== 'characterData') continue;
-    rec.writes.push({ cls: String(region.className), text, same: last.get(region) === text });
+    rec.writes.push({ cls: String(region.className), text, same: last.get(region) === text, t: performance.now() });
     last.set(region, text);
   }
 }).observe(document.getElementById('root'), { subtree: true, childList: true, characterData: true });

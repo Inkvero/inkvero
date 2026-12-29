@@ -24,8 +24,16 @@
 //             the counts search() resolves with and every onSearchChange call equal a reference model of the search.
 //   view      After a step or a finished search with hits, the current highlight lies wholly inside the scroll
 //             area's visible part (at fit-width, and at zoom 4 with the hit near the right edge of a page).
-//   announce  One search live region; a status that changes is written exactly once, an unchanged one never; every
-//             status is one of the labels' texts (searching, "n of m" counted from 1, no matches).
+//   announce  One search live region; a status that changes is written at most once, an unchanged one never; every
+//             status is one of the labels' texts (searching, "n of m" counted from 1, no matches). The result of a
+//             finished search is written exactly once. Allowed: a search that finishes within one render is
+//             announced by its result only, without "Searching…"; the harness takes "within one render" as "no page
+//             text was asked from the pdf.js worker between the call and the result", and fails a missing
+//             "Searching…" otherwise. In that quick case a result equal to the status already shown changes nothing
+//             and is not written again. onSearchChange reports the running state (searching: true) before the done
+//             state in every case, the quick one included.
+//   zoom during search  A zoom change (setZoom) while a search runs: the found hit is in view at the new zoom
+//             (in the sequences, and as a fixed case: search('zigzag') on 50 and 500 pages, setZoom(4) 30 ms later).
 //   box       The box's status is the state's, its previous/next buttons are enabled exactly when there are matches,
 //             it shows the query, and the current highlight is on the current hit's page.
 //   focus     A host button that calls the ref keeps the focus (at once and 500 ms later); the page does not scroll.
@@ -241,7 +249,7 @@ async function checkWrites(P, from, prevStatus, label) {
     if (w.text === prev) bad.push(`announce: "${w.text}" written again`);
     prev = w.text;
   }
-  return { bad: bad.map((b) => `${label}: ${b}`), last: prev, count: writes.length };
+  return { bad: bad.map((b) => `${label}: ${b}`), last: prev, count: writes.length, writes };
 }
 
 // ---- sequences ----------------------------------------------------------------------------------------------------
@@ -259,6 +267,7 @@ async function sequence(build, seed, big) {
   const promises = [];
   let status = '';
   let writesSeen = await P.page.evaluate(() => window.__rec.writes.length);
+  let searchSeen = await P.page.evaluate(() => window.__rec.search.length);
   status = (await view(P)).regions[0] ?? '';
   // through the host button, so that it has focus (the action is a closure made here; the page allows no eval)
   const viaButton = async (name, arg) => {
@@ -298,6 +307,7 @@ async function sequence(build, seed, big) {
       const before = await view(P);
       const start = before.page - 1;
       const reportsBefore = m.reports.length;
+      const t0 = await P.page.evaluate(() => performance.now());
       const k = r();
       let label = '', hitCheck = false, focus = null;
       const hasBox = toolbar === 'all' && m.doc;
@@ -387,6 +397,16 @@ async function sequence(build, seed, big) {
         if (reload && d !== 'none') await loaded(P, before2 + 1);
         current = d;
         await settle(P);
+      } else if (k >= 0.95 && m.doc && build === 'head') {
+        const q = pick(VOCAB.filter((x) => x.trim() && x.length <= 1000));
+        const z = pick([4, 4, 2, 0.5, 'fit-page', 'fit-width']);
+        const delay = pick([0, 30, 30, 120]);
+        label = `search(${JSON.stringify(q.slice(0, 12))}) and setZoom(${JSON.stringify(z)}) ${delay} ms later`;
+        const want = m.search(q, start);
+        const res = await zoomDuring(P, q, z, delay);
+        promises.push({ k: res.k, want, label });
+        await settle(P, { hit: want > 0 });
+        hitCheck = want > 0 && res.running; // a zoom after the search ended keeps the place, not the hit
       } else {
         label = 'wait';
         await settle(P);
@@ -398,12 +418,38 @@ async function sequence(build, seed, big) {
       const w = await checkWrites(P, writesSeen, status, `event ${e + 1} (${label})`);
       problems.push(...w.bad);
       const newStatus = now.regions[0] ?? '';
-      // the statuses the model passed through in this event: each change may be written once (a quick search may be
-      // shown only at its end), never more often; a changed status at least once
+      const ev = `event ${e + 1} (${label})`;
+      // The statuses the model passed through in this event: each change is written at most once, never more often,
+      // and a changed status at least once. Fewer writes than changes are allowed in one case only (below): a search
+      // that finished within one render may skip "Searching…".
+      const mr = m.reports.slice(reportsBefore);
+      const textOf = (st) => statusOf(st.searching ? { kind: 'running' } : st.query ? { kind: 'done', pages: Array(st.count), index: st.index } : { kind: 'idle' });
       let changes = 0, sPrev = status;
-      for (const st of m.reports.slice(reportsBefore)) { const t = statusOf(st.searching ? { kind: 'running' } : st.query ? { kind: 'done', pages: Array(st.count), index: st.index } : { kind: 'idle' }); if (t !== sPrev) { changes++; sPrev = t; } }
-      if (m.doc && w.count > changes) problems.push(`event ${e + 1} (${label}): announce: ${w.count} writes for ${changes} status change(s)`);
-      if (m.doc && newStatus !== status && w.count === 0) problems.push(`event ${e + 1} (${label}): announce: status changed to "${newStatus}" without a write`);
+      for (const st of mr) { const t = textOf(st); if (t !== sPrev) { changes++; sPrev = t; } }
+      if (m.doc && w.count > changes) problems.push(`${ev}: announce: ${w.count} writes for ${changes} status change(s)`);
+      if (m.doc && newStatus !== status && w.count === 0) problems.push(`${ev}: announce: status changed to "${newStatus}" without a write`);
+      // a finished search (running, then done): its result written exactly once; "Searching…" missing only if no page
+      // text was asked from the worker before the result was written
+      const fin = mr.findLastIndex((st, j) => !st.searching && j > 0 && mr[j - 1].searching);
+      if (m.doc && fin > 0) {
+        const result = textOf(mr[fin]);
+        const writes = w.writes.filter((x) => x.text === result);
+        const searchingShown = w.writes.some((x) => x.text === L.searching);
+        // the one case without a write: a quick search whose result is the text already shown (nothing changes)
+        const want = !searchingShown && result === status ? 0 : 1;
+        if (writes.length !== want) problems.push(`${ev}: announce: the result "${result}" written ${writes.length} time(s), not ${want ? 'once' : 'zero times (unchanged after a quick search)'}`);
+        else if (want && !w.writes.some((x) => x.text === L.searching && x.t <= writes[0].t)) {
+          const reads = await P.page.evaluate(([a, b]) => window.__rec.reads.filter((t) => t >= a && t <= b).length, [t0, writes[0].t]);
+          if (reads) problems.push(`${ev}: announce: "Searching…" not written, though the search asked the worker for ${reads} page text(s) before its result`);
+        }
+      }
+      // onSearchChange: this event's calls are the model's, so the running state comes before the done state
+      if (P.build === 'head') {
+        const got = await P.page.evaluate((from) => window.__rec.search.slice(from), searchSeen);
+        if (fin > 0 && !got.some((st) => st.searching)) problems.push(`${ev}: model: onSearchChange gave no running state before the done state (${JSON.stringify(got)})`);
+        else if (JSON.stringify(got) !== JSON.stringify(mr)) problems.push(`${ev}: model: onSearchChange calls ${JSON.stringify(got)}, model ${JSON.stringify(mr)}`);
+        searchSeen += got.length;
+      }
       writesSeen += w.count;
       status = newStatus;
     }
@@ -433,6 +479,33 @@ async function zoomedHit(build) {
   m.search('zephyr', 0);
   const bad = checkView(P, m, now, now, true, 'zoom 4, a hit at the right edge');
   await P.context.close();
+  return bad;
+}
+
+// ---- a zoom change while a search runs ----------------------------------------------------------------------------
+/** search(q), then setZoom(z) `delay` ms later; whether the search was still running when the zoom changed. */
+const zoomDuring = (P, q, z, delay) => P.page.evaluate(([q, z, delay]) => new Promise((resolve) => {
+  const v = window.__viewer;
+  window.__pending = window.__pending ?? [];
+  const k = window.__pending.length;
+  window.__pending.push('pending');
+  v.search(q).then((x) => { window.__pending[k] = x; }, () => { window.__pending[k] = 'rejected'; });
+  setTimeout(() => { const running = v.getSearchState().searching; v.setZoom(z); resolve({ k, running }); }, delay);
+}), [q, z, delay]);
+async function zoomDuringSearch(build) {
+  const bad = [];
+  for (const doc of ['d50', 'd500']) {
+    const P = await open(build, doc, 'all');
+    const before = await view(P);
+    const m = new Model(doc);
+    const want = m.search('zigzag', before.page - 1);
+    const res = await zoomDuring(P, 'zigzag', 4, 30);
+    await settle(P, { hit: want > 0 });
+    const now = await view(P);
+    if (!res.running) bad.push(`${doc}: the search had ended before the zoom changed (the case is not tested)`);
+    bad.push(...checkView(P, m, before, now, true, `${doc}, search('zigzag') then setZoom(4) 30 ms later`));
+    await P.context.close();
+  }
   return bad;
 }
 
@@ -593,6 +666,8 @@ if (target === 'head') {
   verdict('view at zoom 4', z4.length === 0, z4.length ? z4.join('; ') : 'a hit near the right edge of a page is brought into view');
   const k = await keys('head');
   verdict('keys', k.length === 0, k.length ? k.join('; ') : 'Ctrl+F prevented with the box (box focused), not prevented without it (toolbar list without "search", and no toolbar)');
+  const zd = await zoomDuringSearch('head');
+  verdict('zoom during search', zd.length === 0, zd.length ? zd.join('; ') : "search('zigzag') on 50 and 500 pages, setZoom(4) 30 ms later: the hit is in view at the new zoom");
   const z = await zoomSequence();
   verdict('zoom', z.length === 0, z.length ? z.join('; ') : 'getZoom equals the last onZoomChange; one call per change, none without; scale is the percentage and the drawn size');
   if (compare) {
