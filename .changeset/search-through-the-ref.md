@@ -14,5 +14,7 @@ Behaviour changes:
 - A search stopped by a document change resolves `0` instead of rejecting, and `searching` no longer stays on.
 - Queries longer than 1,000 characters find nothing.
 - The match is also scrolled into view horizontally.
-- A hit found after the zoom changed during the search is now scrolled into view at the new zoom.
+- A hit is scrolled into view at the zoom that is on screen when the scroll is made.
 - `PdfViewerHandle` and `PdfViewerProps` gain members: a host that implements `PdfViewerHandle` itself (a mock, for example) gets type errors for the new methods.
+
+Known limit: when `setZoom` is called and a hit is scrolled to before that zoom is drawn (`search(query)` and `setZoom(zoom)` in one task on pages that were already read, or `setZoom(zoom)` and `searchNext()` or `searchPrevious()` in the same task or the next one), the view returns to the earlier reading place and the hit can be out of view. Calling the step after the zoom is shown (after `onZoomChange`) avoids it.
