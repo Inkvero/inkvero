@@ -78,6 +78,12 @@ jobs:
         if: steps.viewer.outputs.release == 'true' || steps.editor.outputs.release == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils libjpeg-turbo-progs unzip
 
+      # Same as ci.yml: the labels test compares with the sources of the released
+      # 0.3.0, and this shallow checkout has no tags.
+      - name: Fetch the release tag
+        if: steps.viewer.outputs.release == 'true' || steps.editor.outputs.release == 'true'
+        run: git fetch --depth 1 origin tag v0.3.0
+
       - name: Verify (typecheck, lint, test, build, bundle check)
         if: steps.viewer.outputs.release == 'true' || steps.editor.outputs.release == 'true'
         run: |
