@@ -68,10 +68,9 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const [loaded, setLoaded] = useState<{ file: PdfViewerProps['file']; fileName?: string; resolved: typeof resolved; webAssembly: boolean; status: Status } | null>(null);
   const [ask, setAsk] = useState<{ name: string; wrong: boolean; answer: (pw: string | null) => void } | null>(null);
   const [zoom, setZoomState] = useState(1);
-  // the zoom of the last render, for a scroll made later (a search that ends after a zoom change); only read by
-  // scrolls, never by rendering
+  // the zoom on screen, for a scroll made later (a search that ends after a zoom change)
   const zoomNow = useRef(zoom);
-  zoomNow.current = zoom; // eslint-disable-line react/refs
+  useLayoutEffect(() => { zoomNow.current = zoom; });
   const [current, setCurrent] = useState(0);
   const [near, setNear] = useState<[number, number]>([0, 2]);
   const [sideOpen, setSideOpen] = useState(sidebar !== false);
