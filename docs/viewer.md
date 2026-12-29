@@ -74,6 +74,8 @@ English default. Without the prop the viewer shows and announces exactly what it
   text is set in bold (nothing is bold when your text does not contain the name).
 - A new `labels` object shows on the next render everywhere, the open password prompt and the sidebar included. An
   error already given to `onError` keeps its text.
+- Keep your `labels` object stable (a constant, or `useMemo`): a new object on each render is resolved again on each
+  render. Pass a new object when you want the texts to change.
 - What the viewer does not translate: the document's own content (page text, bookmark titles, comment authors and
   texts, link addresses, the file name), what the browser draws itself (the print dialog, the download prompt, the
   clear button of the comments' search field), and a network failure's reason, which is the browser's own text
