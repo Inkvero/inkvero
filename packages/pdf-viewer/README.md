@@ -118,10 +118,6 @@ and drives the search through the handle:
   region with the labels' texts (`searching`, `searchStatus`, `noMatches`). The region writes a status only when its
   text changes, so a result equal to the status already shown is not announced again. Do not announce the same status
   yourself.
-- Known limit: when `setZoom` is called and a hit is scrolled to before that zoom is drawn (`search(query)` and
-  `setZoom(zoom)` in one task on pages that were already read, or `setZoom(zoom)` and `searchNext()` or
-  `searchPrevious()` in the same task or the next one), the view returns to the earlier reading place and the hit can
-  be out of view. Calling the step after the zoom is shown (after `onZoomChange`) avoids it.
 
 <!-- example: packages/pdf-viewer/test/examples/own-search.tsx -->
 ```tsx
