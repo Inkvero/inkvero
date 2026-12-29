@@ -15,13 +15,13 @@ import './host.css';
 
 const q = new URLSearchParams(location.search);
 const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false };
-const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], loads: 0, errors: 0 });
+const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0 });
 
-// the times at which page text is asked from the pdf.js worker (a search that waits for one cannot finish within one
-// render, so its "Searching…" must be written)
+// every page text asked from the pdf.js worker, with its time and page (a search that has to read a page not read
+// before cannot finish within one render, so its "Searching…" must be written), and the times a new document is given
 const post = Worker.prototype.postMessage;
 Worker.prototype.postMessage = function postMessage(message, ...rest) {
-  if (message?.action === 'GetTextContent') rec.reads.push(performance.now());
+  if (message?.action === 'GetTextContent') rec.reads.push({ t: performance.now(), page: message.data?.pageIndex });
   return post.call(this, message, ...rest);
 };
 window.__viewer = null;
@@ -56,5 +56,10 @@ const render = (name) => root.render(wrap(h(PdfViewer, {
   onSearchChange: (s) => { rec.search.push(s); rec.searchT.push(performance.now()); },
   onZoomChange: (zoom, scale) => rec.zoom.push([zoom, scale]),
 })));
-window.__open = (name) => render(name);
-render(q.get('file'));
+let current = q.get('file');
+window.__open = (name) => {
+  if (name !== current || name === 'notpdf') rec.opens.push(performance.now()); // the same address again is no new document
+  current = name;
+  render(name);
+};
+render(current);

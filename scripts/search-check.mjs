@@ -30,12 +30,13 @@
 //             unchanged status (the result of a finished search included) is not written again; the event's last
 //             status is written once when it differs from the one shown. Allowed: a search that finishes within one
 //             render is announced by its result only, without "Searching…"; the harness takes "within one render" as
-//             "no page text was asked from the pdf.js worker between the call and the result's write (its
-//             onSearchChange call when an unchanged result is not written)", and fails a missing
-//             "Searching…" otherwise. Also allowed: an intermediate status other than "Searching…" may be skipped (for
-//             example the empty status after typing, before Enter, in one "type + Enter" event). onSearchChange
-//             reports the running state (searching: true) before the done state in every case, the quick one
-//             included.
+//             "no page text that was not read before in this document was asked from the pdf.js worker between the
+//             call and the result's write (its onSearchChange call when an unchanged result is not written)". A
+//             search replaced before any render showed it owes no "Searching…" (the replacing call came before the
+//             first render after the replaced one). Any other missing "Searching…" fails. Also allowed: an
+//             intermediate status other than "Searching…" may be skipped (for example the empty status after typing,
+//             before Enter, in one "type + Enter" event). onSearchChange reports the running state (searching: true)
+//             before the done state in every case, the quick one included.
 //   zoom during search  A zoom change (setZoom) while a search runs: the found hit is in view at the new zoom
 //             (in the sequences, and as a fixed case: search('zigzag') on 50 and 500 pages, setZoom(4) 30 ms later).
 //   box       The box's status is the state's, its previous/next buttons are enabled exactly when there are matches,
@@ -285,11 +286,20 @@ async function sequence(build, seed, big) {
           promise.then((x) => { window.__pending[k] = x; }, () => { window.__pending[k] = 'rejected'; });
           return k;
         };
-        const first = name === 'twice' ? keep(v.search(arg[0])) : undefined; // the superseded search must resolve 0
+        // twice: did a render come between the two calls? (a DOM change in the viewer, or an onSearchChange call)
+        let first, between;
+        if (name === 'twice') {
+          const mo = new MutationObserver(() => {});
+          mo.observe(document.getElementById('root'), { subtree: true, childList: true, characterData: true, attributes: true });
+          const n0 = window.__rec.search.length;
+          first = keep(v.search(arg[0])); // the superseded search must resolve 0
+          between = mo.takeRecords().length + window.__rec.search.length - n0;
+          mo.disconnect();
+        }
         const out = name === 'search' ? v.search(arg) : name === 'twice' ? v.search(arg[1])
           : name === 'next' ? v.searchNext() : name === 'previous' ? v.searchPrevious() : name === 'clear' ? v.clearSearch()
             : name === 'goTo' ? v.goToPage(arg) : undefined;
-        window.__result = out && typeof out.then === 'function' ? { promise: keep(out), first } : { value: out };
+        window.__result = out && typeof out.then === 'function' ? { promise: keep(out), first, between } : { value: out };
       };
     }, [name, arg]);
     const sy = await P.page.evaluate(() => [scrollX, scrollY]);
@@ -314,6 +324,7 @@ async function sequence(build, seed, big) {
       const start = before.page - 1;
       const reportsBefore = m.reports.length;
       const t0 = await P.page.evaluate(() => performance.now());
+      let replacedUnseen = false;
       const k = r();
       let label = '', hitCheck = false, focus = null;
       const hasBox = toolbar === 'all' && m.doc;
@@ -347,6 +358,7 @@ async function sequence(build, seed, big) {
         m.search(q1, start, true);
         const want = m.search(q2, start);
         const { res } = await viaButton('twice', [q1, q2]);
+        replacedUnseen = res.between === 0; // the replacing call came before the first render after the replaced one
         promises.push({ k: res.first, want: 0, label: `${label}, the first search` });
         promises.push({ k: res.promise, want, label });
         await settle(P, { hit: want > 0 });
@@ -430,8 +442,11 @@ async function sequence(build, seed, big) {
       // matched in order against the live-region writes. Every write must be the next status that differs from the one
       // shown: a write out of order, a write that repeats the previous text, or a write left over (no state change)
       // fails. A status may be missing only if (a) it is "Searching…" of a search that finished within one render,
-      // taken as "no page text asked from the pdf.js worker between the event's start and the result's write" (for an
-      // unchanged result, which is not written, the result's onSearchChange call), or (b) it is an intermediate status other than "Searching…" (for
+      // taken as "no page text not read before in this document asked from the pdf.js worker between the event's
+      // start and the result's write" (for an unchanged result, which is not written, the result's onSearchChange
+      // call), or (1a) it is "Searching…" of a search replaced before any render showed it (the replacing call came
+      // before the first render after the replaced one: no DOM change in the viewer and no onSearchChange call between
+      // the two calls), or (b) it is an intermediate status other than "Searching…" (for
       // example the empty status after typing a new text, before Enter, in one "type + Enter" event; plan, fix
       // round, item 5). The event's last status, when it differs from the one shown, must be written.
       const mr = m.reports.slice(reportsBefore);
@@ -454,10 +469,19 @@ async function sequence(build, seed, big) {
             const resultWrite = ws.slice(wi).find((x) => x.text === path[i + 1].t);
             const sameCalls = got && JSON.stringify(got.s) === JSON.stringify(mr);
             const end = resultWrite ? resultWrite.t : sameCalls ? got.t[path[i + 1].j] : await P.page.evaluate(() => performance.now());
-            const reads = await P.page.evaluate(([a, b]) => window.__rec.reads.filter((x) => x >= a && x <= b).length, [t0, end]);
-            if (reads) problems.push(`${ev}: announce: "Searching…" not written, though the search asked the worker for ${reads} page text(s) before its result`);
+            // a page text counts as the search's only if that page's text was not read before in this document (M2, 29 Dec
+            // 16:42); the viewer's own state is not used
+            const reads = await P.page.evaluate(([a, b]) => {
+              const { reads, opens } = window.__rec;
+              const docStart = (t) => Math.max(...opens.filter((o) => o <= t));
+              return reads.filter((x) => x.t >= a && x.t <= b && !reads.some((y) => y.page === x.page && y.t < x.t && y.t >= docStart(x.t))).length;
+            }, [t0, end]);
+            if (reads) problems.push(`${ev}: announce: "Searching…" not written, though the search asked the worker for ${reads} page text(s) not read before in this document, before its result`);
             continue;
           }
+          // (1a) a search replaced before any render showed it owes no "Searching…" (M2, 29 Dec 16:42): the replacing call
+          // came before the first render after the replaced one; the final state is still checked below
+          if (t === L.searching && replacedUnseen && next && !next.searching) continue;
           if (t !== L.searching && i < path.length - 1) continue; // (b) an intermediate status, skipped
           problems.push(`${ev}: announce: status "${t}" (state ${j + 1} of the event) not written; the next write is ${wi < ws.length ? JSON.stringify(ws[wi].text) : 'none'}`);
           break;
