@@ -8,5 +8,6 @@ Add a `labels` prop: every text the viewer shows or speaks (visible text, toolti
 
 - `onError` is now also called when the user cancels the password prompt (`PASSWORD_REQUIRED`), so a host that shows every error will show one then.
 - `onError` is now also called, once per page and document, when a page cannot be drawn (`RENDER_FAILED`); the page stays blank as before.
-- A network failure while loading a URL used to reach `onError` as the browser's own `TypeError`; it is now a `ViewerError` named `"Error"` with the same message, and the `TypeError` is its `cause`.
+- Any error thrown while loading used to reach `onError` as it was thrown (a network failure, for example, as the browser's own `TypeError`); it is now a `ViewerError` named `"Error"` with the same message, and the original error is its `cause`.
 - `Object.keys(error)` and `JSON.stringify(error)` now show `code` and `details`, and `error.cause` is set where something was thrown.
+- In the editor, errors from reading a file and from printing now carry an enumerable `code` (`http`, `input`, `print-not-loaded` or `print-blocked`), and `status` for a failed download, visible in its `onError`.
