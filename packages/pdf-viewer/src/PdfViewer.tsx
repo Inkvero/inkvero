@@ -146,6 +146,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       ac.abort();
       setAsk((a) => { a?.answer(null); return null; });
       void opened?.loadingTask.destroy();
+      // the document is closed: forget it, so that the same file given again is opened again
+      setLoaded(null);
     };
   }, [file, fileName, resolved, webAssembly]);
 
