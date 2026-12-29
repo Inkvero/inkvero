@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { Icon, type IconName } from '@inkvero/core/Icon';
 import type { SidebarView } from './api';
+import type { ResolvedLabels } from './labels';
 import { loadBookmarks, pageComments, type Bookmark, type Comment, type PDFDocumentProxy } from './doc';
 import { Thumb } from './Page';
 
@@ -12,48 +13,49 @@ export interface SidebarProps {
   onView: (v: SidebarView) => void;
   /** Go to a page (0-based), optionally to a position on it (scale-1 display space) and flash a box there. */
   onGo: (page: number, top?: number | null, flash?: Comment['box']) => void;
+  labels: ResolvedLabels;
 }
 
-const VIEWS: [SidebarView, string, IconName][] = [
-  ['thumbnails', 'Pages', 'pages'],
-  ['bookmarks', 'Bookmarks', 'bookmarks'],
-  ['comments', 'Comments', 'note'],
+const VIEWS: [SidebarView, 'pages' | 'bookmarks' | 'comments', IconName][] = [
+  ['thumbnails', 'pages', 'pages'],
+  ['bookmarks', 'bookmarks', 'bookmarks'],
+  ['comments', 'comments', 'note'],
 ];
 
-export function Sidebar({ pdf, sizes, current, view, onView, onGo }: SidebarProps): JSX.Element {
+export function Sidebar({ pdf, sizes, current, view, onView, onGo, labels }: SidebarProps): JSX.Element {
   return (
-    <aside className="ui-sidebar" aria-label="Document outline">
-      <div className="ui-side-switch trio" role="tablist" aria-label="Sidebar view">
+    <aside className="ui-sidebar" aria-label={labels.sidebarRegion}>
+      <div className="ui-side-switch trio" role="tablist" aria-label={labels.sidebarViews}>
         {VIEWS.map(([v, label, icon]) => (
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => onView(v)}>
-            <Icon name={icon} size={16} /><span>{label}</span>
+            <Icon name={icon} size={16} /><span>{labels[label]}</span>
           </button>
         ))}
       </div>
-      {view === 'thumbnails' && <Thumbnails pdf={pdf} sizes={sizes} current={current} onGo={onGo} />}
-      {view === 'bookmarks' && <Bookmarks pdf={pdf} current={current} onGo={onGo} />}
-      {view === 'comments' && <Comments pdf={pdf} onGo={onGo} />}
+      {view === 'thumbnails' && <Thumbnails pdf={pdf} sizes={sizes} current={current} onGo={onGo} labels={labels} />}
+      {view === 'bookmarks' && <Bookmarks pdf={pdf} current={current} onGo={onGo} labels={labels} />}
+      {view === 'comments' && <Comments pdf={pdf} onGo={onGo} labels={labels} />}
     </aside>
   );
 }
 
-function Thumbnails({ pdf, sizes, current, onGo }: Pick<SidebarProps, 'pdf' | 'sizes' | 'current' | 'onGo'>) {
+function Thumbnails({ pdf, sizes, current, onGo, labels }: Pick<SidebarProps, 'pdf' | 'sizes' | 'current' | 'onGo' | 'labels'>) {
   const list = useRef<HTMLUListElement>(null);
   // keep the current page's thumbnail in view
   useEffect(() => {
     list.current?.querySelector(`[data-index="${current}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [current]);
   return (
-    <ul className="ui-thumbs" ref={list} aria-label="Pages">
+    <ul className="ui-thumbs" ref={list} aria-label={labels.pages}>
       {sizes.map((s, i) => (
         <li key={i} className={'ui-thumb' + (i === current ? ' active' : '')} data-index={i}>
           <div
-            className="ui-thumb-body" role="button" tabIndex={0} aria-label={`Page ${i + 1}`} aria-current={i === current ? 'page' : undefined}
+            className="ui-thumb-body" role="button" tabIndex={0} aria-label={labels.thumbnail(i + 1)} aria-current={i === current ? 'page' : undefined}
             onClick={() => onGo(i)}
             onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onGo(i); } }}
           >
             <Thumb pdf={pdf} index={i} w={s.w} h={s.h} width={120} />
-            <span>{i + 1}</span>
+            <span>{labels.thumbnailNumber(i + 1)}</span>
           </div>
         </li>
       ))}
@@ -61,7 +63,7 @@ function Thumbnails({ pdf, sizes, current, onGo }: Pick<SidebarProps, 'pdf' | 's
   );
 }
 
-function Bookmarks({ pdf, current, onGo }: Pick<SidebarProps, 'pdf' | 'current' | 'onGo'>) {
+function Bookmarks({ pdf, current, onGo, labels }: Pick<SidebarProps, 'pdf' | 'current' | 'onGo' | 'labels'>) {
   const [items, setItems] = useState<Bookmark[] | null>(null);
   const [open, setOpen] = useState<Set<Bookmark>>(new Set());
   useEffect(() => {
@@ -69,8 +71,8 @@ function Bookmarks({ pdf, current, onGo }: Pick<SidebarProps, 'pdf' | 'current' 
     loadBookmarks(pdf).then((b) => { if (!dead) setItems(b); }, () => { if (!dead) setItems([]); });
     return () => { dead = true; };
   }, [pdf]);
-  if (!items) return <p className="ui-outline-empty">Reading bookmarks…</p>;
-  if (!items.length) return <p className="ui-outline-empty">This document has no bookmarks.</p>;
+  if (!items) return <p className="ui-outline-empty">{labels.readingBookmarks}</p>;
+  if (!items.length) return <p className="ui-outline-empty">{labels.noBookmarks}</p>;
   const toggle = (b: Bookmark) => setOpen((s) => { const n = new Set(s); if (n.has(b)) n.delete(b); else n.add(b); return n; });
   const rows: JSX.Element[] = [];
   const walk = (list: Bookmark[], level: number) => {
@@ -103,10 +105,10 @@ function Bookmarks({ pdf, current, onGo }: Pick<SidebarProps, 'pdf' | 'current' 
     }
   };
   walk(items, 0);
-  return <ul className="ui-outline" role="tree" aria-label="Bookmarks">{rows}</ul>;
+  return <ul className="ui-outline" role="tree" aria-label={labels.bookmarks}>{rows}</ul>;
 }
 
-function Comments({ pdf, onGo }: Pick<SidebarProps, 'pdf' | 'onGo'>) {
+function Comments({ pdf, onGo, labels }: Pick<SidebarProps, 'pdf' | 'onGo' | 'labels'>) {
   const [all, setAll] = useState<Comment[] | null>(null);
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -121,13 +123,15 @@ function Comments({ pdf, onGo }: Pick<SidebarProps, 'pdf' | 'onGo'>) {
   const shown = useMemo(() => {
     const q = query.trim().toLocaleLowerCase();
     if (!all || !q) return all;
-    const hit = (c: Comment): boolean => [c.text, c.author, c.label].some((s) => s.toLocaleLowerCase().includes(q)) || c.replies.some(hit);
+    const hit = (c: Comment): boolean => [c.text, c.author, labels[c.label]].some((s) => s.toLocaleLowerCase().includes(q)) || c.replies.some(hit);
     return all.filter(hit);
-  }, [all, query]);
-  if (!all) return <p className="ui-comments-empty">Reading comments…</p>;
+  }, [all, query, labels]);
+  if (!all) return <p className="ui-comments-empty">{labels.readingComments}</p>;
   const rows: JSX.Element[] = [];
   let page = -1;
   const add = (c: Comment, depth: number) => {
+    const kind = labels[c.label];
+    const date = c.time === null ? '' : labels.commentDate(c.time);
     rows.push(
       <li
         key={c.id + ':' + depth + ':' + rows.length} className={'ui-comment' + (depth ? ' reply' : '')} tabIndex={0}
@@ -137,26 +141,26 @@ function Comments({ pdf, onGo }: Pick<SidebarProps, 'pdf' | 'onGo'>) {
       >
         <span className="chip" aria-hidden style={c.color ? { borderColor: c.color, background: `color-mix(in srgb, ${c.color} 24%, #fff)` } : undefined} />
         <span className="main">
-          <span className="head"><b>{c.author || c.label}</b><small>{[c.author ? c.label : '', c.date].filter(Boolean).join(' · ')}</small></span>
-          <span className={'text' + (c.text ? '' : ' marked')}>{c.text || c.label}</span>
+          <span className="head"><b>{c.author || kind}</b><small>{[c.author ? kind : '', date].filter(Boolean).join(' · ')}</small></span>
+          <span className={'text' + (c.text ? '' : ' marked')}>{c.text || kind}</span>
         </span>
       </li>,
     );
     for (const r of c.replies) add(r, depth + 1);
   };
   for (const c of shown ?? []) {
-    if (c.page !== page) { page = c.page; rows.push(<li key={'h' + page} role="presentation" className="ui-comments-head">Page {page + 1}</li>); }
+    if (c.page !== page) { page = c.page; rows.push(<li key={'h' + page} role="presentation" className="ui-comments-head">{labels.commentsPage(page + 1)}</li>); }
     add(c, 0);
   }
   return (
     <div className="ui-side-pane ui-comments">
       <div className="ui-comments-bar">
-        <input type="search" placeholder="Search comments" aria-label="Search comments" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <p>{all.length ? `${all.length} comment${all.length === 1 ? '' : 's'} and mark-ups` : ''}</p>
+        <input type="search" placeholder={labels.searchComments} aria-label={labels.searchComments} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <p>{all.length ? labels.commentCount(all.length) : null}</p>
       </div>
       {rows.length
-        ? <ul className="ui-comments-list" aria-label="Comments">{rows}</ul>
-        : <p className="ui-comments-empty">{all.length ? 'No comment matches.' : 'This document has no comments.'}</p>}
+        ? <ul className="ui-comments-list" aria-label={labels.comments}>{rows}</ul>
+        : <p className="ui-comments-empty">{all.length ? labels.noCommentMatches : labels.noComments}</p>}
     </div>
   );
 }

@@ -4,6 +4,7 @@
 import * as pdfjs from 'pdfjs-dist';
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist';
 import { ensureWorker, pdfjsAssetParams, type ResolvedAssets } from '@inkvero/core/assets';
+import { COMMENT_KIND_LABELS, type CommentKindKey } from './labels';
 
 export { pdfjs };
 export type { PDFDocumentProxy, PDFPageProxy, PageViewport };
@@ -11,16 +12,22 @@ export type { PDFDocumentProxy, PDFPageProxy, PageViewport };
 /** Asks for a password; resolves null when the user gives up. `wrong`: the previous one did not fit. */
 export type AskPassword = (wrong: boolean) => Promise<string | null>;
 
-export class PasswordCancelled extends Error {
-  constructor(name: string) {
-    super(`"${name}" is password-protected.`);
-    this.name = 'PasswordCancelled';
+// The user cancelled the password prompt.
+export class PasswordCancelled extends Error {}
+
+// pdf.js could not open the bytes; `original` is what it threw.
+export class Unreadable extends Error {
+  readonly original: unknown;
+  constructor(original: unknown) {
+    super();
+    this.original = original;
   }
 }
 
+// Rejects with Unreadable when pdf.js cannot open the bytes.
 /** Open `bytes` (a copy is handed to pdf.js). Rejects with PasswordCancelled when the user cancels the password.
  *  With `webAssembly` false, pdf.js is told not to compile WebAssembly (its JavaScript decoders are used). */
-export async function openDocument(bytes: Uint8Array, name: string, assets: ResolvedAssets, webAssembly: boolean, ask: AskPassword, signal: AbortSignal): Promise<PDFDocumentProxy> {
+export async function openDocument(bytes: Uint8Array, assets: ResolvedAssets, webAssembly: boolean, ask: AskPassword, signal: AbortSignal): Promise<PDFDocumentProxy> {
   ensureWorker(pdfjs.GlobalWorkerOptions, assets);
   const task = pdfjs.getDocument({ data: bytes.slice(), ...pdfjsAssetParams(assets), ...(webAssembly ? {} : { useWasm: false }) });
   let cancelled = false;
@@ -34,10 +41,9 @@ export async function openDocument(bytes: Uint8Array, name: string, assets: Reso
   try {
     return await task.promise;
   } catch (e) {
-    if (cancelled) throw new PasswordCancelled(name);
+    if (cancelled) throw new PasswordCancelled();
     if (signal.aborted) throw e;
-    const msg = e instanceof Error ? e.message : String(e);
-    throw new Error(`Could not read "${name}" as a PDF (${msg}).`);
+    throw new Unreadable(e);
   } finally {
     signal.removeEventListener('abort', stop);
   }
@@ -190,21 +196,17 @@ interface RawAnnot {
   action?: string;
 }
 
-/** Annotation kinds the comments list shows, with their labels. */
-const COMMENT_KINDS: Record<string, string> = {
-  Text: 'Note', FreeText: 'Text box', Highlight: 'Highlight', Underline: 'Underline', StrikeOut: 'Strikeout',
-  Squiggly: 'Squiggly', Square: 'Rectangle', Circle: 'Ellipse', Line: 'Line', Ink: 'Drawing', Polygon: 'Polygon',
-  PolyLine: 'Polyline', Stamp: 'Stamp', Caret: 'Insert', FileAttachment: 'Attachment', Sound: 'Sound',
-};
-
 export interface Comment {
   id: string;
   page: number;
+  /** The annotation's subtype. */
   kind: string;
-  label: string;
+  /** The label key of its kind (labels.ts). */
+  label: CommentKindKey;
   author: string;
   text: string;
-  date: string;
+  /** Its modification date in milliseconds, or null when it has none (or none that can be read). */
+  time: number | null;
   color: string | null;
   box: Box;
   replies: Comment[];
@@ -212,10 +214,10 @@ export interface Comment {
 
 const cssColor = (c: RawAnnot['color']) => (c && c.length >= 3 ? `rgb(${c[0]} ${c[1]} ${c[2]})` : null);
 
-/** "D:20240131120000+01'00'" -> a short local date; '' when missing or unreadable. */
-export function pdfDate(s: string | null | undefined): string {
+// "D:20240131120000+01'00'" -> its time in milliseconds; null when missing or unreadable.
+export function pdfTime(s: string | null | undefined): number | null {
   const d = s ? pdfjs.PDFDateString.toDateObject(s) : null;
-  return d ? d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+  return d && Number.isFinite(d.getTime()) ? d.getTime() : null;
 }
 
 const rectBox = (vp: PageViewport, r: number[]): Box => {
@@ -230,10 +232,10 @@ export async function pageComments(page: PDFPageProxy): Promise<Comment[]> {
   const vp = page.getViewport({ scale: 1 });
   const byId = new Map<string, Comment>();
   const top: Comment[] = [];
-  const all = raw.filter((a) => COMMENT_KINDS[a.subtype]).map((a) => {
+  const all = raw.filter((a) => Object.hasOwn(COMMENT_KIND_LABELS, a.subtype)).map((a) => {
     const c: Comment = {
-      id: a.id, page: page.pageNumber - 1, kind: a.subtype, label: COMMENT_KINDS[a.subtype],
-      author: a.titleObj?.str ?? '', text: a.contentsObj?.str ?? '', date: pdfDate(a.modificationDate),
+      id: a.id, page: page.pageNumber - 1, kind: a.subtype, label: COMMENT_KIND_LABELS[a.subtype],
+      author: a.titleObj?.str ?? '', text: a.contentsObj?.str ?? '', time: pdfTime(a.modificationDate),
       color: cssColor(a.color), box: rectBox(vp, a.rect), replies: [],
     };
     byId.set(a.id, c);

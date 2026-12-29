@@ -3,14 +3,15 @@ import {
   type ForwardRefExoticComponent, type JSX, type KeyboardEvent, type RefAttributes, type RefObject,
 } from 'react';
 import { resolveAssets } from '@inkvero/core/assets';
-import { nameOf, pdfBlobOf, printPdf, readInput, saveBlob } from '@inkvero/core/files';
+import { nameOf, pdfBlobOf, printPdf, readInput, saveBlob, type FileError } from '@inkvero/core/files';
 import { Icon } from '@inkvero/core/Icon';
 import { MOD } from '@inkvero/core/platform';
 import type { PdfViewerHandle, PdfViewerProps, SidebarView, ToolbarItem, ViewerZoom } from './api';
 import {
-  documentTitle, findInPage, openDocument, pageSizes, pageText, PasswordCancelled, resolveDest, textContent,
+  documentTitle, findInPage, openDocument, pageSizes, pageText, PasswordCancelled, resolveDest, textContent, Unreadable,
   type Box, type Link, type PageText, type PDFDocumentProxy,
 } from './doc';
+import { ERRORS, resolveLabels, SHORTCUT_KEYS, type ResolvedLabels, type ViewerError } from './labels';
 import { Page } from './Page';
 import { PasswordPrompt } from './PasswordPrompt';
 import { Sidebar } from './Sidebar';
@@ -20,23 +21,34 @@ const STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5
 const PAD_X = 24, PAD_Y = 20; // the scroll area's padding (viewer.css)
 const ALL_TOOLS: ToolbarItem[] = ['sidebar', 'pages', 'zoom', 'search', 'print', 'download'];
 
+/** `name`: the file name, or '' when the input carries none (the `untitled` label is shown then). */
 interface Loaded { pdf: PDFDocumentProxy; bytes: Uint8Array; name: string; sizes: { w: number; h: number }[] }
+/** No status holds a text: it is made from the current labels at render. */
 type Status =
   | { kind: 'empty' }
   | { kind: 'loading'; name: string }
   | { kind: 'ready'; doc: Loaded }
   | { kind: 'locked'; name: string }
-  | { kind: 'error'; message: string };
+  | { kind: 'error'; make: (labels: ResolvedLabels) => ViewerError };
 
 interface Hit { page: number; boxes: Box[] }
 
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
-const asError = (e: unknown) => (e instanceof Error ? e : new Error(String(e)));
+// The error for a failure while loading `file` (named `name`, '' for none).
+function loadError(e: unknown, file: unknown, name: string): (l: ResolvedLabels) => ViewerError {
+  const f = e as Partial<FileError> | null;
+  return (l) => (e instanceof Unreadable ? ERRORS.unreadable(l, name || l.untitled, e.original)
+    : f?.code === 'http' ? ERRORS.http(l, String(file), Number(f.status), e)
+      : f?.code === 'input' ? ERRORS.input(l, e) : ERRORS.load(l, e));
+}
 
 /** A read-only PDF viewer. Fills the element it is placed in; several can be on one page. */
 export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes<PdfViewerHandle>> = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(props, ref) {
   const { file, fileName, assets, initialZoom = 'fit-width', toolbar = true, sidebar = true, className, style } = props;
   const webAssembly = props.webAssembly !== false;
+  const labels = useMemo(() => resolveLabels(props.labels), [props.labels]);
+  // the labels as they are now (for texts made after this render)
+  const now = () => resolveLabels(latest.current.labels);
   const latest = useRef(props);
   useLayoutEffect(() => { latest.current = props; });
   const assetKey = typeof assets === 'string' ? assets : JSON.stringify(assets ?? null);
@@ -66,7 +78,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   const status: Status = !file ? { kind: 'empty' }
     : loaded && loaded.file === file && loaded.fileName === fileName && loaded.resolved === resolved && loaded.webAssembly === webAssembly ? loaded.status
-      : { kind: 'loading', name: fileName || nameOf(file) };
+      : { kind: 'loading', name: fileName || nameOf(file, '') };
   const doc = status.kind === 'ready' ? status.doc : null;
   const found = searched && searched.doc === doc ? searched : null;
 
@@ -74,12 +86,12 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   useEffect(() => {
     if (!file) return;
     const ac = new AbortController();
-    const name = fileName || nameOf(file);
+    const name = fileName || nameOf(file, '');
     let opened: PDFDocumentProxy | null = null;
     const setStatus = (status: Status) => setLoaded({ file, fileName, resolved, webAssembly, status });
     (async () => {
       const bytes = await readInput(file, ac.signal);
-      const pdf = await openDocument(bytes, name, resolved, webAssembly, (wrong) => new Promise((answer) => {
+      const pdf = await openDocument(bytes, resolved, webAssembly, (wrong) => new Promise((answer) => {
         setAsk({ name, wrong, answer: (pw) => { setAsk(null); answer(pw); } });
       }), ac.signal);
       opened = pdf;
@@ -91,13 +103,18 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       setCurrent(0);
       setStatus({ kind: 'ready', doc: { pdf, bytes, name, sizes } });
       const title = await documentTitle(pdf);
-      if (!ac.signal.aborted) latest.current.onDocumentLoad?.({ name, pageCount: pdf.numPages, ...(title ? { title } : {}) });
+      if (!ac.signal.aborted) latest.current.onDocumentLoad?.({ name: name || now().untitled, pageCount: pdf.numPages, ...(title ? { title } : {}) });
     })().catch((e: unknown) => {
       if (ac.signal.aborted) return;
-      if (e instanceof PasswordCancelled) { setStatus({ kind: 'locked', name }); return; }
-      const err = asError(e);
-      setStatus({ kind: 'error', message: err.message });
-      latest.current.onError?.(err);
+      if (e instanceof PasswordCancelled) {
+        setStatus({ kind: 'locked', name });
+        const l = now();
+        latest.current.onError?.(ERRORS.locked(l, name || l.untitled));
+        return;
+      }
+      const make = loadError(e, file, name);
+      setStatus({ kind: 'error', make });
+      latest.current.onError?.(make(now()));
     });
     return () => {
       ac.abort();
@@ -274,11 +291,27 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   }, [found, hit]);
 
   // ---- output ---------------------------------------------------------------------------------------------------
-  const download = useCallback(() => { if (doc) saveBlob(pdfBlobOf(doc.bytes), doc.name, root.current); }, [doc]);
+  const download = useCallback(() => {
+    if (doc) saveBlob(pdfBlobOf(doc.bytes), doc.name || now().untitled, root.current);
+  }, [doc]);
   const print = useCallback(async () => {
     if (!doc) return;
-    const report = (e: Error) => latest.current.onError?.(e);
-    try { await printPdf(pdfBlobOf(doc.bytes), report, root.current); } catch (e) { report(asError(e)); }
+    const report = (e: ViewerError) => latest.current.onError?.(e);
+    try {
+      await printPdf(pdfBlobOf(doc.bytes), (e) => report(ERRORS.printBlocked(now(), e)), root.current, now().printFrame);
+    } catch (e) {
+      report((e as Partial<FileError> | null)?.code === 'print-not-loaded' ? ERRORS.printNotLoaded(now(), e) : ERRORS.printFailed(now(), e));
+    }
+  }, [doc]);
+
+  // a page that could not be drawn is reported once per page and document
+  const renderFailed = useRef<{ doc: Loaded | null; pages: Set<number> }>({ doc: null, pages: new Set() });
+  const onRenderError = useCallback((index: number, e: unknown) => {
+    if (!doc) return;
+    if (renderFailed.current.doc !== doc) renderFailed.current = { doc, pages: new Set() };
+    if (renderFailed.current.pages.has(index)) return;
+    renderFailed.current.pages.add(index);
+    latest.current.onError?.(ERRORS.render(now(), index + 1, e));
   }, [doc]);
 
   useImperativeHandle(ref, () => ({
@@ -312,35 +345,36 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   const tools = toolbar === false ? [] : toolbar === true ? ALL_TOOLS : toolbar;
   const pageCount = doc?.sizes.length ?? 0;
+  const mod = MOD === '⌘' ? MOD : labels.ctrlKey;
 
   return (
     <div ref={root} className={'inkvero inkvero-viewer' + (className ? ' ' + className : '')} style={style} onKeyDown={onKeyDown}>
       {tools.length > 0 && (
-        <header className="ui-topbar" role="toolbar" aria-label="Viewer">
+        <header className="ui-topbar" role="toolbar" aria-label={labels.toolbar}>
           {tools.map((t) => {
             switch (t) {
               case 'sidebar': return (
-                <button key={t} type="button" className="ui-btn icon" title={sideOpen ? 'Hide the sidebar' : 'Show the sidebar'} aria-label="Sidebar"
+                <button key={t} type="button" className="ui-btn icon" title={sideOpen ? labels.hideSidebar : labels.showSidebar} aria-label={labels.sidebar}
                   aria-pressed={sideOpen} disabled={!doc} onClick={() => setSideOpen(!sideOpen)}><Icon name="sidebar" /></button>
               );
-              case 'pages': return <PageNav key={t} current={current} count={pageCount} onGo={goTo} />;
+              case 'pages': return <PageNav key={t} current={current} count={pageCount} onGo={goTo} labels={labels} />;
               case 'zoom': return (
                 <div key={t} className="ui-group">
-                  <button type="button" className="ui-btn icon" title={`Zoom out (${MOD}−)`} aria-label="Zoom out" disabled={!doc || zoom <= ZOOM_MIN} onClick={() => zoomStep(-1)}><Icon name="zoomOut" /></button>
-                  <button type="button" className="ui-btn ui-zoom" title="Zoom to 100%" disabled={!doc} onClick={() => applyZoom(1)}>{Math.round(zoom * 100)}%</button>
-                  <button type="button" className="ui-btn icon" title={`Zoom in (${MOD}+)`} aria-label="Zoom in" disabled={!doc || zoom >= ZOOM_MAX} onClick={() => zoomStep(1)}><Icon name="zoomIn" /></button>
-                  <button type="button" className="ui-btn icon" title={`Fit width (${MOD}0)`} aria-label="Fit width" disabled={!doc} onClick={() => applyZoom('fit-width')}><Icon name="fitWidth" /></button>
+                  <button type="button" className="ui-btn icon" title={labels.zoomOutTitle(mod + SHORTCUT_KEYS.zoomOut)} aria-label={labels.zoomOut} disabled={!doc || zoom <= ZOOM_MIN} onClick={() => zoomStep(-1)}><Icon name="zoomOut" /></button>
+                  <button type="button" className="ui-btn ui-zoom" title={labels.zoomResetTitle} disabled={!doc} onClick={() => applyZoom(1)}>{labels.zoomPercent(Math.round(zoom * 100))}</button>
+                  <button type="button" className="ui-btn icon" title={labels.zoomInTitle(mod + SHORTCUT_KEYS.zoomIn)} aria-label={labels.zoomIn} disabled={!doc || zoom >= ZOOM_MAX} onClick={() => zoomStep(1)}><Icon name="zoomIn" /></button>
+                  <button type="button" className="ui-btn icon" title={labels.fitWidthTitle(mod + SHORTCUT_KEYS.fitWidth)} aria-label={labels.fitWidth} disabled={!doc} onClick={() => applyZoom('fit-width')}><Icon name="fitWidth" /></button>
                 </div>
               );
               case 'search': return (
-                <SearchBox key={t} input={searchInput} disabled={!doc} searching={searching} found={found} hit={hit}
+                <SearchBox key={t} input={searchInput} disabled={!doc} searching={searching} found={found} hit={hit} labels={labels} mod={mod}
                   onSearch={(q) => void runSearch(q)} onStep={stepHit} onClear={() => void runSearch('')} />
               );
               case 'print': return (
-                <button key={t} type="button" className="ui-btn icon" title={`Print (${MOD}P)`} aria-label="Print" disabled={!doc} onClick={() => void print()}><Icon name="print" /></button>
+                <button key={t} type="button" className="ui-btn icon" title={labels.printTitle(mod + SHORTCUT_KEYS.print)} aria-label={labels.print} disabled={!doc} onClick={() => void print()}><Icon name="print" /></button>
               );
               case 'download': return (
-                <button key={t} type="button" className="ui-btn icon" title={`Download (${MOD}S)`} aria-label="Download" disabled={!doc} onClick={download}><Icon name="download" /></button>
+                <button key={t} type="button" className="ui-btn icon" title={labels.downloadTitle(mod + SHORTCUT_KEYS.download)} aria-label={labels.download} disabled={!doc} onClick={download}><Icon name="download" /></button>
               );
               default: return null;
             }
@@ -348,8 +382,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
         </header>
       )}
       <div className="ui-workspace">
-        {doc && sideOpen && <Sidebar pdf={doc.pdf} sizes={doc.sizes} current={current} view={view} onView={setView} onGo={goTo} />}
-        <div className="ui-viewer-scroll" ref={scroller} tabIndex={0} aria-label={doc ? doc.name : 'Document'}>
+        {doc && sideOpen && <Sidebar pdf={doc.pdf} sizes={doc.sizes} current={current} view={view} onView={setView} onGo={goTo} labels={labels} />}
+        <div className="ui-viewer-scroll" ref={scroller} tabIndex={0} aria-label={doc ? doc.name || labels.untitled : labels.document}>
           {doc ? (
             <div className="ui-pages" ref={pagesEl}>
               {doc.sizes.map((s, i) => {
@@ -358,26 +392,27 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
                   <Page
                     key={i} pdf={doc.pdf} index={i} w={s.w} h={s.h} zoom={zoom} near={i >= near[0] && i <= near[1]}
                     hits={h?.boxes} active={h?.active ?? -1} flash={flash?.page === i ? flash.box : null} onLink={onLink}
+                    linkTitle={labels.linkToPlace} onRenderError={onRenderError}
                   />
                 );
               })}
             </div>
-          ) : <Empty status={status} />}
+          ) : <Empty status={status} labels={labels} />}
         </div>
       </div>
       {status.kind === 'loading' && (
-        <div className="ui-busy" role="status"><div><i /><span>Opening {status.name}…</span></div></div>
+        <div className="ui-busy" role="status"><div><i /><span>{labels.opening(status.name || labels.untitled)}</span></div></div>
       )}
-      {ask && <PasswordPrompt name={ask.name} wrong={ask.wrong} onAnswer={ask.answer} />}
+      {ask && <PasswordPrompt name={ask.name || labels.untitled} wrong={ask.wrong} labels={labels} onAnswer={ask.answer} />}
     </div>
   );
 });
 
-function Empty({ status }: { status: Status }): JSX.Element | null {
+function Empty({ status, labels }: { status: Status; labels: ResolvedLabels }): JSX.Element | null {
   if (status.kind === 'loading') return null;
-  const text = status.kind === 'error' ? status.message
-    : status.kind === 'locked' ? `"${status.name}" is password-protected.`
-      : 'No document.';
+  const text = status.kind === 'error' ? status.make(labels).message
+    : status.kind === 'locked' ? labels.locked(status.name || labels.untitled)
+      : labels.noDocument;
   return (
     <div className="ui-viewer-empty" role={status.kind === 'error' ? 'alert' : undefined}>
       <Icon name={status.kind === 'error' ? 'alert' : status.kind === 'locked' ? 'lock' : 'pages'} size={28} />
@@ -386,7 +421,7 @@ function Empty({ status }: { status: Status }): JSX.Element | null {
   );
 }
 
-function PageNav({ current, count, onGo }: { current: number; count: number; onGo: (i: number) => void }): JSX.Element {
+function PageNav({ current, count, onGo, labels }: { current: number; count: number; onGo: (i: number) => void; labels: ResolvedLabels }): JSX.Element {
   const [draft, setDraft] = useState<string | null>(null);
   const cancelled = useRef(false);
   const commit = () => {
@@ -397,9 +432,9 @@ function PageNav({ current, count, onGo }: { current: number; count: number; onG
   };
   return (
     <div className="ui-group">
-      <button type="button" className="ui-btn icon" title="Previous page" aria-label="Previous page" disabled={current <= 0} onClick={() => onGo(current - 1)}><Icon name="chevronUp" /></button>
+      <button type="button" className="ui-btn icon" title={labels.previousPage} aria-label={labels.previousPage} disabled={current <= 0} onClick={() => onGo(current - 1)}><Icon name="chevronUp" /></button>
       <input
-        className="ui-input ui-pagenum" type="text" inputMode="numeric" title="Go to page" aria-label="Page number" disabled={!count}
+        className="ui-input ui-pagenum" type="text" inputMode="numeric" title={labels.pageNumberTitle} aria-label={labels.pageNumber} disabled={!count}
         value={draft ?? (count ? String(current + 1) : '')}
         onFocus={(e) => e.currentTarget.select()}
         onChange={(e) => setDraft(e.target.value.replace(/\D/g, ''))}
@@ -410,8 +445,8 @@ function PageNav({ current, count, onGo }: { current: number; count: number; onG
           e.currentTarget.blur();
         }}
       />
-      <span className="ui-muted ui-pagecount">/ {count}</span>
-      <button type="button" className="ui-btn icon" title="Next page" aria-label="Next page" disabled={current >= count - 1} onClick={() => onGo(current + 1)}><Icon name="chevronDown" /></button>
+      <span className="ui-muted ui-pagecount">{labels.pageCount(count)}</span>
+      <button type="button" className="ui-btn icon" title={labels.nextPage} aria-label={labels.nextPage} disabled={current >= count - 1} onClick={() => onGo(current + 1)}><Icon name="chevronDown" /></button>
     </div>
   );
 }
@@ -425,18 +460,21 @@ interface SearchBoxProps {
   onSearch: (q: string) => void;
   onStep: (d: 1 | -1) => void;
   onClear: () => void;
+  labels: ResolvedLabels;
+  /** The modifier of shortcuts: ⌘, or the ctrlKey label. */
+  mod: string;
 }
 
-function SearchBox({ input, disabled, searching, found, hit, onSearch, onStep, onClear }: SearchBoxProps): JSX.Element {
+function SearchBox({ input, disabled, searching, found, hit, onSearch, onStep, onClear, labels, mod }: SearchBoxProps): JSX.Element {
   const [query, setQuery] = useState('');
   const current = found !== null && found.query === query;
   const count = current ? found.hits.length : 0;
-  const status = searching ? 'Searching…' : count ? `${hit + 1} of ${count}` : current ? 'No matches' : '';
+  const status = searching ? labels.searching : count ? labels.searchStatus(hit + 1, count) : current ? labels.noMatches : '';
   return (
     <div className="ui-search" role="search">
       <Icon name="search" size={15} />
       <input
-        ref={input} type="text" placeholder="Search text" aria-label="Search text" title={`Search the document (${MOD}F), Enter to run`}
+        ref={input} type="text" placeholder={labels.search} aria-label={labels.search} title={labels.searchTitle(mod + SHORTCUT_KEYS.search)}
         disabled={disabled} value={query}
         onChange={(e) => { setQuery(e.target.value); if (found) onClear(); }}
         onKeyDown={(e) => {
@@ -448,9 +486,9 @@ function SearchBox({ input, disabled, searching, found, hit, onSearch, onStep, o
         }}
       />
       <span className="ui-search-status" aria-live="polite">{status}</span>
-      <button type="button" className="ui-btn icon small" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled={!count} onClick={() => onStep(-1)}><Icon name="chevronUp" size={14} /></button>
-      <button type="button" className="ui-btn icon small" title="Next match (Enter)" aria-label="Next match" disabled={!count} onClick={() => onStep(1)}><Icon name="chevronDown" size={14} /></button>
-      <button type="button" className="ui-btn icon small" title="Clear search (Esc)" aria-label="Clear search" disabled={!query} onClick={() => { setQuery(''); onClear(); }}><Icon name="close" size={14} /></button>
+      <button type="button" className="ui-btn icon small" title={labels.previousMatchTitle} aria-label={labels.previousMatch} disabled={!count} onClick={() => onStep(-1)}><Icon name="chevronUp" size={14} /></button>
+      <button type="button" className="ui-btn icon small" title={labels.nextMatchTitle} aria-label={labels.nextMatch} disabled={!count} onClick={() => onStep(1)}><Icon name="chevronDown" size={14} /></button>
+      <button type="button" className="ui-btn icon small" title={labels.clearSearchTitle} aria-label={labels.clearSearch} disabled={!query} onClick={() => { setQuery(''); onClear(); }}><Icon name="close" size={14} /></button>
     </div>
   );
 }

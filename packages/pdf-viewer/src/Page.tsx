@@ -18,11 +18,15 @@ export interface PageProps {
   active: number;
   flash: Box | null;
   onLink: (link: Link) => void;
+  /** Tooltip of a link to another place in the document. */
+  linkTitle: string;
+  /** Drawing the page failed (not cancelled); `error` is what pdf.js threw. */
+  onRenderError: (index: number, error: unknown) => void;
 }
 
 /** One page: the rendered canvas, the selectable text, search hits and links. Layers are laid out at scale 1 and
  *  scaled by CSS, so only the canvas is redrawn when the zoom changes. */
-export const Page = memo(function Page({ pdf, index, w, h, zoom, near, hits, active, flash, onLink }: PageProps): JSX.Element {
+export const Page = memo(function Page({ pdf, index, w, h, zoom, near, hits, active, flash, onLink, linkTitle, onRenderError }: PageProps): JSX.Element {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [page, setPage] = useState<PDFPageProxy | null>(null);
   const [links, setLinks] = useState<Link[]>([]);
@@ -57,7 +61,12 @@ export const Page = memo(function Page({ pdf, index, w, h, zoom, near, hits, act
       off.width = Math.max(1, Math.round(viewport.width));
       off.height = Math.max(1, Math.round(viewport.height));
       task = page.render({ canvas: off, viewport });
-      try { await task.promise; } catch { return; }
+      try {
+        await task.promise;
+      } catch (e) {
+        if (!dead && (e as { name?: unknown } | null)?.name !== 'RenderingCancelledException') onRenderError(index, e);
+        return;
+      }
       const el = canvas.current;
       if (dead || !el) return;
       el.width = off.width;
@@ -65,7 +74,7 @@ export const Page = memo(function Page({ pdf, index, w, h, zoom, near, hits, act
       el.getContext('2d')?.drawImage(off, 0, 0);
     }, 60);
     return () => { dead = true; clearTimeout(timer); task?.cancel(); };
-  }, [page, near, zoom, w, h]);
+  }, [page, near, zoom, w, h]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="page" data-page-number={index + 1} style={{ width: w * zoom, height: h * zoom }}>
@@ -80,7 +89,7 @@ export const Page = memo(function Page({ pdf, index, w, h, zoom, near, hits, act
           l.url
             ? <a key={i} className="link" href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}
                 style={{ left: l.box.x, top: l.box.y, width: l.box.w, height: l.box.h }} />
-            : <a key={i} className="link" href="#" title="Go to the linked place"
+            : <a key={i} className="link" href="#" title={linkTitle}
                 style={{ left: l.box.x, top: l.box.y, width: l.box.w, height: l.box.h }}
                 onClick={(e) => { e.preventDefault(); onLink(l); }} />
         ))}

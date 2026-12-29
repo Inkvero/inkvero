@@ -22,11 +22,13 @@
     "check:bundle": "node scripts/check-bundles.mjs",
     "version-packages": "changeset version && npm install --package-lock-only --no-audit --no-fund",
     "test:release": "node --test \"scripts/*.test.mjs\"",
-    "check:csp": "node scripts/csp-check.mjs"
+    "check:csp": "node scripts/csp-check.mjs",
+    "check:labels": "node scripts/labels-check.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",
     "@types/node": "26.6.11",
+    "axe-core": "4.14.1",
     "oxlint": "1.95.0",
     "playwright-core": "1.66.0",
     "source-sans": "3.52.0",

@@ -87,6 +87,31 @@ jobs:
       - name: Check
         run: npm run check:csp -- --browsers ${{ matrix.browser }}
 
+  # Walks the built viewer through every state in Chromium under the strict policy: with marker labels no text is
+  # left in English and every key is seen; without labels it shows and announces what the released build does; with
+  # German labels axe-core finds nothing new (scripts/labels-check.mjs).
+  labels:
+    name: Viewer texts (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check
+        run: npm run check:labels -- --self-check
+
   # Pins the Node line contributors use (.nvmrc) and checks the packed tarballs.
   pack:
     name: Pack

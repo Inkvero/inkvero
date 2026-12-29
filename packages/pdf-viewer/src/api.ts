@@ -2,6 +2,7 @@
 import type { CSSProperties } from 'react';
 import type { InkveroAssets } from '@inkvero/core/assets';
 import type { PdfInput } from '@inkvero/core/files';
+import type { ViewerError, ViewerLabels } from './labels';
 
 export type { InkveroAssets, PdfInput };
 
@@ -42,7 +43,11 @@ export interface PdfViewerProps {
   onDocumentLoad?: (info: ViewerDocumentInfo) => void;
   /** The current page changed (1-based). */
   onPageChange?: (page: number) => void;
-  onError?: (error: Error) => void;
+  /** A failure: loading, printing, a page that could not be drawn, or the password prompt cancelled. The error's
+   *  `code` says which; its `message` is the text the labels give for it. */
+  onError?: (error: ViewerError) => void;
+  /** The viewer's texts, for another language. A missing key shows the English default (`defaultViewerLabels`). */
+  labels?: Partial<ViewerLabels>;
   className?: string;
   style?: CSSProperties;
 }

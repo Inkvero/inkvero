@@ -48,12 +48,12 @@ import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { POLICY } from './csp-policy.mjs';
 import { HOST_KINDS, WASM_KINDS, writeTestDocuments } from './csp-test-documents.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-/** The policy a host that will not relax anything sends. */
-export const POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+export { POLICY };
 
 // ---- options ----------------------------------------------------------------------------------------------------
 const argv = process.argv.slice(2);

@@ -59,7 +59,8 @@ The viewer fills the element it is placed in: give that element a height.
 | `webAssembly` | `boolean` | `true` | With `false` the viewer never compiles WebAssembly. With the prop unset under such a policy the refused compile happens in pdf.js's worker, so a `securitypolicyviolation` listener in your page sees nothing; it shows as a console warning from the worker, and pdf.js then falls back to JavaScript by itself. See [Under a strict content security policy](https://github.com/Inkvero/inkvero/blob/main/docs/getting-started.md#under-a-strict-content-security-policy). |
 | `onDocumentLoad` | `(info: { name, pageCount, title? }) => void` | | |
 | `onPageChange` | `(page: number) => void` | | 1-based. |
-| `onError` | `(error: Error) => void` | | Loading and printing failures. A document that cannot be opened also shows its message in the viewer. |
+| `onError` | `(error: ViewerError) => void` | | Failures, each with a stable `code` (see [Errors](#errors)). A document that cannot be opened also shows its message in the viewer. |
+| `labels` | `Partial<ViewerLabels>` | English | The viewer's texts, for another language (see [Texts and languages](#texts-and-languages)). A missing key shows the English default. |
 | `className`, `style` | | | On the root element. |
 
 ### Handle
@@ -80,6 +81,43 @@ viewer.current?.getCurrentPage(); viewer.current?.getPageCount();
 While focus is inside the viewer: Ctrl/⌘ F (search), Ctrl/⌘ + / − / 0 (zoom, fit width), Ctrl/⌘ P (print the
 original file), Ctrl/⌘ S (download), ← / → (previous / next page), and the usual scrolling keys. Ctrl/⌘ + wheel
 zooms. Nothing is attached to the window: the host page keeps its own shortcuts.
+
+## Texts and languages
+
+Every text the viewer shows or speaks (visible text, tooltips, placeholders, accessible names, announcements, the
+loading, empty, status and error texts) can be given through `labels`. Keys you leave out stay English. Texts with a
+number or a name are functions with named arguments; numbers are plain numbers, so plural forms are yours.
+
+```tsx
+import { PdfViewer, type ViewerLabels } from '@inkvero/pdf-viewer';
+
+const german: Partial<ViewerLabels> = {
+  search: 'Text suchen',
+  searchStatus: (current, total) => `${current} von ${total}`,
+  commentCount: (count) => (count === 1 ? '1 Kommentar' : `${count} Kommentare`),
+};
+
+<PdfViewer file={file} labels={german} />;
+```
+
+`ViewerLabels` lists every key and `defaultViewerLabels` holds the English texts; a set typed as
+`Required<ViewerLabels>` turns a key added later into a type error. The full key table is in the
+[Viewer guide](https://github.com/Inkvero/inkvero/blob/main/docs/viewer.md#every-key). Without `labels` the viewer
+shows and announces exactly what it did before.
+
+### Errors
+
+`onError` receives a `ViewerError`, an `Error` with a stable `code`, closed `details` and, where something was thrown,
+the original value in `cause`. Its `message` is the text the labels give (the English message by default), and its
+`name` stays `"Error"`.
+
+| `code` | When | `details` |
+| --- | --- | --- |
+| `LOAD_FAILED` | The document could not be loaded: an HTTP error, an input of no supported type, a network failure, anything else while loading | `status` for an HTTP error; `reason: 'input'` for an unsupported input |
+| `INVALID_PDF` | The bytes are not a PDF that PDF.js can read | |
+| `PASSWORD_REQUIRED` | The user cancelled the password prompt | |
+| `PRINT_BLOCKED` | Printing failed: the browser refused it, the print preview did not load, or something else went wrong | `reason: 'not-loaded'` or `'failed'` for the last two |
+| `RENDER_FAILED` | A page could not be drawn (once per page and document) | `page` (from 1) |
 
 ## Styles
 
@@ -134,7 +172,8 @@ the host set it before.
 ## Notes and limits
 
 - Print and download use the original bytes. Printing goes through the browser's own PDF viewer in a hidden
-  frame; when the browser has none or blocks it, `onError` is called with a message suggesting a download.
+  frame; when the browser has none or blocks it, `onError` is called with the code `PRINT_BLOCKED` and a message
+  suggesting a download.
 - Links in the document are followed (web addresses open in a new tab). Form fields are shown as drawn, not
   fillable; JavaScript in the document never runs.
 - Search matches case-insensitively and treats any run of white space as one space. Match boxes are
