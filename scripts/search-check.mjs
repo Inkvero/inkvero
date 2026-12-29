@@ -26,12 +26,12 @@
 //             area's visible part (at fit-width, and at zoom 4 with the hit near the right edge of a page).
 //   announce  One search live region; a status that changes is written at most once, an unchanged one never; every
 //             status is one of the labels' texts (searching, "n of m" counted from 1, no matches). The result of a
-//             finished search is written exactly once. Allowed: a search that finishes within one render is
-//             announced by its result only, without "Searching…"; the harness takes "within one render" as "no page
-//             text was asked from the pdf.js worker between the call and the result", and fails a missing
-//             "Searching…" otherwise. In that quick case a result equal to the status already shown changes nothing
-//             and is not written again. onSearchChange reports the running state (searching: true) before the done
-//             state in every case, the quick one included.
+//             finished search is written exactly once when it differs from the status shown before it, and an
+//             unchanged result is not written again (a write that repeats the previous text is a failure). Allowed: a
+//             search that finishes within one render is announced by its result only, without "Searching…"; the
+//             harness takes "within one render" as "no page text was asked from the pdf.js worker between the call
+//             and the result", and fails a missing "Searching…" otherwise. onSearchChange reports the running state
+//             (searching: true) before the done state in every case, the quick one included.
 //   zoom during search  A zoom change (setZoom) while a search runs: the found hit is in view at the new zoom
 //             (in the sequences, and as a fixed case: search('zigzag') on 50 and 500 pages, setZoom(4) 30 ms later).
 //   box       The box's status is the state's, its previous/next buttons are enabled exactly when there are matches,
@@ -434,10 +434,11 @@ async function sequence(build, seed, big) {
       if (m.doc && fin > 0) {
         const result = textOf(mr[fin]);
         const writes = w.writes.filter((x) => x.text === result);
-        const searchingShown = w.writes.some((x) => x.text === L.searching);
-        // the one case without a write: a quick search whose result is the text already shown (nothing changes)
-        const want = !searchingShown && result === status ? 0 : 1;
-        if (writes.length !== want) problems.push(`${ev}: announce: the result "${result}" written ${writes.length} time(s), not ${want ? 'once' : 'zero times (unchanged after a quick search)'}`);
+        // the status shown before the result: "Searching…" if it was written, else the status before the event
+        const shownBefore = w.writes.some((x) => x.text === L.searching) ? L.searching : status;
+        // written exactly once when it differs from the status shown before; an unchanged result is not written again
+        const want = result !== shownBefore ? 1 : 0;
+        if (writes.length !== want) problems.push(`${ev}: announce: the result "${result}" written ${writes.length} time(s), not ${want ? 'once' : 'zero times (the status shown before is the same text)'}`);
         else if (want && !w.writes.some((x) => x.text === L.searching && x.t <= writes[0].t)) {
           const reads = await P.page.evaluate(([a, b]) => window.__rec.reads.filter((t) => t >= a && t <= b).length, [t0, writes[0].t]);
           if (reads) problems.push(`${ev}: announce: "Searching…" not written, though the search asked the worker for ${reads} page text(s) before its result`);
