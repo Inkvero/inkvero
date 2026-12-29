@@ -33,7 +33,8 @@
 //            role, shown attributes and text, the accessibility tree, the live-region texts, and the errors (count,
 //            message, name, instanceof Error). Allowed: how text is split into text nodes; the new code, details and
 //            cause; the new PASSWORD_REQUIRED and RENDER_FAILED calls; a network failure's TypeError becoming an
-//            Error.
+//            Error; with the search box hidden, the search status in a hidden live region; with hits shown, hit boxes
+//            only on the pages near the view (fewer of them, never more of any kind than the released build).
 //   axe      With a German label set, axe-core finds no violation that the released build without labels does not
 //            have.
 //   types    dist/index.d.ts exports ViewerLabels, defaultViewerLabels, ViewerError and ViewerErrorCode.
@@ -250,6 +251,17 @@ const STATES = {
   empty_bytes: async (R) => { const S = await open(R, 'file=empty'); await loadedOrError(S); await settle(S); return S; },
   blob_rejects: async (R) => { const S = await open(R, 'file=blobreject'); await loadedOrError(S); await settle(S); return S; },
   untitled: async (R) => { const S = await open(R, 'file=bytes:plain&sidebar=off'); await loadedOrError(S); await settle(S, 1000); return S; },
+  // a search through the ref with the toolbar's search box hidden: the status is announced in a hidden live region
+  hidden_status_hits: async (R) => {
+    const S = await open(R, `file=url:docs/big.pdf&name=⟦d:big.pdf⟧&toolbar=${encodeURIComponent('["pages","zoom"]')}&sidebar=off`);
+    await loadedOrError(S); await settle(S, 800);
+    await S.page.evaluate(() => window.__viewer.search('needle')); await settle(S, 800); return S;
+  },
+  hidden_status_none: async (R) => {
+    const S = await open(R, `file=url:docs/big.pdf&name=⟦d:big.pdf⟧&toolbar=${encodeURIComponent('["pages","zoom"]')}&sidebar=off`);
+    await loadedOrError(S); await settle(S, 800);
+    await S.page.evaluate(() => window.__viewer.search('zzqqxx')); await settle(S, 800); return S;
+  },
   toolbar: async (R) => {
     const S = await open(R, 'file=url:docs/big.pdf&name=⟦d:big.pdf⟧'); const p = S.page;
     await loadedOrError(S); await settle(S, 1200);
@@ -567,10 +579,21 @@ const reached = (set) => Object.entries(set).flatMap(([pf, states]) => Object.en
     for (const name of Object.keys(STATES)) {
       const a = H.base[platform]?.[name], b = H.none[platform]?.[name];
       if (!a?.ok || !b?.ok) continue;
+      // allowed: with the search box hidden, the current build announces the search status in a hidden live region
+      const status = (t) => t === DEFAULTS.searching || t === DEFAULTS.noMatches || /^\d+ of \d+$/.test(t);
+      const hiddenRegion = (k, x) => (k === 'dom' ? /^span \[aria-live=polite\] "(.*)"$/.test(x) && status(JSON.parse(x.slice(x.indexOf('"'))))
+        : k === 'ax' ? x.startsWith('generic||||atomic=false,live="polite"') || (x.startsWith('StaticText|') && status(x.slice(11)))
+          : status(x));
       for (const k of ['dom', 'ax', 'live']) {
-        const A = a.snap[k], B = b.snap[k];
+        const A = a.snap[k];
+        const B = name.startsWith('hidden_status_') ? b.snap[k].filter((x) => !(hiddenRegion(k, x) && !A.includes(x))) : b.snap[k];
         if (JSON.stringify(A) === JSON.stringify(B)) continue;
         const sa = new Set(A), sb = new Set(B);
+        // allowed: hit boxes only on the pages near the view, so with hits shown the same kinds of element, fewer of
+        // them; no kind may appear more often than in the released build (more boxes fail)
+        const counts = (list) => list.reduce((c, x) => c.set(x, (c.get(x) ?? 0) + 1), new Map());
+        const ca = counts(A), cb = counts(B);
+        if (name === 'hidden_status_hits' && k !== 'live' && sa.size === sb.size && [...sa].every((x) => sb.has(x)) && [...cb].every(([x, n]) => n <= ca.get(x))) continue;
         diffs.push(`${platform}/${name} ${k}: released only ${JSON.stringify([...sa].filter((x) => !sb.has(x)).slice(0, 4))}, current only ${JSON.stringify([...sb].filter((x) => !sa.has(x)).slice(0, 4))}`);
       }
       // errors: the new PASSWORD_REQUIRED and RENDER_FAILED calls are allowed; a network failure's TypeError becomes an Error

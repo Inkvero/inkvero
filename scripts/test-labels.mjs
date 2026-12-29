@@ -228,7 +228,9 @@ let released = null;
 try {
   released = Object.fromEntries(Object.keys(RELEASED).map((f) => [f, execFileSync('git', ['show', `v0.3.0:${SRC}/${f}`], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })]));
 } catch { released = null; }
-if (!released) {
+if (!released && process.env.CI) {
+  ok(false, 'self-check on the 0.3.0 sources', '    the tag v0.3.0 is missing in this checkout (CI: run git fetch --depth 1 origin tag v0.3.0 first)');
+} else if (!released) {
   console.log('SKIP  self-check on the 0.3.0 sources (missing: the tag v0.3.0 in this checkout)');
 } else {
   const flags = scanAll(released);

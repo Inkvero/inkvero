@@ -13,6 +13,7 @@ export interface PageProps {
   zoom: number;
   /** Near the visible part of the scroll container: render it. */
   near: boolean;
+  /** The search hits on this page (drawn only while the page is near). */
   hits: Box[][] | undefined;
   /** Index into `hits` of the current match on this page, or -1. */
   active: number;
@@ -81,7 +82,7 @@ export const Page = memo(function Page({ pdf, index, w, h, zoom, near, hits, act
       <canvas ref={canvas} className="page-canvas" style={{ width: w * zoom, height: h * zoom }} aria-hidden="true" />
       <div className="layer" style={{ width: w, height: h, transform: `scale(${zoom})` }}>
         {page && near && <TextLayer page={page} />}
-        {hits?.map((boxes, i) => boxes.map((b, k) => (
+        {near && hits?.map((boxes, i) => boxes.map((b, k) => (
           <div key={i + ':' + k} className={'search-hit' + (i === active ? ' on' : '')} style={{ left: b.x, top: b.y, width: b.w, height: b.h }} />
         )))}
         {flash && <div className="flash" style={{ left: flash.x, top: flash.y, width: flash.w, height: flash.h }} />}

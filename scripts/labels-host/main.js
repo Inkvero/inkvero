@@ -87,6 +87,7 @@ const fileName = q.get('name') ?? undefined;
 
 const root = createRoot(rootEl);
 const render = (set) => root.render(h(PdfViewer, {
+  ref: (v) => { window.__viewer = v; },
   file, fileName, toolbar, sidebar: sidebar === 'off' ? false : sidebar,
   ...(SETS[set] ? { labels: SETS[set] } : {}),
   onDocumentLoad: (info) => rec.loads.push(info),
