@@ -1,5 +1,35 @@
 # @inkvero/pdf-viewer
 
+## 0.4.0
+
+### Minor Changes
+
+- 2c760c1: Drive the viewer's search and zoom from your own controls. The `ref` handle gains `searchNext()`, `searchPrevious()`, `clearSearch()`, `getSearchState()` and `getZoom()`, and the props `onSearchChange` (called with `{ query, count, index, searching }` once per change) and `onZoomChange` (called with the zoom mode and the scale once per change, whatever caused it). The built-in search box and the handle share one search state, so either can start a search and the box always shows the current one. Steps wrap at both ends. Without the built-in box, the viewer still announces the search status to screen readers in a visually hidden live region, using the `labels` texts.
+  
+  Fixed: setting the same file again after clearing it no longer breaks the viewer.
+  
+  Behaviour changes:
+  
+  - Ctrl/⌘ F is left to the page and the browser when the viewer shows no built-in search box; the viewer no longer calls `preventDefault` on it then.
+  - The built-in box shows a search that was run through the ref, and typing in the box while a search runs cancels that search.
+  - A page whose text cannot be read no longer stops the search.
+  - A search stopped by a document change resolves `0` instead of rejecting, and `searching` no longer stays on.
+  - Queries longer than 1,000 characters find nothing.
+  - The match is also scrolled into view horizontally.
+  - A hit is scrolled into view at the zoom that is on screen when the scroll is made.
+  - `PdfViewerHandle` and `PdfViewerProps` gain members: a host that implements `PdfViewerHandle` itself (a mock, for example) gets type errors for the new methods.
+  
+  Known limit: when `setZoom` is called and a hit is scrolled to before that zoom is drawn (`search(query)` and `setZoom(zoom)` in one task on pages that were already read, or `setZoom(zoom)` and `searchNext()` or `searchPrevious()` in the same task or the next one), the view returns to the earlier reading place and the hit can be out of view. Calling the step after the zoom is shown (after `onZoomChange`) avoids it.
+- 0d09927: Add a `labels` prop: every text the viewer shows or speaks (visible text, tooltips, placeholders, accessible names, announcements, the loading, empty, status and error texts) can now be given by the host, for example in another language. Texts with a number or a name are functions with named arguments. A missing or unusable label shows the English default, so without the prop the viewer shows and announces exactly what it did before. The type `ViewerLabels` (every key) and the English `defaultViewerLabels` are exported. The editor's texts stay English only for now.
+  
+  `onError` now receives a `ViewerError`: an `Error` with a stable `code` (`LOAD_FAILED`, `INVALID_PDF`, `PASSWORD_REQUIRED`, `PRINT_BLOCKED`, `RENDER_FAILED`), `details` with closed values only (`status`, `page`, `reason`), and the original thrown value in `cause`. Its `message` is the text the labels give, so without labels it is the same message as before, and its `name` is still `"Error"`. `ViewerError` and `ViewerErrorCode` are exported. What an existing `onError` handler can notice:
+  
+  - `onError` is now also called when the user cancels the password prompt (`PASSWORD_REQUIRED`), so a host that shows every error will show one then.
+  - `onError` is now also called, once per page and document, when a page cannot be drawn (`RENDER_FAILED`); the page stays blank as before.
+  - Any error thrown while loading used to reach `onError` as it was thrown (a network failure, for example, as the browser's own `TypeError`); it is now a `ViewerError` named `"Error"` with the same message, and the original error is its `cause`.
+  - `Object.keys(error)` and `JSON.stringify(error)` now show `code` and `details`, and `error.cause` is set where something was thrown.
+  - In the editor, errors from reading a file and from printing now carry an enumerable `code` (`http`, `input`, `print-not-loaded` or `print-blocked`), and `status` for a failed download, visible in its `onError`.
+
 ## 0.3.0
 
 No changes in this release.
