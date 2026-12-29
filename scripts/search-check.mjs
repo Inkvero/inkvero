@@ -24,14 +24,18 @@
 //             the counts search() resolves with and every onSearchChange call equal a reference model of the search.
 //   view      After a step or a finished search with hits, the current highlight lies wholly inside the scroll
 //             area's visible part (at fit-width, and at zoom 4 with the hit near the right edge of a page).
-//   announce  One search live region; a status that changes is written at most once, an unchanged one never; every
-//             status is one of the labels' texts (searching, "n of m" counted from 1, no matches). The result of a
-//             finished search is written exactly once when it differs from the status shown before it, and an
-//             unchanged result is not written again (a write that repeats the previous text is a failure). Allowed: a
-//             search that finishes within one render is announced by its result only, without "Searching…"; the
-//             harness takes "within one render" as "no page text was asked from the pdf.js worker between the call
-//             and the result", and fails a missing "Searching…" otherwise. onSearchChange reports the running state
-//             (searching: true) before the done state in every case, the quick one included.
+//   announce  One search live region; every status is one of the labels' texts (searching, "n of m" counted from 1,
+//             no matches). Checked per write: every write is the next status, in order, that differs from the one
+//             shown; a write that repeats the previous text, comes out of order or with no state change fails; an
+//             unchanged status (the result of a finished search included) is not written again; the event's last
+//             status is written once when it differs from the one shown. Allowed: a search that finishes within one
+//             render is announced by its result only, without "Searching…"; the harness takes "within one render" as
+//             "no page text was asked from the pdf.js worker between the call and the result's write (its
+//             onSearchChange call when an unchanged result is not written)", and fails a missing
+//             "Searching…" otherwise. Also allowed: an intermediate status other than "Searching…" may be skipped (for
+//             example the empty status after typing, before Enter, in one "type + Enter" event). onSearchChange
+//             reports the running state (searching: true) before the done state in every case, the quick one
+//             included.
 //   zoom during search  A zoom change (setZoom) while a search runs: the found hit is in view at the new zoom
 //             (in the sequences, and as a fixed case: search('zigzag') on 50 and 500 pages, setZoom(4) 30 ms later).
 //   box       The box's status is the state's, its previous/next buttons are enabled exactly when there are matches,
@@ -274,19 +278,21 @@ async function sequence(build, seed, big) {
     await P.page.evaluate(([name, arg]) => {
       window.__action = () => {
         const v = window.__viewer;
-        const out = name === 'search' ? v.search(arg) : name === 'twice' ? (v.search(arg[0]), v.search(arg[1]))
-          : name === 'next' ? v.searchNext() : name === 'previous' ? v.searchPrevious() : name === 'clear' ? v.clearSearch()
-            : name === 'goTo' ? v.goToPage(arg) : undefined;
-        if (out && typeof out.then === 'function') {
-          window.__pending = window.__pending ?? [];
+        window.__pending = window.__pending ?? [];
+        const keep = (promise) => {
           const k = window.__pending.length;
           window.__pending.push('pending');
-          out.then((x) => { window.__pending[k] = x; }, () => { window.__pending[k] = 'rejected'; });
-          window.__result = { promise: k };
-        } else window.__result = { value: out };
+          promise.then((x) => { window.__pending[k] = x; }, () => { window.__pending[k] = 'rejected'; });
+          return k;
+        };
+        const first = name === 'twice' ? keep(v.search(arg[0])) : undefined; // the superseded search must resolve 0
+        const out = name === 'search' ? v.search(arg) : name === 'twice' ? v.search(arg[1])
+          : name === 'next' ? v.searchNext() : name === 'previous' ? v.searchPrevious() : name === 'clear' ? v.clearSearch()
+            : name === 'goTo' ? v.goToPage(arg) : undefined;
+        window.__result = out && typeof out.then === 'function' ? { promise: keep(out), first } : { value: out };
       };
     }, [name, arg]);
-    const sy = await P.page.evaluate(() => scrollY);
+    const sy = await P.page.evaluate(() => [scrollX, scrollY]);
     await P.page.click('#host-button');
     const res = await P.page.evaluate(() => window.__result);
     const a1 = await P.page.evaluate(() => document.activeElement?.id);
@@ -295,10 +301,10 @@ async function sequence(build, seed, big) {
   const focusChecks = async (label, a1, sy) => {
     await P.page.waitForTimeout(500);
     const a2 = await P.page.evaluate(() => document.activeElement?.id);
-    const sy2 = await P.page.evaluate(() => scrollY);
+    const sy2 = await P.page.evaluate(() => [scrollX, scrollY]);
     const bad = [];
     if (a1 !== 'host-button' || a2 !== 'host-button') bad.push(`focus: moved (${a1}, then ${a2})`);
-    if (sy2 !== sy) bad.push(`focus: the host page scrolled (${sy} to ${sy2})`);
+    if (sy2[0] !== sy[0] || sy2[1] !== sy[1]) bad.push(`focus: the host page scrolled (scrollX, scrollY ${sy} to ${sy2})`);
     return bad.map((b) => `${label}: ${b}`);
   };
   const n = 1 + Math.floor(r() * 25);
@@ -341,6 +347,7 @@ async function sequence(build, seed, big) {
         m.search(q1, start, true);
         const want = m.search(q2, start);
         const { res } = await viaButton('twice', [q1, q2]);
+        promises.push({ k: res.first, want: 0, label: `${label}, the first search` });
         promises.push({ k: res.promise, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0;
@@ -419,37 +426,49 @@ async function sequence(build, seed, big) {
       problems.push(...w.bad);
       const newStatus = now.regions[0] ?? '';
       const ev = `event ${e + 1} (${label})`;
-      // The statuses the model passed through in this event: each change is written at most once, never more often,
-      // and a changed status at least once. Fewer writes than changes are allowed in one case only (below): a search
-      // that finished within one render may skip "Searching…".
+      // Per write: the statuses the model passed through in this event (repeats of the same text folded into one) are
+      // matched in order against the live-region writes. Every write must be the next status that differs from the one
+      // shown: a write out of order, a write that repeats the previous text, or a write left over (no state change)
+      // fails. A status may be missing only if (a) it is "Searching…" of a search that finished within one render,
+      // taken as "no page text asked from the pdf.js worker between the event's start and the result's write" (for an
+      // unchanged result, which is not written, the result's onSearchChange call), or (b) it is an intermediate status other than "Searching…" (for
+      // example the empty status after typing a new text, before Enter, in one "type + Enter" event; plan, fix
+      // round, item 5). The event's last status, when it differs from the one shown, must be written.
       const mr = m.reports.slice(reportsBefore);
       const textOf = (st) => statusOf(st.searching ? { kind: 'running' } : st.query ? { kind: 'done', pages: Array(st.count), index: st.index } : { kind: 'idle' });
-      let changes = 0, sPrev = status;
-      for (const st of mr) { const t = textOf(st); if (t !== sPrev) { changes++; sPrev = t; } }
-      if (m.doc && w.count > changes) problems.push(`${ev}: announce: ${w.count} writes for ${changes} status change(s)`);
-      if (m.doc && newStatus !== status && w.count === 0) problems.push(`${ev}: announce: status changed to "${newStatus}" without a write`);
-      // a finished search (running, then done): its result written exactly once; "Searching…" missing only if no page
-      // text was asked from the worker before the result was written
       const fin = mr.findLastIndex((st, j) => !st.searching && j > 0 && mr[j - 1].searching);
-      if (m.doc && fin > 0) {
-        const result = textOf(mr[fin]);
-        const writes = w.writes.filter((x) => x.text === result);
-        // the status shown before the result: "Searching…" if it was written, else the status before the event
-        const shownBefore = w.writes.some((x) => x.text === L.searching) ? L.searching : status;
-        // written exactly once when it differs from the status shown before; an unchanged result is not written again
-        const want = result !== shownBefore ? 1 : 0;
-        if (writes.length !== want) problems.push(`${ev}: announce: the result "${result}" written ${writes.length} time(s), not ${want ? 'once' : 'zero times (the status shown before is the same text)'}`);
-        else if (want && !w.writes.some((x) => x.text === L.searching && x.t <= writes[0].t)) {
-          const reads = await P.page.evaluate(([a, b]) => window.__rec.reads.filter((t) => t >= a && t <= b).length, [t0, writes[0].t]);
-          if (reads) problems.push(`${ev}: announce: "Searching…" not written, though the search asked the worker for ${reads} page text(s) before its result`);
+      const got = P.build === 'head' ? await P.page.evaluate((from) => ({ s: window.__rec.search.slice(from), t: window.__rec.searchT.slice(from) }), searchSeen) : null;
+      if (m.doc) {
+        const path = [];
+        mr.forEach((st, j) => { const t = textOf(st); if (path.length && path[path.length - 1].t === t) path[path.length - 1].j = j; else path.push({ t, j }); });
+        const ws = w.writes;
+        let shown = status, wi = 0;
+        for (let i = 0; i < path.length; i++) {
+          const { t, j } = path[i];
+          if (t === shown) continue;
+          if (wi < ws.length && ws[wi].text === t) { shown = t; wi++; continue; }
+          const next = path[i + 1] && mr[path[i + 1].j];
+          if (t === L.searching && next && !next.searching && next.query) {
+            // the window ends at the result's write; only a result that is unchanged, and so not written, ends it at its
+            // onSearchChange call (M2, 29 Dec 15:07)
+            const resultWrite = ws.slice(wi).find((x) => x.text === path[i + 1].t);
+            const sameCalls = got && JSON.stringify(got.s) === JSON.stringify(mr);
+            const end = resultWrite ? resultWrite.t : sameCalls ? got.t[path[i + 1].j] : await P.page.evaluate(() => performance.now());
+            const reads = await P.page.evaluate(([a, b]) => window.__rec.reads.filter((x) => x >= a && x <= b).length, [t0, end]);
+            if (reads) problems.push(`${ev}: announce: "Searching…" not written, though the search asked the worker for ${reads} page text(s) before its result`);
+            continue;
+          }
+          if (t !== L.searching && i < path.length - 1) continue; // (b) an intermediate status, skipped
+          problems.push(`${ev}: announce: status "${t}" (state ${j + 1} of the event) not written; the next write is ${wi < ws.length ? JSON.stringify(ws[wi].text) : 'none'}`);
+          break;
         }
+        if (!problems.length && wi < ws.length) problems.push(`${ev}: announce: write(s) with no state change: ${JSON.stringify(ws.slice(wi).map((x) => x.text))}`);
       }
       // onSearchChange: this event's calls are the model's, so the running state comes before the done state
-      if (P.build === 'head') {
-        const got = await P.page.evaluate((from) => window.__rec.search.slice(from), searchSeen);
-        if (fin > 0 && !got.some((st) => st.searching)) problems.push(`${ev}: model: onSearchChange gave no running state before the done state (${JSON.stringify(got)})`);
-        else if (JSON.stringify(got) !== JSON.stringify(mr)) problems.push(`${ev}: model: onSearchChange calls ${JSON.stringify(got)}, model ${JSON.stringify(mr)}`);
-        searchSeen += got.length;
+      if (got) {
+        if (fin > 0 && !got.s.some((st) => st.searching)) problems.push(`${ev}: model: onSearchChange gave no running state before the done state (${JSON.stringify(got.s)})`);
+        else if (JSON.stringify(got.s) !== JSON.stringify(mr)) problems.push(`${ev}: model: onSearchChange calls ${JSON.stringify(got.s)}, model ${JSON.stringify(mr)}`);
+        searchSeen += got.s.length;
       }
       writesSeen += w.count;
       status = newStatus;

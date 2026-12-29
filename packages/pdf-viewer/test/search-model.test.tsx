@@ -274,11 +274,11 @@ async function sequence(seed: number): Promise<string[]> {
   const btn = (i: number) => v.host.querySelectorAll<HTMLButtonElement>('.ui-search > button')[i];
   const viaRef = async (label: string, fn: (h: PdfViewerHandle) => void) => {
     v.button.focus();
-    const y = window.scrollY;
+    const x = window.scrollX, y = window.scrollY;
     await act(async () => { fn(v.ref.current!); });
     await tick();
     if (document.activeElement !== v.button) problems.push(`${label}: focus moved to ${document.activeElement?.tagName}.${(document.activeElement as HTMLElement | null)?.className}`);
-    if (window.scrollY !== y) problems.push(`${label}: the host page scrolled`);
+    if (window.scrollX !== x || window.scrollY !== y) problems.push(`${label}: the host page scrolled`);
   };
   const n = 1 + Math.floor(r() * 40);
   const log: string[] = [];

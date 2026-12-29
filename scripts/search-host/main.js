@@ -15,7 +15,7 @@ import './host.css';
 
 const q = new URLSearchParams(location.search);
 const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false };
-const rec = (window.__rec = { search: [], zoom: [], writes: [], reads: [], loads: 0, errors: 0 });
+const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], loads: 0, errors: 0 });
 
 // the times at which page text is asked from the pdf.js worker (a search that waits for one cannot finish within one
 // render, so its "Searching…" must be written)
@@ -53,7 +53,7 @@ const render = (name) => root.render(wrap(h(PdfViewer, {
   sidebar: false,
   onDocumentLoad: () => { rec.loads++; },
   onError: () => { rec.errors++; },
-  onSearchChange: (s) => rec.search.push(s),
+  onSearchChange: (s) => { rec.search.push(s); rec.searchT.push(performance.now()); },
   onZoomChange: (zoom, scale) => rec.zoom.push([zoom, scale]),
 })));
 window.__open = (name) => render(name);

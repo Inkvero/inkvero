@@ -34,7 +34,7 @@
 //            message, name, instanceof Error). Allowed: how text is split into text nodes; the new code, details and
 //            cause; the new PASSWORD_REQUIRED and RENDER_FAILED calls; a network failure's TypeError becoming an
 //            Error; with the search box hidden, the search status in a hidden live region; with hits shown, hit boxes
-//            only on the pages near the view.
+//            only on the pages near the view (fewer of them, never more of any kind than the released build).
 //   axe      With a German label set, axe-core finds no violation that the released build without labels does not
 //            have.
 //   types    dist/index.d.ts exports ViewerLabels, defaultViewerLabels, ViewerError and ViewerErrorCode.
@@ -589,8 +589,11 @@ const reached = (set) => Object.entries(set).flatMap(([pf, states]) => Object.en
         const B = name.startsWith('hidden_status_') ? b.snap[k].filter((x) => !(hiddenRegion(k, x) && !A.includes(x))) : b.snap[k];
         if (JSON.stringify(A) === JSON.stringify(B)) continue;
         const sa = new Set(A), sb = new Set(B);
-        // allowed: hit boxes only on the pages near the view, so with hits shown the same kinds of element, fewer of them
-        if (name === 'hidden_status_hits' && k !== 'live' && sa.size === sb.size && [...sa].every((x) => sb.has(x))) continue;
+        // allowed: hit boxes only on the pages near the view, so with hits shown the same kinds of element, fewer of
+        // them; no kind may appear more often than in the released build (more boxes fail)
+        const counts = (list) => list.reduce((c, x) => c.set(x, (c.get(x) ?? 0) + 1), new Map());
+        const ca = counts(A), cb = counts(B);
+        if (name === 'hidden_status_hits' && k !== 'live' && sa.size === sb.size && [...sa].every((x) => sb.has(x)) && [...cb].every(([x, n]) => n <= ca.get(x))) continue;
         diffs.push(`${platform}/${name} ${k}: released only ${JSON.stringify([...sa].filter((x) => !sb.has(x)).slice(0, 4))}, current only ${JSON.stringify([...sb].filter((x) => !sa.has(x)).slice(0, 4))}`);
       }
       // errors: the new PASSWORD_REQUIRED and RENDER_FAILED calls are allowed; a network failure's TypeError becomes an Error
