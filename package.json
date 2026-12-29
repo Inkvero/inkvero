@@ -24,7 +24,8 @@
     "test:release": "node --test \"scripts/*.test.mjs\"",
     "check:csp": "node scripts/csp-check.mjs",
     "check:labels": "node scripts/labels-check.mjs",
-    "check:search": "node scripts/search-check.mjs"
+    "check:search": "node scripts/search-check.mjs",
+    "check:sidebar": "node scripts/sidebar-check.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "3.1.0",

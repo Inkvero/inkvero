@@ -1,0 +1,590 @@
+// Copyright 2026 The Inkvero Authors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Checks the viewer's sidebar in Chromium: the ref (getSidebar, setSidebar), the controlled prop (sidebarState), the
+// built-in button and tabs, and onSidebarChange. The viewer, as built in packages/pdf-viewer/dist, is mounted in the
+// host page of scripts/search-host/ (served with the strict policy of scripts/csp-policy.mjs), placed so that its
+// lower half is below the window's bottom edge, on generated documents (scripts/search-test-documents.mjs).
+//
+//   npm run build:packages
+//   npm run check:sidebar
+//   node scripts/sidebar-check.mjs --sequences 200 --seed 7 --work <dir>
+//
+//   --sequences <n>      random sequences (default 30), half of them with the host holding the state
+//   --seed <n>           first seed of the sequences (default 1)
+//   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.3.0; fetched with npm pack)
+//   --base-dist <dir>    use this dist/ folder as the released build instead of fetching it
+//   --no-compare         skip the comparison with the released build
+//   --work <dir>         working folder (default node_modules/.tmp/sidebar-check); the report is report.json in it
+//
+// What it checks:
+//   types     dist/index.d.ts exports SidebarState and names the new methods and props; a host file written for the
+//             released build's types compiles against this build's types.
+//   sequences After every event of a sequence (ref calls from a host button and from a timer, two or three calls in
+//             one timer with getSidebar() read after each, the built-in button and tabs, the host's own state changes
+//             and its answers to the calls (accept, ignore, refuse the comments view, answer later), focus into the
+//             sidebar, document changes, setZoom in the same timer, a sidebar change while a search runs):
+//             getSidebar() and every onSidebarChange call equal a reference model; the button (aria-pressed, title),
+//             the sidebar, the selected tab and the pane are the drawn state; a host button that calls the ref keeps
+//             the focus (at once and 500 ms later); a removed part that had the focus gives it to the pages (close) or
+//             to the new tab (view change), never to body; the host page never scrolls; at fit-width, getZoom()
+//             equals the last onZoomChange call, a factor change is called once and no call comes without a change;
+//             after a sidebar change during a search, the current hit is inside the scroll area once the search ends
+//             (also as fixed cases on 50 and 500 pages, the sidebar opened, closed or switched 30 ms after the search).
+//   compare   A host that uses none of the new members sees the released build's sidebar, button, tab, title, zoom,
+//             scroll position, current page, focus and thumbnail list scroll, for every `sidebar` value and three
+//             toolbars, through a fixed walk; also with sidebarState and onSidebarChange given as undefined.
+//   page      With the viewer's lower half below the window, the released build's thumbnail list scrolls the host
+//             page (300 px) and this build's does not.
+import { chromium } from 'playwright-core';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import * as pdflib from 'pdf-lib';
+import { hostSite, releasedDist, root, startServer } from './lib/viewer-host.mjs';
+import { drawSearchDocument, expectedHits, rng, searchLayout } from './search-test-documents.mjs';
+
+const { defaultViewerLabels: L } = await import('../packages/pdf-viewer/src/labels.ts');
+const argv = process.argv.slice(2);
+const option = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
+const SEQUENCES = Number(option('--sequences', 30));
+const SEED = Number(option('--seed', 1));
+const baseVersion = option('--base', '0.3.0');
+const compare = !argv.includes('--no-compare');
+const work = path.resolve(option('--work', path.join(root, 'node_modules/.tmp/sidebar-check')));
+mkdirSync(work, { recursive: true });
+const logFile = path.join(work, 'log.txt');
+writeFileSync(logFile, '');
+const log = (...a) => { const s = a.join(' '); console.log(s); writeFileSync(logFile, s + '\n', { flag: 'a' }); };
+
+const headDist = path.join(root, 'packages/pdf-viewer/dist');
+if (!existsSync(path.join(headDist, 'index.js'))) { console.error('packages/pdf-viewer/dist is missing: run npm run build:packages'); process.exit(2); }
+const DOCS = { d3: searchLayout(3, 31), d50: searchLayout(50, 32), d500: searchLayout(500, 33) };
+mkdirSync(path.join(work, 'docs'), { recursive: true });
+for (const [name, layout] of Object.entries(DOCS)) writeFileSync(path.join(work, 'docs', `${name}.pdf`), await drawSearchDocument(pdflib, layout));
+
+// ---- the page -----------------------------------------------------------------------------------------------------
+let browser, port;
+async function open(build, params) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(`http://127.0.0.1:${port}/${build}/index.html?${params}`, { waitUntil: 'load' });
+  const P = { context, page, errors, build };
+  if (!/(^|&)file=none/.test(params)) await loaded(P, 1);
+  return P;
+}
+const loaded = (P, n) => P.page.waitForFunction((n) => window.__rec.loads + window.__rec.errors >= n, n, { timeout: 30000 });
+/** Settled: no search running, two frames drawn and the main thread quiet for a moment. */
+async function settle(P, ms = 300) {
+  await P.page.waitForFunction(() => !window.__viewer?.getSearchState?.().searching, null, { timeout: 60000 });
+  await P.page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await P.page.waitForTimeout(ms);
+}
+
+/** What the viewer shows now. */
+const view = (P) => P.page.evaluate((sidebarLabel) => {
+  const v = window.__viewer;
+  const btn = document.querySelector(`.ui-topbar button[aria-label="${sidebarLabel}"]`);
+  const aside = document.querySelector('.ui-sidebar');
+  const tabs = aside ? [...aside.querySelectorAll('[role="tab"]')] : [];
+  const a = document.activeElement;
+  const sc = document.querySelector('.ui-viewer-scroll');
+  const r = sc.getBoundingClientRect();
+  const vis = { left: r.left + sc.clientLeft, top: r.top + sc.clientTop, right: r.left + sc.clientLeft + sc.clientWidth, bottom: r.top + sc.clientTop + sc.clientHeight };
+  const on = [...document.querySelectorAll('.search-hit.on')].map((e) => { const b = e.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom }; });
+  const pg = document.querySelector('.page');
+  const thumbs = aside?.querySelector('.ui-thumbs');
+  const focusOf = (el) => {
+    if (!el || el === document.body) return 'body';
+    if (el.id) return el.id;
+    if (el.matches('.ui-viewer-scroll')) return 'scroller';
+    if (el.matches('[role="tab"]')) return `tab:${tabs.indexOf(el)}`;
+    if (el.closest('.ui-sidebar')) return 'pane';
+    if (el === btn) return 'button';
+    return `${el.tagName}.${el.className}`;
+  };
+  return {
+    side: v.getSidebar ? v.getSidebar() : null, frozen: v.getSidebar ? Object.isFrozen(v.getSidebar()) : true,
+    calls: window.__rec.side.slice(), gets: window.__rec.sideGets.slice(), callsFrozen: window.__rec.side.every((s) => Object.isFrozen(s)),
+    button: btn ? { pressed: btn.getAttribute('aria-pressed'), title: btn.title, disabled: btn.disabled } : null,
+    aside: !!aside, selected: tabs.map((t, i) => (t.getAttribute('aria-selected') === 'true' ? i : -1)).filter((i) => i >= 0),
+    pane: aside ? [aside.querySelector('.ui-thumbs') && 'thumbnails', aside.querySelector('.ui-outline, .ui-outline-empty') && 'bookmarks', aside.querySelector('.ui-comments, .ui-comments-empty') && 'comments'].filter(Boolean) : [],
+    focus: focusOf(a), scrollX, scrollY, vis, on,
+    zoom: v.getZoom ? v.getZoom() : null, zoomCalls: window.__rec.zoom.length, lastZoom: window.__rec.zoom[window.__rec.zoom.length - 1] ?? null,
+    scale: pg ? pg.getBoundingClientRect().width : 0, scrollTop: sc.scrollTop, page: v.getCurrentPage(), thumbsTop: thumbs ? thumbs.scrollTop : null,
+    search: v.getSearchState ? v.getSearchState() : null,
+  };
+}, L.sidebar);
+
+// ---- the reference model (the plan's table) -----------------------------------------------------------------------
+const VIEWS = ['thumbnails', 'bookmarks', 'comments'];
+const ABSENT = '__absent__';
+const norm = (x) => ({ open: x?.open === true, view: VIEWS.includes(x?.view) ? x.view : 'thumbnails' });
+const eq = (a, b) => a.open === b.open && a.view === b.view;
+const show = (s) => (s ? `${s.open ? 'open' : 'closed'}/${s.view}` : String(s));
+const held = (h) => h !== ABSENT && h !== undefined;
+const setTarget = (x) => (cur) => (x === true || x === false ? { open: x, view: cur.view } : VIEWS.includes(x) ? { open: true, view: x } : null);
+class Model {
+  constructor(host, sidebar, doc) {
+    this.host = host; this.ctl = held(host);
+    this.drawn = this.ctl ? norm(host) : { open: sidebar !== false, view: typeof sidebar === 'string' && sidebar !== ABSENT ? sidebar : 'thumbnails' };
+    this.state = this.drawn; this.chain = null; this.pending = []; this.calls = []; this.gets = [];
+    this.doc = doc; this.policy = 'accept'; this.late = []; this.ask = false; this.focus = 'body';
+  }
+  answer(t) {
+    if (!this.ask) return;
+    if (this.policy === 'accept' || (this.policy === 'partial' && t.view !== 'comments')) this.host = t;
+    else if (this.policy === 'late') this.late.push(t);
+  }
+  change(f) {
+    if (!this.ctl) {
+      const t = f(this.state);
+      if (!t || eq(t, this.state)) return;
+      this.state = t; this.pending.push(t);
+      return;
+    }
+    const cur = this.chain ?? this.drawn, t = f(cur);
+    if (!t || eq(t, cur)) return;
+    this.chain = t; this.calls.push(t); this.gets.push(this.drawn); this.answer(t);
+  }
+  render() {
+    const before = this.drawn, wasCtl = this.ctl;
+    this.ctl = held(this.host);
+    this.drawn = this.ctl ? norm(this.host) : wasCtl ? this.drawn : this.state;
+    this.state = this.drawn; this.chain = null;
+    if (this.focus === 'pane' || this.focus.startsWith('tab:')) {
+      if (!(this.drawn.open && this.doc)) this.focus = this.doc ? 'scroller' : 'body';
+      else if (this.focus === 'pane' && this.drawn.view !== before.view) this.focus = `tab:${VIEWS.indexOf(this.drawn.view)}`;
+    }
+    const list = this.pending;
+    this.pending = [];
+    for (const s of list) { this.calls.push(s); this.gets.push(this.state); this.answer(s); }
+    if (held(this.host) !== this.ctl || (this.ctl && !eq(norm(this.host), this.drawn))) this.render();
+  }
+}
+
+function checkState(m, now, toolbar, label) {
+  const bad = [];
+  if (!now.side || !eq(now.side, m.state)) bad.push(`getSidebar ${JSON.stringify(now.side)}, model ${show(m.state)}`);
+  if (!now.frozen || !now.callsFrozen) bad.push('a state that is not frozen');
+  const calls = now.calls.map(show).join(' '), want = m.calls.map(show).join(' ');
+  if (calls !== want) bad.push(`onSidebarChange calls [${calls}], model [${want}]`);
+  const gets = now.gets.map(show).join(' '), wantGets = m.gets.map(show).join(' ');
+  if (gets !== wantGets) bad.push(`getSidebar() inside the calls [${gets}], model [${wantGets}]`);
+  if (toolbar === 'all') {
+    if (!now.button) bad.push('no sidebar button');
+    else {
+      if (now.button.pressed !== String(m.drawn.open)) bad.push(`button aria-pressed ${now.button.pressed}, drawn ${show(m.drawn)}`);
+      if (now.button.title !== (m.drawn.open ? L.hideSidebar : L.showSidebar)) bad.push(`button title "${now.button.title}", drawn ${show(m.drawn)}`);
+      if (now.button.disabled !== !m.doc) bad.push(`button disabled ${now.button.disabled} with ${m.doc ? 'a' : 'no'} document`);
+    }
+  } else if (now.button) bad.push(`a sidebar button with toolbar ${toolbar}`);
+  const shown = m.drawn.open && !!m.doc;
+  if (now.aside !== shown) bad.push(`sidebar ${now.aside ? 'present' : 'absent'}, drawn ${show(m.drawn)} with ${m.doc ? 'a' : 'no'} document`);
+  if (now.aside) {
+    const want = VIEWS.includes(m.drawn.view) ? [VIEWS.indexOf(m.drawn.view)] : [];
+    if (now.selected.join() !== want.join()) bad.push(`selected tabs [${now.selected}], drawn ${show(m.drawn)}`);
+    if (now.pane.join() !== (VIEWS.includes(m.drawn.view) ? m.drawn.view : '')) bad.push(`pane [${now.pane}], drawn ${show(m.drawn)}`);
+  }
+  if (m.focus !== 'other' && now.focus !== m.focus) bad.push(`focus on ${now.focus}, model ${m.focus}`);
+  if (now.scrollX !== 0 || now.scrollY !== 0) bad.push(`the host page scrolled to ${now.scrollX}, ${now.scrollY}`);
+  return bad.map((b) => `${label}: ${b}`);
+}
+
+/** The zoom reports of an event at fit-width: getZoom() is the last call, no call repeats the one before, and a
+ *  sidebar change alone gives one call when the factor changed and none when it did not. */
+function checkZoom(before, now, calls, alone, label) {
+  const bad = [];
+  if (now.lastZoom && (now.lastZoom[0] !== now.zoom.zoom || now.lastZoom[1] !== now.zoom.scale)) bad.push(`getZoom ${JSON.stringify(now.zoom)}, last onZoomChange ${JSON.stringify(now.lastZoom)}`);
+  let prev = before.lastZoom;
+  for (const c of calls) { if (prev && c[0] === prev[0] && c[1] === prev[1]) bad.push(`an onZoomChange call without a change: ${JSON.stringify(c)}`); prev = c; }
+  const changed = before.zoom.zoom !== now.zoom.zoom || before.zoom.scale !== now.zoom.scale;
+  if (alone && calls.length !== (changed ? 1 : 0)) bad.push(`${calls.length} onZoomChange calls for ${changed ? 'a change' : 'no change'} (${JSON.stringify(calls)})`);
+  return bad.map((b) => `${label}: zoom: ${b}`);
+}
+
+// ---- sequences ----------------------------------------------------------------------------------------------------
+const SET_VALUES = [true, false, 'thumbnails', 'bookmarks', 'comments', true, false, 'bookmarks', 'comments', 'pages', null, 1, {}];
+const STATES = VIEWS.flatMap((view) => [{ open: true, view }, { open: false, view }]);
+const BAD_STATES = [{ open: 'yes', view: 'comments' }, { open: true, view: 'pages' }, {}, null];
+const lbl = (x) => (x === ABSENT ? 'absent' : x === undefined ? 'undefined' : JSON.stringify(x));
+
+// what the sequences exercised (so that a zero is not a zero from a check never made)
+const stats = { events: 0, held: 0, calls: 0, focusMoved: 0, zoomChecks: 0, zoomChanged: 0, hitChecks: 0, hostButton: 0 };
+async function sequence(seed, ctlStart) {
+  const r = rng(seed);
+  const pick = (a) => a[Math.floor(r() * a.length)];
+  const strict = r() < 0.5;
+  const toolbar = pick(['all', 'all', 'noside', 'off']);
+  const sidebar = pick([ABSENT, true, false, 'thumbnails', 'bookmarks', 'comments']);
+  const host = ctlStart ? pick(STATES) : ABSENT;
+  let doc = pick(['d3', 'd50', 'd50']);
+  const params = `file=${doc}&toolbar=${toolbar}&below=1${strict ? '&strict=1' : ''}&sidebar=${sidebar === ABSENT ? 'absent' : sidebar}${ctlStart ? `&state=${encodeURIComponent(JSON.stringify(host))}` : ''}`;
+  const P = await open('head', params);
+  const m = new Model(host, sidebar, doc);
+  const problems = [];
+  const labels = [`seed ${seed}: ${params}`];
+  const syncAsk = async () => { m.ask = m.ctl; await P.page.evaluate(([ask, policy]) => { window.__side.ask = ask; window.__side.policy = policy; }, [m.ask, m.policy]); };
+  let loads = 1;
+  const n = 1 + Math.floor(r() * 25);
+  try {
+    problems.push(...checkState(m, await view(P), toolbar, 'after mount'));
+    for (let e = 0; e < n && problems.length === 0; e++) {
+      const k = r();
+      let label = '', sideChange = false, alone = true, hostButton = false, hitCheck = false;
+      await syncAsk();
+      const before = await view(P);
+      if (k < 0.18) {
+        // a ref call from the host button, which has the focus
+        const x = pick(SET_VALUES);
+        label = `host button: setSidebar(${lbl(x)})`;
+        m.change(setTarget(x));
+        await P.page.evaluate((x) => { window.__action = () => window.__viewer.setSidebar(x); }, x);
+        await P.page.click('#host-button');
+        m.focus = 'host-button'; hostButton = await P.page.evaluate(() => document.activeElement?.id); sideChange = true;
+      } else if (k < 0.3) {
+        // two or three calls in one timer, getSidebar() and the number of calls read after each
+        const actions = [];
+        const count = 2 + Math.floor(r() * 2);
+        for (let i = 0; i < count; i++) {
+          const j = r();
+          if (j < 0.6) actions.push({ k: 'set', x: pick(SET_VALUES) });
+          else if (j < 0.8) actions.push({ k: 'state', x: r() < 0.75 ? pick(STATES) : pick([...BAD_STATES, ABSENT, undefined]) });
+          else actions.push({ k: 'zoom', x: pick([2, 'fit-width', 'fit-page']) });
+        }
+        label = `timer: ${actions.map((a) => (a.k === 'set' ? `setSidebar(${lbl(a.x)})` : a.k === 'state' ? `host state ${lbl(a.x)}` : `setZoom(${lbl(a.x)})`)).join(' + ')}`;
+        const want = [];
+        for (const a of actions) {
+          if (a.k === 'set') { m.change(setTarget(a.x)); want.push({ get: show(m.state), calls: m.calls.length }); } else if (a.k === 'state') m.host = a.x;
+        }
+        const got = await P.page.evaluate((actions) => new Promise((resolve) => setTimeout(() => {
+          const out = [];
+          for (const a of actions) {
+            if (a.k === 'set') { window.__viewer.setSidebar(a.x); const s = window.__viewer.getSidebar(); out.push({ get: `${s.open ? 'open' : 'closed'}/${s.view}`, calls: window.__rec.side.length }); }
+            else if (a.k === 'state') window.__setSidebarState(a.x);
+            else window.__viewer.setZoom(a.x);
+          }
+          resolve(out);
+        }, 0)), actions);
+        if (JSON.stringify(got) !== JSON.stringify(want)) problems.push(`event ${e + 1} (${label}): inside the timer ${JSON.stringify(got)}, model ${JSON.stringify(want)}`);
+        sideChange = true; alone = !actions.some((a) => a.k === 'zoom');
+      } else if (k < 0.4) {
+        label = 'built-in button';
+        if (before.button && !before.button.disabled) {
+          m.change((cur) => ({ open: !cur.open, view: cur.view }));
+          await P.page.click(`.ui-topbar button[aria-label="${L.sidebar}"]`);
+          m.focus = 'other';
+        }
+        sideChange = true;
+      } else if (k < 0.5) {
+        const i = Math.floor(r() * 3);
+        label = `tab ${VIEWS[i]}`;
+        if (before.aside) {
+          m.change(() => ({ open: true, view: VIEWS[i] }));
+          await P.page.click(`.ui-sidebar [role="tab"]:nth-of-type(${i + 1})`);
+          m.focus = `tab:${i}`;
+        }
+        sideChange = true;
+      } else if (k < 0.6) {
+        // the host changes its sidebarState from the host button
+        const x = r() < 0.7 ? pick(STATES) : r() < 0.5 ? pick(BAD_STATES) : pick([ABSENT, undefined, held(m.host) ? { ...m.host } : pick(STATES)]);
+        label = `host button: host state ${lbl(x)}`;
+        m.host = x;
+        await P.page.evaluate((x) => { window.__action = () => window.__setSidebarState(x); }, x);
+        await P.page.click('#host-button');
+        m.focus = 'host-button'; hostButton = await P.page.evaluate(() => document.activeElement?.id); sideChange = true;
+      } else if (k < 0.64) {
+        m.policy = pick(['accept', 'accept', 'ignore', 'partial', 'late']);
+        label = `policy ${m.policy}`;
+      } else if (k < 0.68) {
+        label = `late answers (${m.late.length})`;
+        const list = m.late.splice(0);
+        await P.page.evaluate(() => { window.__action = () => window.__applyLate(); });
+        await P.page.click('#host-button');
+        // each answer is its own render (the host button runs them one after another in one click: one render)
+        if (list.length) m.host = list[list.length - 1];
+        m.focus = 'host-button'; sideChange = true;
+      } else if (k < 0.76) {
+        // the focus into the sidebar, then a change from a timer (the focus is not on a host button)
+        const into = await P.page.evaluate(([pane, i]) => {
+          const aside = document.querySelector('.ui-sidebar');
+          const t = aside?.querySelector('.ui-thumb-body, .ui-comments-bar input');
+          if (t && pane) { t.focus({ preventScroll: true }); return 'pane'; }
+          const tab = aside?.querySelectorAll('[role="tab"]')[i];
+          if (tab) { tab.focus({ preventScroll: true }); return `tab:${i}`; }
+          return null;
+        }, [r() < 0.6, Math.floor(r() * 3)]);
+        if (into) m.focus = into;
+        const x = pick(SET_VALUES);
+        label = `focus into the sidebar (${into}), then timer: setSidebar(${lbl(x)})`;
+        m.change(setTarget(x));
+        await P.page.evaluate((x) => new Promise((res) => setTimeout(() => { window.__viewer.setSidebar(x); res(); }, 0)), x);
+        sideChange = true;
+      } else if (k < 0.84) {
+        const d = pick(['d3', 'd50', 'none', 'notpdf']);
+        const x = pick(SET_VALUES);
+        label = `document ${d} + timer: setSidebar(${lbl(x)}) while it loads`;
+        const reload = d !== doc || d === 'notpdf';
+        if (reload) m.doc = null;
+        await P.page.evaluate(([d, x]) => new Promise((res) => setTimeout(() => { window.__open(d); window.__viewer.setSidebar(x); res(); }, 0)), [d, x]);
+        m.change(setTarget(x));
+        m.render();
+        if (reload && d !== 'none') { loads++; await loaded(P, loads); }
+        doc = d;
+        m.doc = DOCS[d] ? d : null;
+        alone = false;
+      } else if (k < 0.92 && m.doc) {
+        // a sidebar change while a search runs; once it ends, the current hit is in view
+        const big = r() < 0.5;
+        if (big && doc !== 'd500') { m.doc = null; m.render(); await P.page.evaluate(() => window.__open('d500')); loads++; await loaded(P, loads); doc = 'd500'; m.doc = 'd500'; m.render(); }
+        const x = pick([true, false, 'bookmarks', 'thumbnails']);
+        const delay = pick([0, 30, 30, 120]);
+        label = `search('zigzag') on ${doc}, setSidebar(${lbl(x)}) ${delay} ms later`;
+        if (doc === 'd500') await settle(P);
+        const after = await view(P); // the zoom after the document change, before the search
+        Object.assign(before, { zoom: after.zoom, lastZoom: after.lastZoom, zoomCalls: after.zoomCalls });
+        const running = await P.page.evaluate(([x, delay]) => new Promise((res) => {
+          const v = window.__viewer;
+          v.search('zigzag');
+          setTimeout(() => { const s = v.getSearchState().searching; v.setSidebar(x); res(s); }, delay);
+        }), [x, delay]);
+        m.change(setTarget(x));
+        hitCheck = running && expectedHits(DOCS[doc], 'zigzag').length > 0;
+        if (!running) label += ' (the search had ended)';
+        sideChange = true;
+      } else {
+        label = 'wait';
+      }
+      if (!label.startsWith('document')) m.render();
+      await settle(P);
+      const now = await view(P);
+      const where = `event ${e + 1} (${label})`;
+      labels.push(label);
+      problems.push(...checkState(m, now, toolbar, where));
+      stats.events++;
+      if (m.ctl) stats.held++;
+      if ((before.focus === 'pane' || before.focus.startsWith('tab:')) && (now.focus === 'scroller' || (before.focus === 'pane' && now.focus.startsWith('tab:')))) stats.focusMoved++;
+      if (hostButton) {
+        stats.hostButton++;
+        if (hostButton !== 'host-button') problems.push(`${where}: focus on ${hostButton} at once`);
+        await P.page.waitForTimeout(500);
+        const later = await view(P);
+        if (later.focus !== 'host-button') problems.push(`${where}: focus on ${later.focus} 500 ms later`);
+      }
+      if (sideChange && typeof before.zoom?.zoom === 'string') {
+        const calls = await P.page.evaluate((from) => window.__rec.zoom.slice(from), before.zoomCalls);
+        problems.push(...checkZoom(before, now, calls, alone, where));
+        stats.zoomChecks++;
+        if (calls.length) stats.zoomChanged++;
+      }
+      if (hitCheck) {
+        stats.hitChecks++;
+        if (!now.on.length) problems.push(`${where}: no current highlight`);
+        for (const o of now.on) {
+          if (o.left < now.vis.left - 0.5 || o.right > now.vis.right + 0.5 || o.top < now.vis.top - 0.5 || o.bottom > now.vis.bottom + 0.5) {
+            problems.push(`${where}: the current hit ${JSON.stringify([o.left, o.top, o.right, o.bottom].map(Math.round))} is outside the scroll area ${JSON.stringify(Object.values(now.vis).map(Math.round))}`);
+          }
+        }
+      }
+      if (P.errors.length) problems.push(`${where}: page errors: ${P.errors.slice(0, 2).join('; ')}`);
+    }
+  } catch (e) {
+    problems.push(`error: ${String(e).split('\n')[0]}`);
+  }
+  stats.calls += m.calls.length;
+  await P.context.close();
+  return problems.length ? [labels.join(', '), ...problems.slice(0, 6)] : [];
+}
+
+// ---- a host that uses none of the new members: this build against the released one ------------------------------
+const WALK_TOOLBARS = ['all', 'withside', 'noside'];
+async function walk(build, params) {
+  const P = await open(build, `file=d50&callback=0&${params}`);
+  await settle(P, 500);
+  const steps = [];
+  const snap = async (label) => {
+    const v = await view(P);
+    steps.push({ label, aside: v.aside, selected: v.selected.join(), pressed: v.button?.pressed ?? null, title: v.button?.title ?? null, scale: Math.round(v.scale * 10) / 10,
+      scrollTop: v.scrollTop, page: v.page, focus: v.focus, thumbsTop: v.thumbsTop, scrollY: v.scrollY, scrollX: v.scrollX });
+  };
+  const button = `.ui-topbar button[aria-label="${L.sidebar}"]`;
+  await snap('start');
+  const hasButton = await P.page.$(button);
+  if (hasButton) { await P.page.click(button); await settle(P); await snap('button'); }
+  for (let i = 0; i < 3; i++) {
+    if (await P.page.$('.ui-sidebar')) { await P.page.click(`.ui-sidebar [role="tab"]:nth-of-type(${i + 1})`); await settle(P); await snap(`tab ${VIEWS[i]}`); }
+  }
+  if (hasButton) { await P.page.click(button); await settle(P); await snap('button again'); }
+  if (await P.page.$('.ui-sidebar') && !(await P.page.$('.ui-thumbs'))) { await P.page.click('.ui-sidebar [role="tab"]:nth-of-type(1)'); await settle(P); await snap('tab thumbnails again'); }
+  for (const p of [30, 5]) { await P.page.evaluate((p) => window.__viewer.goToPage(p), p); await settle(P, 500); await snap(`goToPage(${p})`); }
+  await P.page.evaluate(() => { document.querySelector('.ui-viewer-scroll').scrollTop += 2500; });
+  await settle(P, 500);
+  await snap('scroll area scrolled');
+  await P.page.evaluate(() => window.__open('d3'));
+  await loaded(P, 2); await settle(P, 500); await snap('document d3');
+  await P.page.evaluate(() => window.__open('d50'));
+  await loaded(P, 3); await settle(P, 500); await snap('document d50 again');
+  if (P.errors.length) steps.push({ label: 'page errors', errors: P.errors.slice(0, 2) });
+  await P.context.close();
+  return steps;
+}
+async function compareWithBase() {
+  const bad = [];
+  let rows = 0;
+  const rowsOf = [];
+  for (const sidebar of ['absent', 'true', 'false', 'thumbnails', 'bookmarks', 'comments']) for (const toolbar of WALK_TOOLBARS) rowsOf.push([`sidebar ${sidebar}, toolbar ${toolbar}`, `sidebar=${sidebar}&toolbar=${toolbar}`]);
+  // neither new prop, and both given as undefined: each against the released build without them
+  rowsOf.push(['no new props', 'sidebar=absent&toolbar=all'], ['sidebarState and onSidebarChange given as undefined', 'sidebar=absent&toolbar=all&explicit=1', 'sidebar=absent&toolbar=all']);
+  for (const [name, params, baseParams] of rowsOf) {
+    let a, b;
+    try {
+      a = await walk('base', baseParams ?? params);
+      b = await walk('head', params);
+    } catch (e) {
+      bad.push(`${name}: ${String(e).split('\n')[0]}`);
+      continue;
+    }
+    rows++;
+    if (a.length !== b.length) { bad.push(`${name}: ${b.length} steps, released ${a.length} (${b.map((s) => s.label)} / ${a.map((s) => s.label)})`); continue; }
+    a.forEach((s, i) => {
+      const t = b[i];
+      for (const key of Object.keys(s)) {
+        if (key === 'label') continue;
+        const near = key === 'scrollTop' || key === 'thumbsTop' ? (s[key] === null ? t[key] === null : t[key] !== null && Math.abs(s[key] - t[key]) <= 1) : JSON.stringify(s[key]) === JSON.stringify(t[key]);
+        if (!near) bad.push(`${name}, ${s.label}: ${key} ${JSON.stringify(t[key])}, released ${JSON.stringify(s[key])}`);
+      }
+    });
+  }
+  return { bad, rows };
+}
+
+/** With the viewer's lower half below the window: the released list scrolls the host page, this build's does not. */
+async function hostPageScroll() {
+  const out = {};
+  for (const build of ['base', 'head']) {
+    const r = [];
+    // thumbnails open, then page 30; and page 30, then opened by the button
+    let P = await open(build, 'file=d50&toolbar=all&below=1&sidebar=thumbnails&callback=0');
+    await settle(P, 500);
+    await P.page.evaluate(() => window.__viewer.goToPage(30));
+    await settle(P, 500);
+    r.push((await view(P)).scrollY);
+    await P.context.close();
+    P = await open(build, 'file=d50&toolbar=all&below=1&sidebar=false&callback=0');
+    await settle(P, 500);
+    await P.page.evaluate(() => window.__viewer.goToPage(30));
+    await settle(P, 500);
+    await P.page.evaluate((label) => document.querySelector(`.ui-topbar button[aria-label="${label}"]`).click(), L.sidebar);
+    await settle(P, 500);
+    r.push((await view(P)).scrollY);
+    await P.context.close();
+    out[build] = r;
+  }
+  return out;
+}
+
+/** Fixed cases at fit-width: search('zigzag'), and 30 ms later the sidebar opened or closed while the search runs;
+ *  once the search ends, the current hit is inside the scroll area and the zoom was reported once. */
+async function sidebarDuringSearch() {
+  const bad = [];
+  for (const doc of ['d50', 'd500']) {
+    for (const [start, x] of [['false', true], ['true', false], ['false', 'bookmarks']]) {
+      const where = `${doc}, sidebar ${start}, setSidebar(${JSON.stringify(x)}) 30 ms after search('zigzag')`;
+      const P = await open('head', `file=${doc}&toolbar=all&sidebar=${start}`);
+      await settle(P, 500);
+      const before = await view(P);
+      const running = await P.page.evaluate((x) => new Promise((res) => {
+        const v = window.__viewer;
+        v.search('zigzag');
+        setTimeout(() => { const s = v.getSearchState().searching; v.setSidebar(x); res(s); }, 30);
+      }), x);
+      await settle(P, 500);
+      const now = await view(P);
+      const calls = await P.page.evaluate((from) => window.__rec.zoom.slice(from), before.zoomCalls);
+      if (!running) bad.push(`${where}: the search had ended before the sidebar change`);
+      if (!now.on.length) bad.push(`${where}: no current highlight`);
+      for (const o of now.on) {
+        if (o.left < now.vis.left - 0.5 || o.right > now.vis.right + 0.5 || o.top < now.vis.top - 0.5 || o.bottom > now.vis.bottom + 0.5) {
+          bad.push(`${where}: the current hit ${JSON.stringify([o.left, o.top, o.right, o.bottom].map(Math.round))} is outside the scroll area ${JSON.stringify(Object.values(now.vis).map(Math.round))}`);
+        }
+      }
+      bad.push(...checkZoom(before, now, calls, true, where));
+      await P.context.close();
+    }
+  }
+  return bad;
+}
+
+/** A host file written for the released types compiles against the released and this build's types. */
+function hostTypes(baseDistDir) {
+  const dir = path.join(work, 'types');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'host.tsx'), `import { createRef } from 'react';
+import { PdfViewer, type PdfViewerHandle, type PdfViewerProps, type SidebarView, type ToolbarItem, type ViewerZoom } from '@inkvero/pdf-viewer';
+const viewer = createRef<PdfViewerHandle>();
+const view: SidebarView = 'comments';
+const tools: ToolbarItem[] = ['sidebar', 'pages'];
+const zoom: ViewerZoom = 'fit-page';
+const props: PdfViewerProps = { file: 'a.pdf', sidebar: view, toolbar: tools, initialZoom: zoom, onPageChange: (n: number) => void n };
+export const element = <PdfViewer ref={viewer} {...props} sidebar={false} />;
+export function use(): number { viewer.current?.goToPage(2); viewer.current?.setZoom(2); viewer.current?.download(); return viewer.current?.getPageCount() ?? 0; }
+`);
+  const results = {};
+  for (const [name, dist] of [['released', baseDistDir], ['head', headDist]]) {
+    writeFileSync(path.join(dir, `tsconfig.${name}.json`), JSON.stringify({
+      compilerOptions: { strict: true, noEmit: true, jsx: 'react-jsx', module: 'esnext', moduleResolution: 'bundler', target: 'es2022', skipLibCheck: true,
+        types: [], typeRoots: [path.join(root, 'node_modules/@types')], paths: { '@inkvero/pdf-viewer': [path.join(dist, 'index.d.ts')] } },
+      files: ['host.tsx'],
+    }));
+    try { execFileSync(path.join(root, 'node_modules/.bin/tsc'), ['-p', path.join(dir, `tsconfig.${name}.json`)], { encoding: 'utf8', cwd: dir }); results[name] = 'ok'; }
+    catch (e) { results[name] = String(e.stdout || e.message).split('\n').slice(0, 3).join(' '); }
+  }
+  return results;
+}
+
+// ---- run ----------------------------------------------------------------------------------------------------------
+const baseDistDir = compare ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
+const sites = { head: await hostSite(work, 'head', headDist) };
+if (compare) sites.base = await hostSite(work, 'base', baseDistDir);
+const { server, port: p } = await startServer(work, sites);
+port = p;
+browser = await chromium.launch();
+const report = { sequences: SEQUENCES, seed: SEED, base: baseVersion, verdicts: {} };
+let failed = 0;
+const verdict = (name, ok, text) => { report.verdicts[name] = { ok, text }; if (!ok) failed++; log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${text}`); };
+
+{
+  const dts = readFileSync(path.join(headDist, 'index.d.ts'), 'utf8');
+  const exported = /export\s*(type\s*)?\{[^}]*\bSidebarState\b[^}]*\}/.test(dts) || /export (interface|type) SidebarState\b/.test(dts);
+  const members = ['getSidebar', 'setSidebar', 'sidebarState', 'onSidebarChange'].filter((k) => !dts.includes(k));
+  const t = compare ? hostTypes(baseDistDir) : { released: 'ok', head: 'ok (not compared)' };
+  const ok = exported && !members.length && t.released === 'ok' && t.head.startsWith('ok');
+  verdict('types', ok, ok ? 'dist/index.d.ts exports SidebarState and names every new method and prop; a host file written for the released types compiles against both' : `SidebarState exported: ${exported}; missing: ${members.join(', ')}; host file: released ${t.released}, head ${t.head}`);
+}
+const failures = [];
+for (let i = 0; i < SEQUENCES; i++) {
+  const f = await sequence(SEED + i, i % 2 === 1).catch((e) => [`seed ${SEED + i}: ${String(e).split('\n')[0]}`]);
+  if (f.length) { failures.push(f); log(f.join('\n    ')); }
+  if (failures.length >= 5) break;
+}
+log(`exercised: ${JSON.stringify(stats)}`);
+report.stats = stats;
+verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${Math.floor(SEQUENCES / 2)} with the host holding the state): state, calls, button, tabs and pane as the model; focus kept or moved as named; the host page never scrolled; zoom reported once per change; the hit in view after a sidebar change during a search`);
+{
+  const d = await sidebarDuringSearch();
+  verdict('sidebar during search', d.length === 0, d.length ? d.join('; ') : "search('zigzag') on 50 and 500 pages, the sidebar opened, closed or switched 30 ms later: the hit is in view once the search ends, the zoom reported once");
+}
+if (compare) {
+  const c = await compareWithBase();
+  verdict('compare', c.bad.length === 0, c.bad.length ? `${c.bad.length} difference(s):\n    ${c.bad.slice(0, 20).join('\n    ')}` : `${c.rows} rows (every sidebar value with three toolbars, and the two hosts without the new props), the fixed walk as in ${baseVersion}`);
+  const s = await hostPageScroll();
+  const ok = s.base.every((y) => y > 0) && s.head.every((y) => y === 0);
+  verdict('page', ok, `host page scrollY after page 30 with the thumbnails open, and after opening them at page 30: released ${s.base.join(', ')} (must be > 0), this build ${s.head.join(', ')} (must be 0)`);
+}
+writeFileSync(path.join(work, 'report.json'), JSON.stringify({ ...report, failures }, null, 1));
+await browser.close();
+server.close();
+log(failed ? `\n${failed} check(s) FAILED` : '\nall checks passed');
+process.exit(failed ? 1 : 0);

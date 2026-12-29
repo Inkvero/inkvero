@@ -6,7 +6,7 @@ import { resolveAssets } from '@inkvero/core/assets';
 import { nameOf, pdfBlobOf, printPdf, readInput, saveBlob, type FileError } from '@inkvero/core/files';
 import { Icon } from '@inkvero/core/Icon';
 import { MOD } from '@inkvero/core/platform';
-import type { PdfViewerHandle, PdfViewerProps, SearchState, SidebarView, ToolbarItem, ViewerZoom } from './api';
+import type { PdfViewerHandle, PdfViewerProps, SearchState, SidebarState, SidebarView, ToolbarItem, ViewerZoom } from './api';
 import {
   documentTitle, findInPage, openDocument, pageSizes, pageText, PasswordCancelled, resolveDest, textContent, Unreadable,
   type Box, type Link, type PageText, type PDFDocumentProxy,
@@ -39,6 +39,22 @@ export const SEARCH_QUERY_MAX = 1000;
 interface Search { doc: Loaded | null; query: string; hits: Hit[]; index: number; searching: boolean }
 const IDLE: Search = { doc: null, query: '', hits: [], index: -1, searching: false };
 const stateOf = (s: Search): SearchState => Object.freeze({ query: s.query, count: s.hits.length, index: s.index, searching: s.searching });
+
+const VIEWS: SidebarView[] = ['thumbnails', 'bookmarks', 'comments'];
+const sideOf = (open: boolean, view: SidebarView): SidebarState => Object.freeze({ open, view });
+const sameSide = (a: SidebarState, b: SidebarState) => a.open === b.open && a.view === b.view;
+// A sidebarState as drawn: open only when `open` is true; a view that is not one of the three is thumbnails.
+const normSide = (s: unknown): SidebarState => {
+  const o = s as Partial<SidebarState> | null;
+  return sideOf(o?.open === true, VIEWS.includes(o?.view as SidebarView) ? o!.view! : 'thumbnails');
+};
+
+// Changes queued with their number; each is reported after the render that includes it, in order.
+type Reports<T> = { v: T; seq: number }[];
+function flush<T>(q: Reports<T>, shown: number, call: (v: T) => void) {
+  const k = q.findIndex((r) => r.seq > shown);
+  for (const r of q.splice(0, k < 0 ? q.length : k)) call(r.v);
+}
 
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 
@@ -73,7 +89,7 @@ function loadError(e: unknown, file: unknown, name: string): (l: ResolvedLabels)
 
 /** A read-only PDF viewer. Fills the element it is placed in; several can be on one page. */
 export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes<PdfViewerHandle>> = forwardRef<PdfViewerHandle, PdfViewerProps>(function PdfViewer(props, ref) {
-  const { file, fileName, assets, initialZoom = 'fit-width', toolbar = true, sidebar = true, className, style } = props;
+  const { file, fileName, assets, initialZoom = 'fit-width', toolbar = true, sidebar = true, sidebarState, className, style } = props;
   const webAssembly = props.webAssembly !== false;
   const labels = useMemo(() => resolveLabels(props.labels), [props.labels]);
   // the labels as they are now (for texts made after this render)
@@ -92,8 +108,11 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   useLayoutEffect(() => { zoomNow.current = zoom; });
   const [current, setCurrent] = useState(0);
   const [near, setNear] = useState<[number, number]>([0, 2]);
-  const [sideOpen, setSideOpen] = useState(sidebar !== false);
-  const [view, setView] = useState<SidebarView>(typeof sidebar === 'string' ? sidebar : 'thumbnails');
+  // The sidebar held by the host (controlled), as drawn; null while the viewer holds it.
+  const held = sidebarState === undefined ? null : normSide(sidebarState);
+  // The sidebar as last rendered, and the number of the last change it includes (the `sidebar` prop is the start).
+  const [shownSide, setShownSide] = useState(() => ({ s: held ?? sideOf(sidebar !== false, (typeof sidebar === 'string' ? sidebar : 'thumbnails') as SidebarView), seq: 0 }));
+  const drawnSide = held ?? shownSide.s;
   const [zoomMode, setZoomMode] = useState<ViewerZoom>(initialZoom);
   // The search as last rendered, and the number of the last change it includes.
   const [shownSearch, setShownSearch] = useState<{ s: Search; seq: number }>({ s: IDLE, seq: 0 });
@@ -116,7 +135,14 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const searchRun = useRef(0);
   // The search state: changed only by searchTo; read synchronously by the ref; each change queued for onSearchChange.
   const search = useRef<{ s: Search; state: SearchState; seq: number }>({ s: IDLE, state: stateOf(IDLE), seq: 0 });
-  const searchReports = useRef<{ state: SearchState; seq: number }[]>([]);
+  const searchReports = useRef<Reports<SearchState>>([]);
+  // The sidebar state: changed only by sidebarTo (or, controlled, set to the prop as drawn); read synchronously by the
+  // ref; each change queued for onSidebarChange. `asked`: controlled, the state the next ask of this task starts from.
+  const side = useRef(shownSide);
+  const sideReports = useRef<Reports<SidebarState>>([]);
+  const isHeld = useRef(!!held);
+  const asked = useRef<SidebarState | null>(null);
+  const lostFocus = useRef(false);
   const reportedZoom = useRef<{ zoom: ViewerZoom; scale: number }>({ zoom: initialZoom, scale: 1 });
 
   // The zoom mode: kept in a ref for the handlers and as state so that a change is shown and reported.
@@ -322,15 +348,15 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const searchTo = useCallback((next: Search) => {
     let { state, seq } = search.current;
     const now = stateOf(next);
-    if (JSON.stringify(now) !== JSON.stringify(state)) { state = now; searchReports.current.push({ state, seq: ++seq }); }
+    if (JSON.stringify(now) !== JSON.stringify(state)) { state = now; searchReports.current.push({ v: state, seq: ++seq }); }
     search.current = { s: next, state, seq };
     setShownSearch({ s: next, seq });
   }, []);
 
   // each change is reported after the render that shows it, in order
   useEffect(() => {
-    const q = searchReports.current, k = q.findIndex((r) => r.seq > shownSearch.seq);
-    for (const r of q.splice(0, k < 0 ? q.length : k)) latest.current.onSearchChange?.(r.state);
+    flush(searchReports.current, shownSearch.seq, (s) => latest.current.onSearchChange?.(s));
+    flush(sideReports.current, shownSide.seq, (s) => latest.current.onSidebarChange?.(s));
   });
 
   // a new document (or none) ends the search: a running one resolves 0; the box keeps its text
@@ -417,6 +443,40 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const statusText = searching ? labels.searching
     : found ? (found.hits.length ? labels.searchStatus(found.index + 1, found.hits.length) : labels.noMatches) : '';
 
+  // ---- sidebar --------------------------------------------------------------------------------------------------
+  // The one way the sidebar changes (the button, the tabs and the ref all come here), from the state now. Held by the
+  // host, it only asks, at once, from the state asked before in this task (the prop as drawn after it).
+  const sidebarTo = useCallback((to: (now: SidebarState) => SidebarState | null) => {
+    if (isHeld.current) {
+      const now = asked.current ?? side.current.s, next = to(now);
+      if (!next || sameSide(next, now)) return;
+      if (!asked.current) queueMicrotask(() => { asked.current = null; });
+      asked.current = next;
+      latest.current.onSidebarChange?.(next);
+      return;
+    }
+    const { s, seq } = side.current, next = to(s);
+    if (!next || sameSide(next, s)) return;
+    side.current = { s: next, seq: seq + 1 };
+    sideReports.current.push({ v: next, seq: seq + 1 });
+    setShownSide(side.current);
+  }, []);
+
+  // held by the host: the state is the prop as drawn (and stays so when the host lets go of it)
+  useLayoutEffect(() => {
+    if (held && !sameSide(held, side.current.s)) setShownSide(side.current = { s: held, seq: side.current.seq });
+  }, [held]);
+  const focusLost = useCallback(() => { lostFocus.current = true; }, []);
+  useLayoutEffect(() => {
+    isHeld.current = !!held;
+    asked.current = null;
+    // the part with the focus was removed by a change of the sidebar: the focus goes to the pages or the new tab
+    if (lostFocus.current) {
+      lostFocus.current = false;
+      if (doc) (drawnSide.open ? root.current?.querySelector<HTMLElement>('.ui-sidebar [aria-selected="true"]') : scroller.current)?.focus({ preventScroll: true });
+    }
+  });
+
   // ---- output ---------------------------------------------------------------------------------------------------
   const download = useCallback(() => {
     if (doc) saveBlob(pdfBlobOf(doc.bytes), doc.name || now().untitled, root.current);
@@ -450,11 +510,13 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     clearSearch,
     getSearchState: () => search.current.state,
     getZoom: () => ({ zoom: zoomMode, scale: zoom }),
+    getSidebar: () => side.current.s,
+    setSidebar: (v) => sidebarTo((now) => (v === true || v === false ? sideOf(v, now.view) : VIEWS.includes(v) ? sideOf(true, v) : null)),
     print,
     download,
     getCurrentPage: () => (doc ? current + 1 : 0),
     getPageCount: () => doc?.sizes.length ?? 0,
-  }), [goTo, applyZoom, runSearch, stepHit, clearSearch, print, download, doc, current, zoomMode, zoom]);
+  }), [goTo, applyZoom, runSearch, stepHit, clearSearch, sidebarTo, print, download, doc, current, zoomMode, zoom]);
 
   // ---- keys (only while focus is inside this viewer) ------------------------------------------------------------
   const onKeyDown = (e: KeyboardEvent) => {
@@ -487,8 +549,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
           {tools.map((t) => {
             switch (t) {
               case 'sidebar': return (
-                <button key={t} type="button" className="ui-btn icon" title={sideOpen ? labels.hideSidebar : labels.showSidebar} aria-label={labels.sidebar}
-                  aria-pressed={sideOpen} disabled={!doc} onClick={() => setSideOpen(!sideOpen)}><Icon name="sidebar" /></button>
+                <button key={t} type="button" className="ui-btn icon" title={drawnSide.open ? labels.hideSidebar : labels.showSidebar} aria-label={labels.sidebar}
+                  aria-pressed={drawnSide.open} disabled={!doc} onClick={() => sidebarTo((now) => sideOf(!now.open, now.view))}><Icon name="sidebar" /></button>
               );
               case 'pages': return <PageNav key={t} current={current} count={pageCount} onGo={goTo} labels={labels} />;
               case 'zoom': return (
@@ -516,7 +578,10 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
         </header>
       )}
       <div className="ui-workspace">
-        {doc && sideOpen && <Sidebar pdf={doc.pdf} sizes={doc.sizes} current={current} view={view} onView={setView} onGo={goTo} labels={labels} />}
+        {doc && drawnSide.open && (
+          <Sidebar pdf={doc.pdf} sizes={doc.sizes} current={current} view={drawnSide.view} onView={(v) => sidebarTo(() => sideOf(true, v))} onGo={goTo}
+            onFocusLost={focusLost} labels={labels} />
+        )}
         <div className="ui-viewer-scroll" ref={scroller} tabIndex={0} aria-label={doc ? doc.name || labels.untitled : labels.document}>
           {doc ? (
             <div className="ui-pages" ref={pagesEl}>

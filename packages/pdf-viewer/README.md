@@ -55,11 +55,13 @@ The viewer fills the element it is placed in: give that element a height.
 | `initialPage` | `number` | `1` | Page shown first. |
 | `initialZoom` | `number \| "fit-width" \| "fit-page"` | `"fit-width"` | Fit width is capped at 150%. |
 | `toolbar` | `boolean \| ToolbarItem[]` | `true` | Hide it, or pick and order the parts: `"sidebar"`, `"pages"`, `"zoom"`, `"search"`, `"print"`, `"download"`. |
-| `sidebar` | `boolean \| "thumbnails" \| "bookmarks" \| "comments"` | `true` (thumbnails) | Start with the sidebar on a view, or closed. |
+| `sidebar` | `boolean \| "thumbnails" \| "bookmarks" \| "comments"` | `true` (thumbnails) | The start value: the sidebar on a view, or closed. Read once at mount; later changes are ignored, and it is not read while `sidebarState` is given. |
+| `sidebarState` | `SidebarState` | | Controlled sidebar: while it is not `undefined`, the viewer draws exactly this state (see [Your own sidebar button](#your-own-sidebar-button)). |
 | `webAssembly` | `boolean` | `true` | With `false` the viewer never compiles WebAssembly. With the prop unset under such a policy the refused compile happens in pdf.js's worker, so a `securitypolicyviolation` listener in your page sees nothing; it shows as a console warning from the worker, and pdf.js then falls back to JavaScript by itself. See [Under a strict content security policy](https://github.com/Inkvero/inkvero/blob/main/docs/getting-started.md#under-a-strict-content-security-policy). |
 | `onDocumentLoad` | `(info: { name, pageCount, title? }) => void` | | |
 | `onPageChange` | `(page: number) => void` | | 1-based. |
 | `onSearchChange` | `(state: SearchState) => void` | | Every change of the search, from the built-in box or the handle, in order (see [Your own search field](#your-own-search-field)). |
+| `onSidebarChange` | `(state: SidebarState) => void` | | The sidebar changed (or, with `sidebarState`, is asked to change) from the built-in button and tabs or the handle (see [Your own sidebar button](#your-own-sidebar-button)). |
 | `onZoomChange` | `(zoom: ViewerZoom, scale: number) => void` | | The zoom mode (a number or `"fit-width"` / `"fit-page"`) or the factor pages are drawn at changed, from any source: once per change. |
 | `onError` | `(error: ViewerError) => void` | | Failures, each with a stable `code` (see [Errors](#errors)). A document that cannot be opened also shows its message in the viewer. |
 | `labels` | `Partial<ViewerLabels>` | English | The viewer's texts, for another language (see [Texts and languages](#texts-and-languages)). A missing key shows the English default. |
@@ -76,6 +78,8 @@ const matches = await viewer.current?.search('invoice'); // shows the first matc
 viewer.current?.searchNext(); viewer.current?.searchPrevious(); // the new 0-based index, -1 without matches
 viewer.current?.clearSearch();
 viewer.current?.getSearchState(); // { query, count, index, searching }
+viewer.current?.getSidebar(); // { open, view }
+viewer.current?.setSidebar('bookmarks'); // or true / false
 viewer.current?.getZoom(); // { zoom, scale }
 viewer.current?.print();
 viewer.current?.download();
@@ -91,6 +95,8 @@ viewer.current?.getCurrentPage(); viewer.current?.getPageCount();
 | `searchPrevious()` | `number` | Show the previous match, before the first the last; the new index, or -1. |
 | `clearSearch()` | | As `search('')`, and the built-in search box is emptied. |
 | `getSearchState()` | `SearchState` | The search now: `query` (as given, `''` without a search), `count` (0 while searching), `index` (0-based, -1 without a match), `searching`. |
+| `getSidebar()` | `SidebarState` | The sidebar now: `open` and `view` (see [Your own sidebar button](#your-own-sidebar-button)). |
+| `setSidebar(sidebar)` | | `true` opens the sidebar on its current view, `false` closes it, a view (`"thumbnails"`, `"bookmarks"`, `"comments"`) opens it on that view. Any other value is ignored. |
 | `getZoom()` | `{ zoom, scale }` | The zoom mode as set and the factor pages are drawn at, as shown. |
 | `print()` | `Promise<void>` | Print the original file. |
 | `download()` | | Save the original file. |
@@ -152,6 +158,110 @@ export function Reader({ file }: { file: string }): JSX.Element {
         onSearchChange={setSearch}
         onZoomChange={(_zoom, scale) => setPercent(Math.round(scale * 100))}
       />
+    </div>
+  );
+}
+```
+
+### Your own sidebar button
+
+The built-in sidebar button and tabs and the handle drive one sidebar state, `SidebarState` (`{ open, view }`). A host
+with its own button hides the toolbar (or leaves `"sidebar"` out of the list) and drives the sidebar through
+`setSidebar()` and `getSidebar()`. There are two ways to hold the state, and `onSidebarChange` means something
+different in each:
+
+- Uncontrolled (no `sidebarState`): the viewer holds the state, and `onSidebarChange` says it **changed**. It is called
+  once per change, in order, after the render that includes it. Changes made together (two `setSidebar()` calls in one
+  timer, say) are drawn once and still called one by one, so a call can carry a state that was never drawn.
+- Controlled (`sidebarState` given): the host holds the state, and `onSidebarChange` says it was **asked for**. It is
+  called at once (inside the `setSidebar()` call or the click), once per request that differs from the current state.
+  Within one task each request is computed from the previous one, so `setSidebar(true); setSidebar(false)` in one
+  timer asks "open" and then "closed". The viewer changes nothing until the host sets `sidebarState`.
+
+In both modes the state passed is frozen and is the same kind of value `getSidebar()` returns.
+
+- `setSidebar(true)` opens on the current view (unlike the `sidebar` prop, where `true` means thumbnails), `false`
+  closes, and a view opens on that view. Any other value is ignored: no change, no call, no error. It works without a
+  document: the state changes, and the sidebar is drawn once a document is shown.
+- `getSidebar()` returns the state now, also right after `setSidebar()` and inside `onSidebarChange`. With
+  `sidebarState` it is the state as last drawn.
+- Nothing is called for the start value at mount, for a document change, or when a prop changes (`sidebar`,
+  `sidebarState`, `toolbar`, the file).
+- The `sidebar` prop is only the start value and is read once at mount; it is not used with `sidebarState`.
+- While `sidebarState` is not `undefined`, the viewer draws exactly it. A value with bad fields is drawn as open only
+  when `open === true`, and an unknown view as thumbnails.
+- A host that does not update its `sidebarState` in `onSidebarChange` leaves the viewer unchanged: the built-in button
+  and tabs then do nothing.
+- Setting `sidebarState` back to `undefined` keeps the state last drawn, and the viewer holds it itself from then on.
+  Nothing is called for the switch, in either direction.
+- No call through the handle moves the focus, with one exception: when a change removes the part that has the focus (a
+  close while the focus is inside the sidebar, or a view change while the focus is inside the old pane), the focus
+  moves to the pages (the scroll area) on a close and to the newly selected tab on a view change, without scrolling the
+  page. A host button that calls `setSidebar()` keeps its focus.
+- The thumbnail list keeps the current page in view by scrolling only itself, never the page around the viewer.
+
+Known limits:
+
+- Closing the sidebar unmounts it, so the bookmarks' expanded rows and the comments' filter text start afresh when it
+  opens again.
+- The state is kept across a document change. While no document is shown the sidebar is not drawn and the button is
+  disabled, so `getSidebar().open` can be `true` while nothing is drawn.
+- In controlled mode `getSidebar()` lags the host's `setState` until the viewer is drawn with the new prop.
+- In a fit zoom mode, opening or closing the sidebar may change the zoom and call `onZoomChange` too. On a narrow
+  viewer the sidebar is an overlay and changes no zoom.
+
+The viewer holds the state, and the host's button and view picker call the handle:
+
+<!-- example: packages/pdf-viewer/test/examples/own-sidebar.tsx -->
+```tsx
+import { useRef, useState, type JSX } from 'react';
+import { PdfViewer, type PdfViewerHandle, type SidebarState, type SidebarView } from '@inkvero/pdf-viewer';
+
+// A document reader with its own "Contents" button and view picker; the viewer shows no toolbar and holds the sidebar.
+export function Reader({ file }: { file: string }): JSX.Element {
+  const viewer = useRef<PdfViewerHandle>(null);
+  // the same start as the `sidebar` prop below: nothing is called for it at mount
+  const [side, setSide] = useState<SidebarState>({ open: false, view: 'thumbnails' });
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: 600 }}>
+      <div>
+        <button type="button" aria-pressed={side.open} onClick={() => viewer.current?.setSidebar(!side.open)}>Contents</button>
+        <select value={side.view} aria-label="Contents view" onChange={(e) => viewer.current?.setSidebar(e.target.value as SidebarView)}>
+          <option value="thumbnails">Pages</option>
+          <option value="bookmarks">Bookmarks</option>
+          <option value="comments">Comments</option>
+        </select>
+      </div>
+      <PdfViewer ref={viewer} file={file} toolbar={false} sidebar={false} onSidebarChange={setSide} />
+    </div>
+  );
+}
+```
+
+The host holds the state: the viewer draws `sidebarState` and asks for every change through `onSidebarChange`:
+
+<!-- example: packages/pdf-viewer/test/examples/controlled-sidebar.tsx -->
+```tsx
+import { useState, type JSX } from 'react';
+import { PdfViewer, type SidebarState, type SidebarView } from '@inkvero/pdf-viewer';
+
+// The same reader holding the sidebar's state itself: the viewer draws `side` and asks for every change.
+export function Reader({ file }: { file: string }): JSX.Element {
+  const [side, setSide] = useState<SidebarState>({ open: false, view: 'thumbnails' });
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: 600 }}>
+      <div>
+        <button type="button" aria-pressed={side.open} onClick={() => setSide((s) => ({ ...s, open: !s.open }))}>Contents</button>
+        <select value={side.view} aria-label="Contents view" onChange={(e) => setSide({ open: true, view: e.target.value as SidebarView })}>
+          <option value="thumbnails">Pages</option>
+          <option value="bookmarks">Bookmarks</option>
+          <option value="comments">Comments</option>
+        </select>
+      </div>
+      {/* A host that does not call setSide in onSidebarChange keeps the viewer's own button and tabs from changing anything. */}
+      <PdfViewer file={file} sidebarState={side} onSidebarChange={setSide} />
     </div>
   );
 }
