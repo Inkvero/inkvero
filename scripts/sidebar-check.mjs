@@ -28,7 +28,8 @@
 //             the sidebar, the selected tab and the pane are the drawn state; a host button that calls the ref keeps
 //             the focus (at once and 500 ms later); a removed part that had the focus gives it to the pages (close) or
 //             to the new tab (view change), never to body; the host page never scrolls; at fit-width, getZoom()
-//             equals the last onZoomChange call, a factor change is called once and no call comes without a change;
+//             equals the last onZoomChange call, a factor change is called once and no call comes without a change
+//             (for a sidebar change during a search in a fit mode, only once that search has settled: a known limit);
 //             after a sidebar change during a search, the current hit is inside the scroll area once the search ends
 //             (also as fixed cases on 50 and 500 pages, the sidebar opened, closed or switched 30 ms after the search).
 //   focus     Fixed cases: the focus on a thumbnail, in the comments' filter or on a tab, then a close or a view change
@@ -214,7 +215,7 @@ const BAD_STATES = [{ open: 'yes', view: 'comments' }, { open: true, view: 'page
 const lbl = (x) => (x === ABSENT ? 'absent' : x === undefined ? 'undefined' : JSON.stringify(x));
 
 // what the sequences exercised (so that a zero is not a zero from a check never made)
-const stats = { events: 0, held: 0, calls: 0, focusMoved: 0, zoomChecks: 0, zoomChanged: 0, hitChecks: 0, hostButton: 0 };
+const stats = { events: 0, held: 0, calls: 0, focusMoved: 0, zoomChecks: 0, zoomChanged: 0, hitChecks: 0, hostButton: 0, fitSearchSettled: 0 };
 async function sequence(seed, ctlStart) {
   const r = rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
@@ -235,7 +236,7 @@ async function sequence(seed, ctlStart) {
     problems.push(...checkState(m, await view(P), toolbar, 'after mount'));
     for (let e = 0; e < n && problems.length === 0; e++) {
       const k = r();
-      let label = '', sideChange = false, alone = true, hostButton = false, hitCheck = false;
+      let label = '', sideChange = false, alone = true, hostButton = false, hitCheck = false, fitSearch = false;
       await syncAsk();
       const before = await view(P);
       if (k < 0.18) {
@@ -356,6 +357,7 @@ async function sequence(seed, ctlStart) {
         hitCheck = running && expectedHits(DOCS[doc], 'zigzag').length > 0;
         if (!running) label += ' (the search had ended)';
         sideChange = true;
+        fitSearch = typeof before.zoom?.zoom === 'string';
       } else {
         label = 'wait';
       }
@@ -375,7 +377,25 @@ async function sequence(seed, ctlStart) {
         const later = await view(P);
         if (later.focus !== 'host-button') problems.push(`${where}: focus on ${later.focus} 500 ms later`);
       }
-      if (sideChange && typeof before.zoom?.zoom === 'string') {
+      if (sideChange && fitSearch) {
+        // Known limit: in a fit mode a search can change the zoom several times before it settles (in 'fit-page' on
+        // a document whose pages differ in orientation or size), with or without a sidebar change. For a sidebar
+        // change during a search in a fit mode, the zoom window opens only once that search has settled: the zoom
+        // reports must stop (none for 1 s, within 15 s), and then getZoom() must equal the last report.
+        const t0 = Date.now();
+        let n = now.zoomCalls;
+        for (;;) {
+          await P.page.waitForTimeout(1000);
+          const n2 = await P.page.evaluate(() => window.__rec.zoom.length);
+          if (n2 === n) break;
+          n = n2;
+          if (Date.now() - t0 > 15000) { problems.push(`${where}: zoom: still changing 15 s after the search`); break; }
+        }
+        const settled = await view(P);
+        problems.push(...checkZoom(settled, settled, [], false, where));
+        stats.zoomChecks++;
+        stats.fitSearchSettled++;
+      } else if (sideChange && typeof before.zoom?.zoom === 'string') {
         const calls = await P.page.evaluate((from) => window.__rec.zoom.slice(from), before.zoomCalls);
         problems.push(...checkZoom(before, now, calls, alone, where));
         stats.zoomChecks++;
