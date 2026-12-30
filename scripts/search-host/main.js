@@ -7,6 +7,7 @@
 // ref call can be made from a button that has focus.
 // URL parameters:  file  a document under docs/ (without .pdf), "none" or "notpdf"     toolbar  all | nobox | off
 //                  strict  1 to mount the viewer inside React's StrictMode
+//                  sidebar  thumbnails | bookmarks | comments to open the sidebar on that view (closed without it)
 import { createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PdfViewer } from '@inkvero/pdf-viewer';
@@ -50,7 +51,7 @@ const render = (name) => root.render(wrap(h(PdfViewer, {
   file: fileOf(name),
   assets: 'inkvero/',
   toolbar: TOOLBARS[q.get('toolbar') ?? 'all'],
-  sidebar: false,
+  sidebar: ['thumbnails', 'bookmarks', 'comments'].includes(q.get('sidebar')) ? q.get('sidebar') : false,
   onDocumentLoad: () => { rec.loads++; },
   onError: () => { rec.errors++; },
   onSearchChange: (s) => { rec.search.push(s); rec.searchT.push(performance.now()); },
