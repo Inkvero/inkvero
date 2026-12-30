@@ -525,6 +525,7 @@ async function sequence(build, seed, big) {
         else if (res.end && t) {
           // the scroll stopped at the end and nothing scrolled since: the zoom shows the target
           sequenceDecisions[t.hit ? 'hit' : 'page']++;
+          log(`  seed ${seed}, event ${e + 1} (${label}): judged by the ${t.hit ? 'hit' : `page ${t.page}`}, the scroll at the end`);
           if (t.hit) hitCheck = true; else problems.push(...await pageShown(P, t.page, `event ${e + 1} (${label})`));
         } else { sequenceDecisions.place++; problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`)); }
         const unchanged = s0 === await scaleNow(); // a zoom call that changes no scale forgets the target
