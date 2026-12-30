@@ -974,7 +974,8 @@ async function fitPageBoundary() {
       };
       const n = sizesOf[doc]?.length ?? 3;
       await run('a slow wheel scroll to the end', { dir: 1, all: true, mustFail: true, place: true }, (P) => wheelTo(P, 40, atEnd));
-      await run('a slow wheel scroll back up from the end', { dir: -1, fromEnd: true, mustFail: true, place: true }, (P) => wheelTo(P, -40, atTop));
+      // back up from the end, the released build flips only at a boundary in the middle (x6, y7)
+      await run('a slow wheel scroll back up from the end', { dir: -1, fromEnd: true, mustFail: doc === 'x6' || doc === 'y7', place: true }, (P) => wheelTo(P, -40, atTop));
       await run('the scroll bar set to the end', { all: true, mustFail: doc === 'd3' }, (P) => P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); s.scrollTop = s.scrollHeight; }));
       await run('the scroll bar dragged to the end (20 px a frame)', { dir: 1, place: true }, (P) => P.page.evaluate(() => new Promise((done) => {
         const s = document.querySelector('.ui-viewer-scroll');
