@@ -59,7 +59,7 @@ function flush<T>(q: Reports<T>, shown: number, call: (v: T) => void) {
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 
 type Pages = HTMLCollectionOf<HTMLElement>;
-type Place = { index: number; frac: number; top?: number; xs?: [number, number]; at?: number };
+type Place = { index: number; frac: number; top?: number; xs?: [number, number]; at?: number; r?: number; end?: boolean };
 /** The first page whose bottom is below `y` (in the scroll area's content). */
 function firstBelow(kids: Pages, y: number): number {
   let lo = 0, hi = kids.length - 1;
@@ -209,12 +209,15 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   }, [file, fileName, resolved, webAssembly]);
 
   // ---- scrolling: current page and which pages to render ----------------------------------------------------------
+  // The page fit-page was last fitted to, and the scrollTop that the zoom's own restore left after a change of the
+  // current page: that scroll does not choose the current page again; the next one that moves does.
+  const fit = useRef(-1), kept = useRef(NaN);
   const track = useCallback(() => {
     const el = scroller.current, pages = pagesEl.current;
     if (!el || !pages || !pages.children.length) return;
     const kids = pages.children as Pages;
     const top = el.scrollTop, h = el.clientHeight;
-    setCurrent(pageAt(el, kids));
+    if (!(Math.abs(top - kept.current) < 1)) { kept.current = NaN; setCurrent(pageAt(el, kids)); }
     const a = firstBelow(kids, top - h), b = firstBelow(kids, top + 2 * h);
     setNear((r) => (r[0] === a && r[1] === b ? r : [a, b]));
   }, []);
@@ -233,11 +236,12 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   /** Keep the page on screen (and the position on it) in place across a zoom change. Read from the scroll area, not
    *  from the last render, so that a scroll made just before (in the same task) counts. */
-  const holdPosition = useCallback(() => {
+  const holdPosition = useCallback((byPage?: boolean) => {
     const el = scroller.current, kids = pagesEl.current?.children as Pages | undefined;
     if (!el || !kids?.length || anchor.current) return;
-    const index = pageAt(el, kids), p = kids[index];
-    anchor.current = { index, frac: (el.scrollTop - p.offsetTop) / Math.max(1, p.offsetHeight) };
+    // a zoom that the current page caused keeps the place at the reading line (or the end), so that page stays current
+    const index = pageAt(el, kids), p = kids[index], r = byPage ? el.clientHeight * 0.3 : 0;
+    anchor.current = { index, frac: (el.scrollTop + r - p.offsetTop) / Math.max(1, p.offsetHeight), r, end: byPage && atEnd(el) };
   }, []);
 
   // A zoom call: the target stays while nothing has scrolled since it, and is shown if the scroll stopped at the end.
@@ -262,7 +266,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const a = anchor.current, el = scroller.current, p = pagesEl.current?.children[a?.index ?? -1] as HTMLElement | undefined;
     if (!a || !el || !p) return;
     anchor.current = null;
-    el.scrollTop = a.top !== undefined ? p.offsetTop + a.top * zoom - 8 : p.offsetTop + a.frac * p.offsetHeight;
+    el.scrollTop = a.top !== undefined ? p.offsetTop + a.top * zoom - 8 : a.end ? el.scrollHeight : p.offsetTop + a.frac * p.offsetHeight - (a.r || 0);
+    if (a.r) kept.current = el.scrollTop;
     if (a.xs) showX(el, p, a.xs[0], a.xs[1], zoom);
     if (target.current) target.current.at = el.scrollTop; // nothing scrolled since the target: it stays
     track();
@@ -273,14 +278,16 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const el = scroller.current;
     if (!el || !doc) return;
     const ro = new ResizeObserver(() => {
+      const caused = fit.current !== current; // the first call after a change of the current page
+      fit.current = current;
       if (typeof mode.current === 'number') return;
       const next = zoomFor(mode.current), t = target.current;
       if (t && !anchor.current && Math.abs(el.scrollTop - t.at!) < 1 && Math.abs(zoomNow.current - next) > 0.001) anchor.current = t;
-      setZoomState((z) => (Math.abs(z - next) > 0.001 ? (holdPosition(), next) : z));
+      setZoomState((z) => (Math.abs(z - next) > 0.001 ? (holdPosition(caused), next) : z));
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [doc, zoomFor, holdPosition]);
+  }, [doc, zoomFor, holdPosition, current]);
 
   const zoomStep = (dir: 1 | -1) => {
     const next = dir > 0 ? STEPS.find((s) => s > zoom + 0.001) ?? ZOOM_MAX : [...STEPS].reverse().find((s) => s < zoom - 0.001) ?? ZOOM_MIN;
