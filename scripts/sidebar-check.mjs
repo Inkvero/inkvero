@@ -15,6 +15,7 @@
 //   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.3.0; fetched with npm pack)
 //   --base-dist <dir>    use this dist/ folder as the released build instead of fetching it
 //   --no-compare         skip the comparison with the released build
+//   --only <names>       run only these checks (comma-separated names as below)
 //   --work <dir>         working folder (default node_modules/.tmp/sidebar-check); the report is report.json in it
 //
 // What it checks:
@@ -41,6 +42,15 @@
 //             thumbnail 40 clicked before the resize zoom is reported: the same. setSidebar(x) and search('zigzag')
 //             in one task on warm pages in a fit mode: the current hit inside the scroll area. In every case the zoom
 //             reports follow the full rule (getZoom() the last one, once per change, none without a change).
+//   resize with the sidebar  Fixed cases: in a fit mode the zoom follows the width a frame after the sidebar opens or
+//             closes. The sidebar opened or closed by setSidebar() (the viewer holding the state, or the host holding it
+//             and accepting) or by the host setting sidebarState, at fit-width and at fit-page (a 600 px container,
+//             where the width limits it), with a scroll target in the same task: goToPage(40), goToPage(50),
+//             searchNext() to the hit on page 50 on warm pages, a click on thumbnail 50 or on the bookmark to a low
+//             place on page 50 (opening: clicked as soon as it is drawn, before the zoom is reported, except a
+//             bookmark's, whose pane reads the outline each time). Once the zoom is drawn: the page at the top of the
+//             scroll area (or the scroll at its end with it in view) and its left edge inside it, the place inside it,
+//             the hit wholly inside it; the zoom reported once per change, and it must change.
 //   compare   A host that uses none of the new members sees the released build's sidebar, button, tab, title, zoom,
 //             scroll position, current page, focus and thumbnail list scroll, for every `sidebar` value and three
 //             toolbars, through a fixed walk; also with sidebarState and onSidebarChange given as undefined.
@@ -51,7 +61,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import * as pdflib from 'pdf-lib';
-import { hostSite, NAV, releasedDist, root, startServer, writeNavDocument } from './lib/viewer-host.mjs';
+import { END, hostSite, NAV, releasedDist, root, startServer, writeNavDocument } from './lib/viewer-host.mjs';
 import { drawSearchDocument, expectedHits, rng, searchLayout } from './search-test-documents.mjs';
 
 const { defaultViewerLabels: L } = await import('../packages/pdf-viewer/src/labels.ts');
@@ -61,6 +71,8 @@ const SEQUENCES = Number(option('--sequences', 30));
 const SEED = Number(option('--seed', 1));
 const baseVersion = option('--base', '0.3.0');
 const compare = !argv.includes('--no-compare');
+const ONLY = option('--only', '') ? option('--only').split(',') : null;
+const wanted = (name) => !ONLY || ONLY.includes(name);
 const work = path.resolve(option('--work', path.join(root, 'node_modules/.tmp/sidebar-check')));
 mkdirSync(work, { recursive: true });
 const logFile = path.join(work, 'log.txt');
@@ -73,6 +85,7 @@ const DOCS = { d3: searchLayout(3, 31), d50: searchLayout(50, 32), d500: searchL
 mkdirSync(path.join(work, 'docs'), { recursive: true });
 for (const [name, layout] of Object.entries(DOCS)) writeFileSync(path.join(work, 'docs', `${name}.pdf`), await drawSearchDocument(pdflib, layout));
 await writeNavDocument(path.join(work, 'docs')); // n50: d50 with a bookmark and a comment leading to places on page 40
+await writeNavDocument(path.join(work, 'docs'), 'e50', END); // e50: the same, leading to places low on page 50
 
 // ---- the page -----------------------------------------------------------------------------------------------------
 let browser, port;
@@ -677,6 +690,98 @@ async function zoomWithSidebar() {
   return { bad, cases, pending };
 }
 
+/** Fixed cases (see "resize with the sidebar" above): the sidebar opened or closed through the handle or the prop, and
+ *  a scroll target set in the same task, before the fit zoom that follows the new width is drawn. */
+async function resizeWithSidebar() {
+  const bad = [];
+  let cases = 0, late = 0;
+  const ways = [
+    ['setSidebar()', ''],
+    ['setSidebar(), the host holding the state and accepting', 'ask'],
+    ['the host setting sidebarState', 'prop'],
+  ];
+  const targets = [
+    { name: 'goToPage(40)', doc: 'd50', view: 'thumbnails', call: ['goTo', 40], check: (P, w) => pageShown(P, 40, w), page: 40 },
+    { name: 'goToPage(50)', doc: 'd50', view: 'thumbnails', call: ['goTo', 50], check: (P, w) => pageShown(P, 50, w), page: 50 },
+    { name: "searchNext() to the hit on page 50 ('zigzag', warm pages)", doc: 'd50', view: 'thumbnails', call: ['next'], hit: true },
+    { name: 'thumbnail 50', doc: 'd50', view: 'thumbnails', click: ['.ui-sidebar .ui-thumb-body', 49], check: (P, w) => pageShown(P, 50, w), page: 50 },
+    { name: `the bookmark to page 50 (top ${Math.round(END.bookmark)})`, doc: 'e50', view: 'bookmarks', click: ['.ui-sidebar .ui-outline-item', 0], check: (P, w) => placeShown(P, 50, END.bookmark, w), page: 50 },
+  ];
+  for (const z of ['fit-width', 'fit-page']) {
+    const width = z === 'fit-width' ? 1000 : 600; // at 600 px the width limits fit-page, so the zoom changes with it
+    for (const [wayName, way] of ways) {
+      for (const opening of [false, true]) {
+        for (const t of targets) {
+          const where = `${t.doc} at ${z}, the sidebar ${opening ? 'opened' : 'closed'} by ${wayName} and ${t.name} in one task`;
+          const st = { open: !opening, view: t.view };
+          const P = await open('head', `file=${t.doc}&toolbar=all&width=${width}&sidebar=${t.view}${way ? `&state=${encodeURIComponent(JSON.stringify(st))}` : ''}`);
+          try {
+            await settle(P, 500);
+            if (way === 'ask') await P.page.evaluate(() => { window.__side.ask = true; });
+            if (!way && opening) { await P.page.evaluate(() => window.__viewer.setSidebar(false)); await settle(P, 300); }
+            await P.page.evaluate((z) => window.__viewer.setZoom(z), z);
+            await settle(P, 500);
+            await quiet(P);
+            if (t.hit) {
+              await P.page.evaluate(() => window.__viewer.search('zigzag'));
+              await settle(P, 300);
+            }
+            if (t.click && !opening) await P.page.waitForFunction(([sel, i]) => document.querySelectorAll(sel).length > i, t.click, { timeout: 30000 });
+            const before = await view(P);
+            const early = await P.page.evaluate(([way, opening, t, view0]) => new Promise((res) => {
+              const v = window.__viewer, n0 = window.__rec.zoom.length;
+              const change = () => {
+                const to = { open: opening, view: view0 };
+                if (way === 'prop') window.__setSidebarState(to); else v.setSidebar(opening ? view0 : false);
+              };
+              const target = () => {
+                if (t.click) document.querySelectorAll(t.click[0])[t.click[1]].click();
+                else if (t.call[0] === 'goTo') v.goToPage(t.call[1]);
+                else v.searchNext();
+              };
+              if (t.click && opening) {
+                // the part to click is drawn by the change: click it as soon as it is there
+                const mo = new MutationObserver(() => {
+                  const el = document.querySelectorAll(t.click[0])[t.click[1]];
+                  if (!el) return;
+                  mo.disconnect();
+                  const e = window.__rec.zoom.length === n0;
+                  el.click();
+                  res(e);
+                });
+                mo.observe(document.body, { childList: true, subtree: true });
+                change();
+                return;
+              }
+              if (t.click) { target(); change(); } else { change(); target(); }
+              res(true);
+            }), [way, opening, { click: t.click, call: t.call }, t.view]);
+            await settle(P, 500);
+            const now = await quiet(P);
+            const calls = await P.page.evaluate((from) => window.__rec.zoom.slice(from), before.zoomCalls);
+            if (!calls.length) bad.push(`${where}: the zoom did not change (the case is not tested)`);
+            if (!early) {
+              // the Bookmarks pane reads the outline each time it is shown: its items come after the zoom is reported
+              if (t.view === 'bookmarks') late++;
+              else bad.push(`${where}: the zoom was reported before the click (the case is not tested)`);
+            }
+            if (t.hit) bad.push(...hitInView(now, where));
+            else {
+              bad.push(...(await t.check(P, where)));
+              const x = await P.page.evaluate((n) => { const sc = document.querySelector('.ui-viewer-scroll'), a = sc.getBoundingClientRect(), p = document.querySelector(`.page[data-page-number="${n}"]`)?.getBoundingClientRect(); return p ? { left: p.left - a.left - sc.clientLeft, w: sc.clientWidth } : null; }, t.page);
+              if (x && (x.left < -0.5 || x.left >= x.w)) bad.push(`${where}: page ${t.page}'s left edge is ${Math.round(x.left)} px from the scroll area's left, outside 0 to ${x.w}`);
+            }
+            bad.push(...checkZoom(before, now, calls, true, where));
+            if (P.errors.length) bad.push(`${where}: page errors: ${P.errors.slice(0, 2).join('; ')}`);
+            cases++;
+          } finally { await P.context.close(); }
+        }
+      }
+    }
+  }
+  return { bad, cases, late };
+}
+
 /** Fixed cases, the viewer's lower half below the window: the focus inside the sidebar (on a thumbnail, or in the
  *  comments' filter), then the part removed by a close or a view change, through the handle or the controlled prop:
  *  the focus goes to the pages or to the new tab, never to body, and the host page does not scroll. */
@@ -746,7 +851,7 @@ const report = { sequences: SEQUENCES, seed: SEED, base: baseVersion, verdicts: 
 let failed = 0;
 const verdict = (name, ok, text) => { report.verdicts[name] = { ok, text }; if (!ok) failed++; log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${text}`); };
 
-{
+if (wanted('types')) {
   const dts = readFileSync(path.join(headDist, 'index.d.ts'), 'utf8');
   const exported = /export\s*(type\s*)?\{[^}]*\bSidebarState\b[^}]*\}/.test(dts) || /export (interface|type) SidebarState\b/.test(dts);
   const members = ['getSidebar', 'setSidebar', 'sidebarState', 'onSidebarChange'].filter((k) => !dts.includes(k));
@@ -755,27 +860,33 @@ const verdict = (name, ok, text) => { report.verdicts[name] = { ok, text }; if (
   verdict('types', ok, ok ? 'dist/index.d.ts exports SidebarState and names every new method and prop; a host file written for the released types compiles against both' : `SidebarState exported: ${exported}; missing: ${members.join(', ')}; host file: released ${t.released}, head ${t.head}`);
 }
 const failures = [];
-for (let i = 0; i < SEQUENCES; i++) {
+for (let i = 0; i < (wanted('sequences') ? SEQUENCES : 0); i++) {
   const f = await sequence(SEED + i, i % 2 === 1).catch((e) => [`seed ${SEED + i}: ${String(e).split('\n')[0]}`]);
   if (f.length) { failures.push(f); log(f.join('\n    ')); }
   if (failures.length >= 5) break;
 }
+if (wanted('sequences')) {
 log(`exercised: ${JSON.stringify(stats)}`);
 report.stats = stats;
 verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${Math.floor(SEQUENCES / 2)} with the host holding the state): state, calls, button, tabs and pane as the model; focus kept or moved as named; the host page never scrolled; zoom reported once per change; the hit in view after a sidebar change during a search`);
-{
+}
+if (wanted('focus')) {
   const f = await focusMoves();
   verdict('focus', f.bad.length === 0, f.bad.length ? f.bad.join('; ') : `${f.cases} cases: a part with the focus removed by a close or a view change, through the handle and the prop, gives the focus to the pages or the new tab; the host page does not scroll`);
 }
-{
+if (wanted('zoom with the sidebar')) {
   const z = await zoomWithSidebar();
   verdict('zoom with the sidebar', z.bad.length === 0, z.bad.length ? z.bad.slice(0, 8).join('; ') : `${z.cases} cases: setZoom and a sidebar click in one task, the sidebar opened in a fit mode then a thumbnail clicked before the resize zoom (${z.pending} of 2 with that zoom reported after the click), setSidebar and search in one task on warm pages: the page, place or hit in view, the zoom reported once per change`);
 }
-{
+if (wanted('resize with the sidebar')) {
+  const r = await resizeWithSidebar();
+  verdict('resize with the sidebar', r.bad.length === 0, r.bad.length ? `${r.bad.length} problem(s): ${r.bad.slice(0, 8).join('; ')}` : `${r.cases} cases: the sidebar opened or closed by setSidebar() (the viewer or the host holding the state) or by the host's sidebarState, at fit-width and fit-page, with goToPage(40), goToPage(50), a search step to the hit on page 50, a click on thumbnail 50 or on the bookmark to a low place on page 50 in the same task: the page, place or hit in view, both ways, once the resize zoom is drawn, the zoom reported once per change (${r.late} bookmark clicks after the zoom: the outline loads asynchronously)`);
+}
+if (wanted('sidebar during search')) {
   const d = await sidebarDuringSearch();
   verdict('sidebar during search', d.length === 0, d.length ? d.join('; ') : "search('zigzag') on 50 and 500 pages, the sidebar opened, closed or switched 30 ms later: the hit is in view once the search ends, the zoom reported once");
 }
-if (compare) {
+if (compare && wanted('compare')) {
   const c = await compareWithBase();
   verdict('compare', c.bad.length === 0, c.bad.length ? `${c.bad.length} difference(s):\n    ${c.bad.slice(0, 20).join('\n    ')}` : `${c.rows} rows (every sidebar value with three toolbars, and the two hosts without the new props), the fixed walk as in ${baseVersion}`);
   const s = await hostPageScroll();
