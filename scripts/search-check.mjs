@@ -22,6 +22,7 @@
 //   --events <n>         run the fixed events of "scroll during zoom" n times (default 1)
 //   --resize-rounds <n>  run the cases of "scroll during resize" n times (default 1)
 //   --resize-on base     run "scroll during resize" on the released build (--base) instead of the build under test
+//   --resize-cases <t>   run only the cases of "scroll during resize" whose name contains <t> (alternatives: a|b)
 //   --work <dir>         working folder (default node_modules/.tmp/search-check); the report is report.json in it
 //
 // What it checks:
@@ -897,6 +898,8 @@ async function scrollDuringZoom() {
 // same task as the width change (before that zoom is drawn) must be in view once it is drawn.
 const RESIZE_ROUNDS = Number(option('--resize-rounds', 1));
 const RESIZE_ON = option('--resize-on', 'head');
+const RESIZE_PICK = option('--resize-cases', '') ? option('--resize-cases').split('|') : null;
+const pickCase = (id) => !RESIZE_PICK || RESIZE_PICK.some((t) => id.includes(t));
 const SIDEBAR_BUTTON = `.ui-topbar button[aria-label="${L.sidebar}"]`;
 /** The width changes at each zoom: the container's width at the start, the sidebar open at the start, and the change.
  *  At fit-page the widths are chosen so that the width limits the zoom (portrait pages need less than 482 px of scroll
@@ -915,7 +918,7 @@ const RESIZE_TARGETS = [
   { name: 'goToPage(40)', doc: 'd50', view: 'thumbnails', call: ['goTo', 40], want: { page: 40 } },
   { name: 'goToPage(50)', doc: 'd50', view: 'thumbnails', call: ['goTo', 50], want: { page: 50 } },
   { name: "search('zigzag'), the hit on page 50", doc: 'd50', view: 'thumbnails', warm: true, call: ['search', 'zigzag'], want: { hit: true } },
-  { name: "searchNext() to hit 12 of 'jinx'", doc: 'd50', view: 'thumbnails', steps: 10, call: ['next'], want: { hit: true } },
+  { name: "searchNext() to hit 12 of 'jinx'", doc: 'd50', view: 'thumbnails', query: 'jinx', steps: 10, call: ['next'], want: { hit: true } },
   { name: 'thumbnail 40', doc: 'd50', view: 'thumbnails', click: ['.ui-sidebar .ui-thumb-body', 39], want: { page: 40 } },
   { name: 'thumbnail 50', doc: 'd50', view: 'thumbnails', click: ['.ui-sidebar .ui-thumb-body', 49], want: { page: 50 } },
   { name: `the bookmark to page 40 (top ${NAV.bookmark})`, doc: 'n50', view: 'bookmarks', click: ['.ui-sidebar .ui-outline-item', 0], want: { page: 40, top: NAV.bookmark } },
@@ -982,7 +985,7 @@ async function resizeCase(build, zoom, src, t, steps = 1) {
     await zoomQuiet(P);
     if (preClose) { await P.page.click(SIDEBAR_BUTTON); await zoomQuiet(P); }
     if (t.warm) await warmUp(P);
-    if (t.steps) { await evalIn(P, () => window.__viewer.search('jinx')); await settle(P, { hit: true }); for (let i = 0; i < t.steps; i++) await evalIn(P, () => window.__viewer.searchNext()); await settle(P, { hit: true }); }
+    if (t.query) { await evalIn(P, (q) => window.__viewer.search(q), t.query); await settle(P, { hit: true }); for (let i = 0; i < t.steps; i++) await evalIn(P, () => window.__viewer.searchNext()); await settle(P, { hit: true }); }
     if (t.click && !preClose) await P.page.waitForFunction(([sel, i]) => document.querySelectorAll(sel).length > i, t.click, { timeout: 30000 });
     const from = await evalIn(P, () => window.__rec.zoom.length);
     const r = await evalIn(P, ([src, t, steps, button]) => new Promise((resolve) => {
@@ -1011,8 +1014,9 @@ async function resizeCase(build, zoom, src, t, steps = 1) {
         return;
       }
       const ws = widths(src.to, src.width);
+      if (src.targetFirst) target();
       window.__width(ws[0]);
-      target();
+      if (!src.targetFirst) target();
       ws.slice(1).forEach((w, i) => setTimeout(() => window.__width(w), 25 * (i + 1)));
       setTimeout(() => resolve(out), 25 * steps);
     }), [src, t, steps, SIDEBAR_BUTTON]);
@@ -1025,19 +1029,25 @@ async function resizeCase(build, zoom, src, t, steps = 1) {
   } finally { await P.context.close(); }
 }
 
-/** The reading place kept (R3): a width change with no explicit scroll since the last zoom, after a user scroll, after a
- *  setZoom, after a document change; also with the width in steps. */
+/** The reading place kept: a width change with no explicit scroll since the last one, or after a user scroll, a
+ *  setZoom or a document change following an explicit scroll. The explicit scrolls are ones whose target the reading
+ *  place would not show (a hit or a place low on the last page, at the end of the scroll range), so that showing the
+ *  old target instead of the reading place fails. Fit-width, the sidebar open, the host's container 820 px, then 1000
+ *  (in one step, and in 8 steps over 200 ms). */
 async function readingPlaceCases(build) {
   const rows = [];
   const widen = async (P, steps) => {
-    await evalIn(P, (steps) => { const ws = Array.from({ length: steps }, (_, i) => Math.round(760 + (240 * (i + 1)) / steps)); window.__width(ws[0]); ws.slice(1).forEach((w, i) => setTimeout(() => window.__width(w), 25 * (i + 1))); }, steps);
+    await evalIn(P, (steps) => { const ws = Array.from({ length: steps }, (_, i) => Math.round(820 + (180 * (i + 1)) / steps)); window.__width(ws[0]); ws.slice(1).forEach((w, i) => setTimeout(() => window.__width(w), 25 * (i + 1))); }, steps);
     await P.page.waitForTimeout(25 * steps);
     await zoomQuiet(P);
   };
-  const run = async (id, prepare, steps = 1) => {
-    const P = await open(build, 'd50', 'all', '&width=760');
+  const run = async (id, doc, view, prepare, steps) => {
+    if (!pickCase(`reading place: ${id}`)) return;
+    const P = await open(build, doc, 'all', `&width=820&sidebar=${view}`);
     try {
       await settle(P);
+      await evalIn(P, () => window.__viewer.setZoom('fit-width'));
+      await zoomQuiet(P);
       await prepare(P);
       await zoomQuiet(P);
       const place = await evalIn(P, () => window.__geo.place());
@@ -1048,46 +1058,51 @@ async function readingPlaceCases(build) {
       rows.push({ id, ok: !bad.length, bad });
     } finally { await P.context.close(); }
   };
-  const end = (P) => evalIn(P, () => { const s = document.querySelector('.ui-viewer-scroll'); return s.scrollHeight - s.clientHeight; });
+  const zigzag = async (P) => { await warmUp(P); await evalIn(P, () => window.__viewer.search('zigzag')); await settle(P, { hit: true }); };
+  const bookmark = async (P) => { await P.page.waitForSelector('.ui-sidebar .ui-outline-item'); await P.page.click('.ui-sidebar .ui-outline-item'); await settle(P); };
+  const away = async (P) => { const y = await evalIn(P, () => document.querySelector('.ui-viewer-scroll').scrollTop); await handScroll(P, y - 300); await handScroll(P, y); };
   for (const steps of [1, 8]) {
     const sx = steps > 1 ? ', width in 8 steps' : '';
-    await run(`no explicit scroll: by hand to page 30, 40 % down${sx}`, async (P) => {
+    await run(`no explicit scroll: by hand to page 30, 40 % down${sx}`, 'd50', 'thumbnails', async (P) => {
       await handScroll(P, await evalIn(P, () => { const p = document.querySelector('.page[data-page-number="30"]'); return p.offsetTop - 8 + Math.round(p.offsetHeight * 0.4); }));
     }, steps);
-    await run(`goToPage(50), then by hand up 300 px and back to the end${sx}`, async (P) => {
-      await evalIn(P, () => window.__viewer.goToPage(50)); await settle(P);
-      const y = await end(P);
-      await handScroll(P, y - 300); await handScroll(P, y);
-    }, steps);
+    await run(`search('zigzag') to the hit on page 50, then by hand up 300 px and back${sx}`, 'd50', 'thumbnails', async (P) => { await zigzag(P); await away(P); }, steps);
+    await run(`the bookmark to page 50 (top ${Math.round(END.bookmark)}), then by hand up 300 px and back${sx}`, 'e50', 'bookmarks', async (P) => { await bookmark(P); await away(P); }, steps);
   }
-  await run("goToPage(50), then setZoom('fit-width') (no change)", async (P) => {
-    await evalIn(P, () => window.__viewer.goToPage(50)); await settle(P);
-    await evalIn(P, () => window.__viewer.setZoom('fit-width')); await settle(P);
-  });
-  await run('goToPage(50) on d50, then another document (n50) scrolled by hand to the same end', async (P) => {
-    await evalIn(P, () => window.__viewer.goToPage(50)); await settle(P);
-    const y = await end(P);
+  await run("search('zigzag') to the hit on page 50, then setZoom('fit-width') (no change)", 'd50', 'thumbnails', async (P) => {
+    await zigzag(P);
+    await evalIn(P, () => window.__viewer.setZoom('fit-width'));
+  }, 1);
+  await run(`the bookmark to page 50 (top ${Math.round(END.bookmark)}) on e50, then another document (n50) opened`, 'e50', 'bookmarks', async (P) => {
+    await bookmark(P);
     await evalIn(P, () => window.__open('n50')); await loaded(P, 2); await settle(P);
-    await handScroll(P, y - 300); await handScroll(P, y);
-  });
+  }, 1);
   return rows;
 }
 
 async function scrollDuringResize(build) {
   const rows = [];
   const row = (id, bad) => { rows.push({ id, ok: !bad.length, bad }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
+  const one = async (id, f) => { if (pickCase(id)) row(id, await f()); };
   for (let round = 1; round <= RESIZE_ROUNDS; round++) {
     log(`scroll during resize, round ${round} of ${RESIZE_ROUNDS} (${build}):`);
     for (const zoom of ['fit-width', 'fit-page']) {
       for (const src of widthChanges(zoom)) {
-        for (const t of RESIZE_TARGETS) row(`${zoom}, ${src.name} + ${t.name}`, await resizeCase(build, zoom, src, t));
+        for (const t of RESIZE_TARGETS) await one(`${zoom}, ${src.name} + ${t.name}`, () => resizeCase(build, zoom, src, t));
       }
     }
     const wider = widthChanges('fit-width')[2];
-    for (const t of RESIZE_EXTRA) row(`fit-width, ${wider.name} + ${t.name}`, await resizeCase(build, 'fit-width', wider, t));
+    for (const t of RESIZE_EXTRA) await one(`fit-width, ${wider.name} + ${t.name}`, () => resizeCase(build, 'fit-width', wider, t));
+    // below the smallest zoom the page is wider than the scroll area: the hit's horizontal extent must be kept too
+    // (the target before the width change: shown at the old zoom, where the page fits; and after it)
+    const edge = { name: "searchNext() to the hit at the right edge of d3 ('zephyr')", doc: 'd3', view: 'thumbnails', query: 'zephyr', steps: 0, call: ['next'], want: { hit: true } };
+    for (const targetFirst of [true, false]) {
+      const tiny = { name: `host narrower, from 400 to 120 px (below the smallest zoom), the target ${targetFirst ? 'before' : 'after'} the width`, width: 400, to: 120, open: false, targetFirst };
+      await one(`fit-width, ${tiny.name} + ${edge.name}`, () => resizeCase(build, 'fit-width', tiny, edge));
+    }
     // the width in 8 steps over about 200 ms, both ways
     for (const src of widthChanges('fit-width').slice(2)) {
-      for (const t of RESIZE_TARGETS.slice(0, 3)) row(`fit-width, ${src.name} in 8 steps + ${t.name}`, await resizeCase(build, 'fit-width', src, t, 8));
+      for (const t of RESIZE_TARGETS.slice(0, 3)) await one(`fit-width, ${src.name} in 8 steps + ${t.name}`, () => resizeCase(build, 'fit-width', src, t, 8));
     }
     for (const x of await readingPlaceCases(build)) row(`reading place: ${x.id}`, x.bad);
   }
