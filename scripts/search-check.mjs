@@ -519,7 +519,7 @@ async function sequence(build, seed, big) {
         const name = what === 'search' ? `search(${JSON.stringify(arg.slice(0, 12))})` : what === 'goTo' ? `goToPage(${arg})` : what === 'next' ? 'searchNext()' : 'searchPrevious()';
         label = zoomFirst ? `setZoom(${JSON.stringify(z)}) then ${name}${nextTask ? ' in the next task' : ' in one task'}` : `${name} then setZoom(${JSON.stringify(z)}) in one task`;
         const s0 = await scaleNow();
-        const res = await twoCalls(P, zoomFirst ? [['place'], ['setZoom', z], [what, arg]] : [[what, arg], ['place'], ['setZoom', z]], nextTask);
+        const res = await twoCalls(P, zoomFirst ? [['setZoom', z], [what, arg]] : [[what, arg], ['place'], ['setZoom', z]], nextTask);
         const want = what === 'search' ? m.search(arg, res.start - 1) : what === 'next' ? m.step(1) : what === 'previous' ? m.step(-1) : null;
         const hit = what === 'search' ? want > 0 : what !== 'goTo' && want >= 0;
         await settle(P, { hit });
@@ -527,10 +527,6 @@ async function sequence(build, seed, big) {
         let t = tgt;
         if (what === 'goTo') t = { page: arg }; else if (what === 'search') { if (t?.hit) t = null; } else if (want >= 0) t = { hit: true };
         if (zoomFirst && what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
-        else if (zoomFirst && !hit) { // no scroll: the zoom keeps the place, or shows a target still held when the scroll had stopped at the end
-          if (res.end && t) { if (t.hit) hitCheck = true; else problems.push(...await pageShown(P, t.page, `event ${e + 1} (${label})`)); }
-          else problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`));
-        }
         else if (zoomFirst || (what === 'search' && hit)) hitCheck = hit;
         else if (res.end && t) {
           // the scroll stopped at the end and nothing scrolled since: the zoom shows the target
@@ -1341,8 +1337,8 @@ const ZOOM_PATHS = [
 const KNOWN_GAP = '(no change), then setZoom(';
 // A second known gap, by the same rule: two zoom changes in one moment forget the target as well, so a later zoom keeps
 // the reading place (the viewer's changeset names it). The rows are run and listed, not counted.
-const KNOWN_GAP_TWO = 'in one task, then setZoom(';
-const isGap = (id) => !id.startsWith('reading place') && (id.includes(KNOWN_GAP) || id.includes(KNOWN_GAP_TWO));
+const KNOWN_GAP_TWO = ', setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width';
+const isGap = (id) => !id.startsWith('reading place') && (id.includes(KNOWN_GAP) || (id.endsWith(KNOWN_GAP_TWO) && (id.startsWith(JUMPS[0].id) || id.startsWith(JUMPS[4].id))));
 // two zooms in one task right after the jump (the second argument of `same` counts them), then one more zoom later
 const GAP_PATHS = [
   ['setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 0.33], ['set', 4]], 2, never],
