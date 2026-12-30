@@ -68,8 +68,8 @@
 //             a sidebar or width change), none once the input has stopped for 1 s, getZoom() equal to the last call,
 //             the current page never going back while the input goes one way (after a jump it changes at most twice),
 //             and, for the wheel and the scroll bar, across a zoom drawn after a change of the current page, the page
-//             at the reading line and its place on it (within 0.01 of its height) kept, except with the scroll at an
-//             end of its range or the reading line between two pages. In 'fit-width'
+//             at the reading line and its place on it (within 0.01 of its height) kept, or the scroll kept at the end
+//             of its range when it was there (no place is compared at an end or between two pages). In 'fit-width'
 //             and at zoom 1 the scroll rows and the jumps with a width change give no call but the one for the width
 //             in 'fit-width'.
 //             --boundary-on base runs the rows that flip on the released build (the walks and the scroll bar to the
@@ -922,8 +922,10 @@ function judgeBoundary(r, mode, sizes, dir, extra, place) {
   if (mode === 'fit-page' && place) {
     for (let i = 1; i < r.frames.length; i++) {
       const a = r.frames[i - 1], b = r.frames[i];
-      // a reading line in the gap above a page (a negative place) has no place on it to keep
-      if (a.w === b.w || !a.w || !b.w || b.end || b.top || a.cur !== b.cur || a.frac < 0) continue;
+      if (a.w === b.w || !a.w || !b.w || a.cur !== b.cur) continue;
+      if (a.end && !b.end) { bad.push(`across the zoom (page 1 ${a.w} to ${b.w} px wide) the scroll left the end of its range`); break; }
+      // at an end of the range the end is kept; a reading line in the gap above a page has no place on it to keep
+      if (b.end || b.top || a.frac < 0) continue;
       if (a.rl !== b.rl || Math.abs(a.frac - b.frac) >= 0.01) {
         bad.push(`across the zoom (page 1 ${a.w} to ${b.w} px wide) the reading line moved from page ${a.rl} at ${a.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}`);
         break;
