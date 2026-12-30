@@ -527,7 +527,10 @@ async function sequence(build, seed, big) {
         let t = tgt;
         if (what === 'goTo') t = { page: arg }; else if (what === 'search') { if (t?.hit) t = null; } else if (want >= 0) t = { hit: true };
         if (zoomFirst && what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
-        else if (zoomFirst && !hit) problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`)); // no scroll: the zoom keeps the place
+        else if (zoomFirst && !hit) { // no scroll: the zoom keeps the place, or shows a target still held when the scroll had stopped at the end
+          if (res.end && t) { if (t.hit) hitCheck = true; else problems.push(...await pageShown(P, t.page, `event ${e + 1} (${label})`)); }
+          else problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`));
+        }
         else if (zoomFirst || (what === 'search' && hit)) hitCheck = hit;
         else if (res.end && t) {
           // the scroll stopped at the end and nothing scrolled since: the zoom shows the target
@@ -741,7 +744,8 @@ const twoCalls = (P, calls, nextTask) => evalIn(P, ([calls, nextTask]) => new Pr
     else if (name === 'place') { const a = window.__geo.area(); out.place = window.__geo.place(); out.end = a.scrollTop >= a.max - 1; }
   };
   let i = 0;
-  do run(calls[i++]); while (calls[i]?.[0] === 'place'); // a place is read before the first change
+  while (calls[i]?.[0] === 'place') run(calls[i++]); // a place is read before the first change
+  run(calls[i++]);
   const rest = () => { for (const c of calls.slice(i)) run(c); resolve(out); };
   if (nextTask) setTimeout(rest, 0); else rest();
 }), [calls, nextTask]);
