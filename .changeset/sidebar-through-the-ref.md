@@ -9,5 +9,3 @@ Behaviour changes:
 - The thumbnail list keeps the current page in view by scrolling only itself, no longer the page around the viewer.
 - When the sidebar is closed or switched while the focus is inside it, the focus moves to the pages (on a close) or to the new tab (on a view change) instead of being lost.
 - `PdfViewerHandle` and `PdfViewerProps` gain members: a host that implements `PdfViewerHandle` itself (a mock, for example) gets type errors for the new methods.
-
-Known limit: in `"fit-page"`, a search on a document whose pages differ in orientation or size can make the zoom change several times before it settles. A host that mirrors `onZoomChange` gets several calls then; the last call matches `getZoom()`.

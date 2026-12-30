@@ -124,9 +124,6 @@ and drives the search through the handle:
   region with the labels' texts (`searching`, `searchStatus`, `noMatches`). The region writes a status only when its
   text changes, so a result equal to the status already shown is not announced again. Do not announce the same status
   yourself.
-- Known limit: in `"fit-page"`, a search on a document whose pages differ in orientation or size can make the zoom
-  change several times before it settles. A host that mirrors `onZoomChange` gets several calls then; the last call
-  matches `getZoom()`.
 
 <!-- example: packages/pdf-viewer/test/examples/own-search.tsx -->
 ```tsx

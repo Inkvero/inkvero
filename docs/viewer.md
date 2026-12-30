@@ -50,10 +50,6 @@ current page; queries over 1,000 characters find nothing. The focus and your pag
 viewer still announces the search status to screen readers in its own words (the labels), so do not announce it
 again. Without the box, Ctrl/⌘ F is left to your page and the browser.
 
-Known limit: in `"fit-page"`, a search on a document whose pages differ in orientation or size can make the zoom change
-several times before it settles. A host that mirrors `onZoomChange` gets several calls then; the last call matches
-`getZoom()`.
-
 For zoom controls, `getZoom()` gives the mode and the factor pages are drawn at, and `onZoomChange(zoom, scale)` is
 called once per change, whatever caused it (the toolbar, `setZoom`, the keys, Ctrl/⌘ + wheel, or a fit mode following
 the viewer's size). See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
