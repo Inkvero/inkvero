@@ -2,7 +2,7 @@
 "@inkvero/pdf-viewer": minor
 ---
 
-Drive the viewer's sidebar from your own controls. The `ref` handle gains `getSidebar()` and `setSidebar(true | false | view)`, and the props gain `onSidebarChange` and `sidebarState`, all using the new exported `SidebarState` type (`{ open, view }`). The built-in button and tabs and the handle share one sidebar state. Without `sidebarState` the viewer holds the state and calls `onSidebarChange` once per change, after it is drawn. With `sidebarState` the host holds it: the viewer draws exactly that state and calls `onSidebarChange` with each change asked for, from the button, a tab or `setSidebar()`, and changes nothing by itself. Nothing is called at mount, on a document change or when a prop changes. `setSidebar(true)` opens on the current view.
+Drive the viewer's sidebar from your own controls. The `ref` handle gains `getSidebar()` and `setSidebar(true | false | view)`, and the props gain `onSidebarChange` and `sidebarState`, all using the new exported `SidebarState` type (`{ open, view }`). The built-in button and tabs and the handle share one sidebar state. Without `sidebarState` the viewer holds the state and calls `onSidebarChange` once per change, in order, after the render that includes it (changes made together are drawn once). With `sidebarState` the host holds it: the viewer draws exactly that state and calls `onSidebarChange` with each change asked for, from the button, a tab or `setSidebar()`, and changes nothing by itself. Nothing is called at mount, on a document change or when a prop changes. `setSidebar(true)` opens on the current view.
 
 Behaviour changes:
 
