@@ -43,6 +43,7 @@ const stateOf = (s: Search): SearchState => Object.freeze({ query: s.query, coun
 const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
 
 type Pages = HTMLCollectionOf<HTMLElement>;
+type Place = { index: number; frac: number; top?: number; xs?: [number, number]; at?: number };
 /** The first page whose bottom is below `y` (in the scroll area's content). */
 function firstBelow(kids: Pages, y: number): number {
   let lo = 0, hi = kids.length - 1;
@@ -106,11 +107,11 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const searchInput = useRef<HTMLInputElement>(null);
   const mode = useRef<ViewerZoom>(initialZoom);
   // The place to show once a zoom change is drawn: a fraction of a page's height or a `top` on it, and a hit's extent.
-  const anchor = useRef<{ index: number; frac: number; top?: number; xs?: [number, number] } | null>(null);
-  // The last explicit scroll target and the scrollTop it left (or the last restore of it left). When a fit mode follows
-  // a change of the viewer's size while nothing has scrolled since, the new zoom shows this target, not the reading
-  // place. Forgotten on a scroll by the user, a zoom call, a new document or a new target.
-  const target = useRef<{ index: number; top: number; xs?: [number, number]; at: number } | null>(null);
+  const anchor = useRef<Place | null>(null);
+  // The last explicit scroll target, with the scrollTop it left (or that the last restore of it left). When a fit mode
+  // follows a change of the viewer's size while nothing has scrolled since, the new zoom shows this target, not the
+  // reading place. Forgotten on a scroll by the user, a zoom call, a new document or a new target.
+  const target = useRef<Place | null>(null);
   const texts = useRef<{ doc: Loaded | null; pages: Map<number, PageText> }>({ doc: null, pages: new Map() });
   const searchRun = useRef(0);
   // The search state: changed only by searchTo; read synchronously by the ref; each change queued for onSearchChange.
@@ -227,8 +228,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     anchor.current = null;
     el.scrollTop = a.top !== undefined ? p.offsetTop + a.top * zoom - 8 : p.offsetTop + a.frac * p.offsetHeight;
     if (a.xs) showX(el, p, a.xs[0], a.xs[1], zoom);
-    const t = target.current;
-    if (t && t.index === a.index && t.top === a.top) t.at = el.scrollTop; // shown again: still the target
+    if (a === target.current) a.at = el.scrollTop; // shown again: still the target
     track();
   }, [zoom, doc]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -239,9 +239,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const ro = new ResizeObserver(() => {
       if (typeof mode.current === 'number') return;
       const next = zoomFor(mode.current), t = target.current;
-      if (t && !anchor.current && Math.abs(el.scrollTop - t.at) < 1 && Math.abs(zoomNow.current - next) > 0.001) {
-        anchor.current = { index: t.index, frac: 0, top: t.top, xs: t.xs };
-      }
+      if (t && !anchor.current && Math.abs(el.scrollTop - t.at!) < 1 && Math.abs(zoomNow.current - next) > 0.001) anchor.current = t;
       setZoomState((z) => (Math.abs(z - next) > 0.001 ? (holdPosition(), next) : z));
     });
     ro.observe(el);
@@ -286,7 +284,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     if (!el) return;
     let frame = 0;
     const onScroll = () => {
-      if (target.current && Math.abs(el.scrollTop - target.current.at) >= 1) target.current = null; // the user scrolled
+      if (Math.abs(el.scrollTop - (target.current?.at ?? NaN)) >= 1) target.current = null; // the user scrolled
       if (!frame) frame = requestAnimationFrame(() => { frame = 0; track(); });
     };
     el.addEventListener('scroll', onScroll, { passive: true });
@@ -302,8 +300,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     if (!el || !p) return;
     el.scrollTop = p.offsetTop + (top != null ? top * zoomNow.current - 8 : -8);
     // a zoom change not drawn yet would put back the place kept before this scroll: this place replaces it
-    if (anchor.current) anchor.current = { index: i, frac: 0, top: top ?? 0 };
-    target.current = { index: i, top: top ?? 0, at: el.scrollTop };
+    const t = (target.current = { index: i, frac: 0, top: top ?? 0, at: el.scrollTop });
+    if (anchor.current) anchor.current = t;
     track();
     if (box) setFlash({ page: i, box });
   }, [doc, track]);
@@ -349,9 +347,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const el = scroller.current, p = pagesEl.current?.children[h.page] as HTMLElement | undefined;
     if (!el || !p) return;
     const xs = h.boxes.flatMap((b) => [b.x, b.x + b.w]), x0 = Math.min(...xs), x1 = Math.max(...xs);
-    if (target.current) target.current.xs = [x0, x1];
-    if (anchor.current) anchor.current.xs = [x0, x1]; // shown once the zoom change is drawn
-    else showX(el, p, x0, x1, zoomNow.current);
+    if (target.current) target.current.xs = [x0, x1]; // a pending anchor is this target: shown once the zoom is drawn
+    if (!anchor.current) showX(el, p, x0, x1, zoomNow.current);
   }, [goTo]);
 
   const runSearch = useCallback(async (query: string): Promise<number> => {
