@@ -72,11 +72,13 @@
 //             target set in the same task as the width change is shown once that zoom is drawn: the width changed by
 //             the built-in sidebar (opened, closed: its button) and by the host's container (wider, narrower, also in
 //             8 steps over 200 ms), at fit-width and at fit-page (where the width limits it); targets goToPage(40) and
-//             goToPage(50), a search to the hit on page 50 and a step to a mid hit, a thumbnail and a bookmark click
-//             (pages 40 and 50), and a comment and a link click (page 50). A page at the top of the scroll area (or the
-//             scroll at the end with it in view), a place or a hit inside the area, both ways; the zoom reported once
-//             per change. A width change with no explicit scroll since the last one, or after a user scroll, a setZoom
-//             or a document change keeps the reading place.
+//             goToPage(50), a search to the hit on page 50 and a step forward or back to a mid hit, a thumbnail and a
+//             bookmark click (pages 40 and 50; with the sidebar opening, the click comes before the zoom is reported,
+//             except a bookmark's: the outline is read again each time), and a comment and a link click (page 50); a hit
+//             at a page's right edge below the smallest zoom, where the page is wider than the scroll area. A page at
+//             the top of the scroll area (or the scroll at the end with it in view), a place or a hit inside the area,
+//             both ways; the zoom reported once per change. A width change with no explicit scroll since the last one,
+//             or after a user scroll, a setZoom or a document change keeps the reading place.
 import { build } from 'vite';
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
@@ -919,6 +921,7 @@ const RESIZE_TARGETS = [
   { name: 'goToPage(50)', doc: 'd50', view: 'thumbnails', call: ['goTo', 50], want: { page: 50 } },
   { name: "search('zigzag'), the hit on page 50", doc: 'd50', view: 'thumbnails', warm: true, call: ['search', 'zigzag'], want: { hit: true } },
   { name: "searchNext() to hit 12 of 'jinx'", doc: 'd50', view: 'thumbnails', query: 'jinx', steps: 10, call: ['next'], want: { hit: true } },
+  { name: "searchPrevious() to hit 12 of 'jinx'", doc: 'd50', view: 'thumbnails', query: 'jinx', steps: 12, call: ['previous'], want: { hit: true } },
   { name: 'thumbnail 40', doc: 'd50', view: 'thumbnails', click: ['.ui-sidebar .ui-thumb-body', 39], want: { page: 40 } },
   { name: 'thumbnail 50', doc: 'd50', view: 'thumbnails', click: ['.ui-sidebar .ui-thumb-body', 49], want: { page: 50 } },
   { name: `the bookmark to page 40 (top ${NAV.bookmark})`, doc: 'n50', view: 'bookmarks', click: ['.ui-sidebar .ui-outline-item', 0], want: { page: 40, top: NAV.bookmark } },
@@ -970,6 +973,10 @@ async function zoomQuiet(P) {
 const scrollTo = (P, y) => evalIn(P, (y) => { document.querySelector('.ui-viewer-scroll').scrollTop = y; }, y);
 const handScroll = async (P, y) => { await scrollTo(P, y); await P.page.waitForTimeout(150); };
 
+/** The sidebar opened with a bookmark as the target: the Bookmarks pane reads the outline anew each time it is shown,
+ *  so its items are drawn only after the zoom is reported, and no click can come before it. The bookmark is clicked as
+ *  soon as it is drawn, and the place must be in view. */
+const late = (src, t) => src.button && !src.open && t.view === 'bookmarks';
 /** One case: open at `zoom` and the start width, prepare the target, then in one task the width change and the target
  *  (for the sidebar opening, the sidebar's part is clicked as soon as it is drawn, before the zoom is reported; for the
  *  sidebar closing, a click in it comes just before the button, while it is still there). `steps`: the width change in
@@ -994,6 +1001,7 @@ async function resizeCase(build, zoom, src, t, steps = 1) {
         if (t.click) document.querySelectorAll(t.click[0])[t.click[1]].click();
         else if (t.call[0] === 'goTo') v.goToPage(t.call[1]);
         else if (t.call[0] === 'search') void v.search(t.call[1]);
+        else if (t.call[0] === 'previous') v.searchPrevious();
         else v.searchNext();
       };
       const widths = (to, from) => Array.from({ length: steps }, (_, i) => Math.round(from + ((to - from) * (i + 1)) / steps));
@@ -1023,7 +1031,7 @@ async function resizeCase(build, zoom, src, t, steps = 1) {
     await settle(P, { hit: !!t.want.hit });
     await zoomQuiet(P);
     const bad = [...await targetShown(P, t.want, ''), ...await zoomReports(P, from, '')];
-    if (!r.early) bad.push('the zoom was reported before the click (the case is not tested)');
+    if (!r.early && !late(src, t)) bad.push('the zoom was reported before the click (the case is not tested)');
     if (P.errors.length) bad.push(`page errors: ${P.errors.slice(0, 2).join('; ')}`);
     return bad.map((b) => b.replace(/^: /, ''));
   } finally { await P.context.close(); }
@@ -1088,7 +1096,7 @@ async function scrollDuringResize(build) {
     log(`scroll during resize, round ${round} of ${RESIZE_ROUNDS} (${build}):`);
     for (const zoom of ['fit-width', 'fit-page']) {
       for (const src of widthChanges(zoom)) {
-        for (const t of RESIZE_TARGETS) await one(`${zoom}, ${src.name} + ${t.name}`, () => resizeCase(build, zoom, src, t));
+        for (const t of RESIZE_TARGETS) await one(`${zoom}, ${src.name} + ${t.name}${late(src, t) ? ' (after the zoom: the outline loads asynchronously)' : ''}`, () => resizeCase(build, zoom, src, t));
       }
     }
     const wider = widthChanges('fit-width')[2];
