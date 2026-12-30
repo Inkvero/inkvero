@@ -61,7 +61,7 @@
 //             (bookmark, link, comment) inside it. A zoom with no explicit scroll before its draw, and an explicit
 //             scroll followed by a zoom in the same task, keep the reading place. A Ctrl/Cmd + wheel step that cannot
 //             change the zoom leaves no stored place behind (and keeps a fit mode). Fixed events on the 50-page
-//             document (and 3 and 500 pages), and the sequences' "zoomThen" and "thenZoom" events.
+//             document (and 3 and 500 pages), and the sequences' "zoomThen", "thenZoom" and width events.
 //             The reading place: the page at the reading line (30 % down the scroll area; at the end of the scroll
 //             range, just above its bottom, as the viewer's current page) and the scroll area's top edge as a fraction
 //             of that page's height, which must differ by less than 0.01 after the zoom. Where the scroll range ends
@@ -336,6 +336,7 @@ async function checkWrites(P, from, prevStatus, label) {
 
 // ---- sequences ----------------------------------------------------------------------------------------------------
 const VOCAB = [...Object.values(SEARCH_VOCABULARY), ...RANDOM_WORDS, 'jigsaw', 'zigzag'];
+let widthEvents = 0;
 async function sequence(build, seed, big) {
   const r = rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
@@ -344,6 +345,7 @@ async function sequence(build, seed, big) {
   const P = await open(build, doc, toolbar);
   const m = new Model(doc);
   let current = doc;
+  let width = 1000; // the host's container
   const problems = [];
   const labels = [];
   const promises = [];
@@ -493,6 +495,30 @@ async function sequence(build, seed, big) {
         if (reload && d !== 'none') await loaded(P, before2 + 1);
         current = d;
         await settle(P);
+      } else if (k < 0.92 && m.doc && build === 'head') {
+        // the host's container wider or narrower, and an explicit scroll in the same task: in a fit mode the zoom
+        // follows the width a frame later, and the scroll's target must be shown at the new zoom
+        width = width === 1000 ? 820 : 1000;
+        const what = pick(['search', 'next', 'previous', 'goTo', 'goTo']);
+        const arg = what === 'search' ? pick(VOCAB.filter((x) => x.length <= 1000)) : what === 'goTo' ? 1 + Math.floor(r() * pageCount(m.doc)) : undefined;
+        const name = what === 'search' ? `search(${JSON.stringify(arg.slice(0, 12))})` : what === 'goTo' ? `goToPage(${arg})` : what === 'next' ? 'searchNext()' : 'searchPrevious()';
+        label = `width ${width} and ${name} in one task`;
+        widthEvents++;
+        const res = await P.page.evaluate(([w, what, arg]) => {
+          const v = window.__viewer, out = {};
+          window.__width(w);
+          if (what === 'search') { out.start = v.getCurrentPage(); void v.search(arg); }
+          else if (what === 'next') v.searchNext();
+          else if (what === 'previous') v.searchPrevious();
+          else v.goToPage(arg);
+          return out;
+        }, [width, what, arg]);
+        const want = what === 'search' ? m.search(arg, res.start - 1 >= 0 ? res.start - 1 : start) : what === 'next' ? m.step(1) : what === 'previous' ? m.step(-1) : null;
+        const hit = what === 'search' ? want > 0 : what !== 'goTo' && want >= 0;
+        await settle(P, { hit });
+        await P.page.waitForTimeout(300);
+        if (what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
+        else hitCheck = hit;
       } else if (k < 0.95 && m.doc && build === 'head') {
         // zoomThen: setZoom(z), then (in the same task or the next) an explicit scroll, which must be shown at the new
         // zoom; thenZoom: an explicit scroll, then setZoom(z) in the same task, which keeps the reading place (a
@@ -1219,7 +1245,7 @@ if (wanted('reopen')) {
   const r = await reopen(target);
   verdict('reopen', r.length === 0, r.length ? r.join('; ') : 'a file cleared and given again opens again, another file after clearing opens (with and without StrictMode)');
 }
-if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
+if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500; ${widthEvents} width events), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
 if (target === 'head') {
   if (wanted('view at zoom 4')) {
     const z4 = await zoomedHit('head');
