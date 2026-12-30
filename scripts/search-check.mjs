@@ -1339,6 +1339,14 @@ const ZOOM_PATHS = [
 // would also keep it for a later width change, where "scroll during resize" requires the reading place. These rows
 // fail on the released build as well; they are run and listed, not counted.
 const KNOWN_GAP = '(no change), then setZoom(';
+// A second known gap, by the same rule: two zoom changes in one moment forget the target as well, so a later zoom keeps
+// the reading place (the viewer's changeset names it). The rows are run and listed, not counted.
+const KNOWN_GAP_TWO = 'in one task, then setZoom(';
+const isGap = (id) => !id.startsWith('reading place') && (id.includes(KNOWN_GAP) || id.includes(KNOWN_GAP_TWO));
+// two zooms in one task right after the jump (the second argument of `same` counts them), then one more zoom later
+const GAP_PATHS = [
+  ['setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 0.33], ['set', 4]], 2, never],
+];
 /** The jump's target in view: a page by Z1's rule, a place inside the area, a hit wholly inside the area. */
 async function jumpTargetShown(P, j) {
   if (j.want.hit) {
@@ -1370,36 +1378,37 @@ async function jumpAndZoom(build, j, start, steps, same, between) {
   if (j.ready) await j.ready(P);
   let from = await evalIn(P, () => window.__rec.zoom.length);
   const z0 = await evalIn(P, () => window.__viewer.getZoom().scale);
-  const first = same ? steps[0] : null;
-  const r = await evalIn(P, ([act, z]) => {
+  const n = same === true ? 1 : same || 0; // the zoom steps made in the jump's own task
+  const firsts = steps.slice(0, n).map((x) => x[1]);
+  const r = await evalIn(P, ([act, zs]) => {
     const v = window.__viewer, s = document.querySelector('.ui-viewer-scroll');
     if (act[0] === 'goTo') v.goToPage(act[1]);
     else if (act[0] === 'previous') v.searchPrevious();
     else if (act[0] === 'search') { /* made and settled above */ }
     else document.querySelectorAll(act[1])[act[2]].click();
     const o = { end: s.scrollTop >= s.scrollHeight - s.clientHeight - 1, place: window.__geo.place() };
-    if (z !== null) v.setZoom(z);
+    for (const z of zs) v.setZoom(z);
     return o;
-  }, [j.act, first ? first[1] : null]);
+  }, [j.act, firsts]);
   await settle(P, { hit: !!j.want.hit }); await P.page.waitForTimeout(150);
-  r.sameChanged = same && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale);
+  r.sameChanged = n && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale) ? (n > 1 ? firsts.filter((z, i) => z !== (i ? firsts[i - 1] : z0)).length : 1) : 0;
   if (between) { r.place = await between(P); from = await evalIn(P, () => window.__rec.zoom.length); }
   const scales = [];
-  for (const s of steps.slice(same ? 1 : 0)) { const z0 = await evalIn(P, () => window.__viewer.getZoom().scale); await zoomStepBy(P, s); scales.push([z0, await evalIn(P, () => window.__viewer.getZoom().scale)]); }
+  for (const s of steps.slice(n)) { const z0 = await evalIn(P, () => window.__viewer.getZoom().scale); await zoomStepBy(P, s); scales.push([z0, await evalIn(P, () => window.__viewer.getZoom().scale)]); }
   await zoomQuiet(P);
   return { P, from, r, scales };
 }
 /** One onZoomChange per factor change (R4): the count, none repeating the one before, the last equal to getZoom(). */
 async function reportsPerChange(P, from, scales, sameChanged) {
-  const n = scales.filter(([a, b]) => a !== b).length + (sameChanged ? 1 : 0);
+  const n = scales.filter(([a, b]) => a !== b).length + (sameChanged ? Number(sameChanged) : 0);
   const z = await evalIn(P, (from) => window.__rec.zoom.slice(from), from);
   const bad = z.length === n ? [] : [`${z.length} onZoomChange call(s) for ${n} zoom change(s)`];
   return [...bad, ...(n ? (await zoomReports(P, from, '')).map((b) => b.replace(/^: /, '')) : [])];
 }
 async function zoomAfterJump(build) {
   const rows = [];
-  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail, gap: !id.startsWith('reading place') && id.includes(KNOWN_GAP) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
-  for (const j of JUMPS) for (const [zid, start, steps, same, mustFail] of ZOOM_PATHS) {
+  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail, gap: isGap(id) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
+  for (const [jumps, paths] of [[JUMPS, ZOOM_PATHS], [[JUMPS[0], JUMPS[4]], GAP_PATHS]]) for (const j of jumps) for (const [zid, start, steps, same, mustFail] of paths) {
     const id = `${j.id}, ${zid}`;
     if (!pickJump(id) || (j.extra && steps.some((s) => s[0] === 'button'))) continue; // the toolbar's zoom buttons are not drawn beside an open sidebar at this width
     let P;
