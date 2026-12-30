@@ -3,14 +3,16 @@
 //
 // The parts the Chromium checks of the viewer share (scripts/search-check.mjs, scripts/sidebar-check.mjs): the
 // released build fetched with npm pack, the host page (scripts/search-host/) built against a viewer build, and a
-// server that sends every file with the strict policy of scripts/csp-policy.mjs.
+// server that sends every file with the strict policy of scripts/csp-policy.mjs, and the document with places to go to.
 import { build } from 'vite';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as pdflib from 'pdf-lib';
 import { POLICY } from '../csp-policy.mjs';
+import { PAGE_H } from '../search-test-documents.mjs';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -58,4 +60,27 @@ export function startServer(work, sites) {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Security-Policy': POLICY }).end(body);
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })));
+}
+
+// n50: the pages of d50, with a bookmark, a link on page 1 and a comment, each leading to a place on page 40. The places
+// lie in the upper half of the page, so that the page is still the current one when the place is at the top of the
+// scroll area at zoom 0.5, and more than one screen below the page's top at zoom 4. Display units (scale 1, from the
+// page's top). e50: the same, leading to places low on the last page (END), which the scroll range cannot bring to the
+// top of the scroll area.
+export const NAV = { page: 40, bookmark: 360, link: PAGE_H - 400, comment: 352 };
+export const END = { page: 50, bookmark: PAGE_H - 120, link: PAGE_H - 110, comment: PAGE_H - 130 };
+
+/** Writes `name`.pdf (n50 by default, leading to NAV) next to d50.pdf in `docsDir` (d50.pdf must be there). */
+export async function writeNavDocument(docsDir, name = 'n50', to = NAV) {
+  const { PDFDocument, PDFName, PDFNull, PDFString } = pdflib;
+  const doc = await PDFDocument.load(readFileSync(path.join(docsDir, 'd50.pdf')));
+  const ctx = doc.context, pages = doc.getPages(), ref = pages[to.page - 1].ref;
+  const xyz = (top) => [ref, PDFName.of('XYZ'), PDFNull, PAGE_H - top, PDFNull];
+  const outlines = ctx.nextRef();
+  const item = ctx.register(ctx.obj({ Title: PDFString.of(`Page ${to.page}`), Parent: outlines, Dest: xyz(to.bookmark) }));
+  ctx.assign(outlines, ctx.obj({ Type: 'Outlines', First: item, Last: item, Count: 1 }));
+  doc.catalog.set(PDFName.of('Outlines'), outlines);
+  pages[0].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [60, 300, 400, 500], Border: [0, 0, 0], Dest: xyz(to.link) }))]));
+  pages[to.page - 1].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [300, PAGE_H - to.comment - 20, 320, PAGE_H - to.comment], Contents: PDFString.of('A note'), T: PDFString.of('Reader'), Name: 'Note' }))]));
+  writeFileSync(path.join(docsDir, `${name}.pdf`), await doc.save({ useObjectStreams: false }));
 }

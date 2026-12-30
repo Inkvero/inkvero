@@ -34,6 +34,13 @@
 //             (also as fixed cases on 50 and 500 pages, the sidebar opened, closed or switched 30 ms after the search).
 //   focus     Fixed cases: the focus on a thumbnail, in the comments' filter or on a tab, then a close or a view change
 //             through the handle or the prop: the focus goes to the pages or the new tab; the host page does not scroll.
+//   zoom with the sidebar  Fixed cases with no allowance, as the zoom's own check requires of an explicit scroll made
+//             before a zoom is drawn: setZoom(z) and a click on thumbnail 40, on the bookmark or on the comment to a
+//             place on page 40, in one task (z: 2, "fit-width", "fit-page"): the page's top edge 0 to 40 px below the
+//             scroll area's top, or the place inside it, and the current page 40. The sidebar opened in a fit mode and
+//             thumbnail 40 clicked before the resize zoom is reported: the same. setSidebar(x) and search('zigzag')
+//             in one task on warm pages in a fit mode: the current hit inside the scroll area. In every case the zoom
+//             reports follow the full rule (getZoom() the last one, once per change, none without a change).
 //   compare   A host that uses none of the new members sees the released build's sidebar, button, tab, title, zoom,
 //             scroll position, current page, focus and thumbnail list scroll, for every `sidebar` value and three
 //             toolbars, through a fixed walk; also with sidebarState and onSidebarChange given as undefined.
@@ -44,7 +51,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import * as pdflib from 'pdf-lib';
-import { hostSite, releasedDist, root, startServer } from './lib/viewer-host.mjs';
+import { hostSite, NAV, releasedDist, root, startServer, writeNavDocument } from './lib/viewer-host.mjs';
 import { drawSearchDocument, expectedHits, rng, searchLayout } from './search-test-documents.mjs';
 
 const { defaultViewerLabels: L } = await import('../packages/pdf-viewer/src/labels.ts');
@@ -65,6 +72,7 @@ if (!existsSync(path.join(headDist, 'index.js'))) { console.error('packages/pdf-
 const DOCS = { d3: searchLayout(3, 31), d50: searchLayout(50, 32), d500: searchLayout(500, 33) };
 mkdirSync(path.join(work, 'docs'), { recursive: true });
 for (const [name, layout] of Object.entries(DOCS)) writeFileSync(path.join(work, 'docs', `${name}.pdf`), await drawSearchDocument(pdflib, layout));
+await writeNavDocument(path.join(work, 'docs')); // n50: d50 with a bookmark and a comment leading to places on page 40
 
 // ---- the page -----------------------------------------------------------------------------------------------------
 let browser, port;
@@ -539,6 +547,136 @@ async function sidebarDuringSearch() {
   return bad;
 }
 
+/** Measures of the scroll area and of page `n`, in CSS pixels of the window. */
+const geo = (P, n) => P.page.evaluate((n) => {
+  const sc = document.querySelector('.ui-viewer-scroll'), r = sc.getBoundingClientRect();
+  const p = document.querySelector(`.page[data-page-number="${n}"]`)?.getBoundingClientRect();
+  return { top: r.top + sc.clientTop, h: sc.clientHeight, scrollTop: sc.scrollTop, max: sc.scrollHeight - sc.clientHeight, p: p ? p.top : null, cur: window.__viewer.getCurrentPage(), scale: window.__viewer.getZoom().scale };
+}, n);
+/** Page `n` shown: its top edge 0 to 40 px below the scroll area's top and the current page; where the scroll range
+ *  ends first, the scroll is at its end with the page's top edge in view. */
+async function pageShown(P, n, where) {
+  const g = await geo(P, n);
+  if (g.p === null) return [`${where}: page ${n} is not in the DOM`];
+  const top = g.p - g.top;
+  if (top >= -0.5 && top <= 40.5) return g.cur === n ? [] : [`${where}: page ${n} at the top, but getCurrentPage() is ${g.cur}`];
+  if (top > 0 && top < g.h && g.scrollTop >= g.max - 1) return [];
+  return [`${where}: page ${n}'s top edge is ${Math.round(top)} px below the scroll area's top, 0 to 40 wanted (current page ${g.cur}, scale ${+g.scale.toFixed(3)})`];
+}
+/** A place (`top` in display units of page `n`) inside the scroll area's visible part, and the current page. */
+async function placeShown(P, n, top, where) {
+  const g = await geo(P, n);
+  if (g.p === null) return [`${where}: page ${n} is not in the DOM`];
+  const y = g.p + top * g.scale - g.top;
+  if (y < -0.5 || y > g.h + 0.5) return g.scrollTop >= g.max - 1 && y > 0 && y < g.h ? [] : [`${where}: the place (page ${n}, y ${top}) is ${Math.round(y)} px below the scroll area's top, outside 0 to ${g.h}`];
+  return g.cur !== n && g.scrollTop < g.max - 1 ? [`${where}: the place is in view, but getCurrentPage() is ${g.cur}`] : [];
+}
+/** Waits until no zoom report has come for one second (at most 15 s), then reads the view. */
+async function quiet(P) {
+  let n = await P.page.evaluate(() => window.__rec.zoom.length);
+  for (let t = 0; t < 15; t++) {
+    await P.page.waitForTimeout(1000);
+    const n2 = await P.page.evaluate(() => window.__rec.zoom.length);
+    if (n2 === n) break;
+    n = n2;
+  }
+  return view(P);
+}
+const hitInView = (now, where) => {
+  if (!now.on.length) return [`${where}: no current highlight`];
+  return now.on.filter((o) => o.left < now.vis.left - 0.5 || o.right > now.vis.right + 0.5 || o.top < now.vis.top - 0.5 || o.bottom > now.vis.bottom + 0.5)
+    .map((o) => `${where}: the current hit ${JSON.stringify([o.left, o.top, o.right, o.bottom].map(Math.round))} is outside the scroll area ${JSON.stringify(Object.values(now.vis).map(Math.round))}`);
+};
+
+/** Fixed cases where a zoom and a sidebar change or a sidebar click meet (see "zoom with the sidebar" above). */
+async function zoomWithSidebar() {
+  const bad = [];
+  let cases = 0, pending = 0;
+  const zs = (z) => JSON.stringify(z);
+  const start = async (params, z) => {
+    const P = await open('head', `${params}&toolbar=all`);
+    await settle(P, 500);
+    await P.page.evaluate((z) => window.__viewer.setZoom(z), z === 2 ? 'fit-width' : z === 'fit-width' ? 1 : 'fit-width');
+    await settle(P, 500);
+    return P;
+  };
+  // setZoom(z) and a click in the sidebar, in one task
+  for (const z of [2, 'fit-width', 'fit-page']) {
+    for (const [doc, view0, sel, check] of [
+      ['d50', 'thumbnails', '.ui-thumb-body', (P, w) => pageShown(P, NAV.page, w)],
+      ['n50', 'bookmarks', '.ui-outline-item', (P, w) => placeShown(P, NAV.page, NAV.bookmark, w)],
+      ['n50', 'comments', '.ui-comment', (P, w) => placeShown(P, NAV.page, NAV.comment, w)],
+    ]) {
+      const where = `${doc}, setZoom(${zs(z)}) and a click on ${view0 === 'thumbnails' ? 'thumbnail 40' : `the ${view0.slice(0, -1)} to page 40`} in one task`;
+      const P = await start(`file=${doc}&sidebar=${view0}`, z);
+      await P.page.waitForFunction(([sel, n]) => document.querySelectorAll(`.ui-sidebar ${sel}`).length >= n, [sel, view0 === 'thumbnails' ? 40 : 1], { timeout: 30000 });
+      const before = await view(P);
+      await P.page.evaluate(([z, sel, i]) => { window.__viewer.setZoom(z); document.querySelectorAll(`.ui-sidebar ${sel}`)[i].click(); }, [z, sel, view0 === 'thumbnails' ? NAV.page - 1 : 0]);
+      await settle(P, 500);
+      const now = await quiet(P);
+      bad.push(...(await check(P, where)));
+      bad.push(...checkZoom(before, now, await P.page.evaluate((from) => window.__rec.zoom.slice(from), before.zoomCalls), true, where));
+      if (P.errors.length) bad.push(`${where}: page errors: ${P.errors.slice(0, 2).join('; ')}`);
+      cases++;
+      await P.context.close();
+    }
+  }
+  // the sidebar opened in a fit mode, then thumbnail 40 clicked before the resize zoom is reported
+  for (const z of ['fit-width', 'fit-page']) {
+    const where = `d50 at ${zs(z)}, setSidebar('thumbnails') then thumbnail 40 clicked as soon as it is drawn`;
+    const P = await start('file=d50&sidebar=false', z);
+    await P.page.evaluate((z) => window.__viewer.setZoom(z), z);
+    await settle(P, 500);
+    const before = await view(P);
+    const early = await P.page.evaluate((i) => new Promise((res) => {
+      const n0 = window.__rec.zoom.length;
+      const mo = new MutationObserver(() => {
+        const t = document.querySelectorAll('.ui-sidebar .ui-thumb-body')[i];
+        if (!t) return;
+        mo.disconnect();
+        const e = window.__rec.zoom.length === n0;
+        t.click();
+        res(e);
+      });
+      mo.observe(document.body, { childList: true, subtree: true });
+      window.__viewer.setSidebar('thumbnails');
+    }), NAV.page - 1);
+    await settle(P, 500);
+    const now = await quiet(P);
+    const calls = await P.page.evaluate((from) => window.__rec.zoom.slice(from), before.zoomCalls);
+    if (early && calls.length) pending++;
+    if (!early) bad.push(`${where}: the zoom was reported before the click (the case is not tested)`);
+    bad.push(...(await pageShown(P, NAV.page, where)));
+    bad.push(...checkZoom(before, now, calls, true, where));
+    if (P.errors.length) bad.push(`${where}: page errors: ${P.errors.slice(0, 2).join('; ')}`);
+    cases++;
+    await P.context.close();
+  }
+  // setSidebar(x) and search('zigzag') in one task, warm pages, a fit mode
+  for (const z of ['fit-width', 'fit-page']) {
+    for (const [s0, x] of [['false', 'thumbnails'], ['thumbnails', false], ['false', 'bookmarks']]) {
+      const where = `d50 warm at ${zs(z)}, sidebar ${s0}, setSidebar(${zs(x)}) and search('zigzag') in one task`;
+      const P = await start(`file=d50&sidebar=${s0}`, z);
+      await P.page.evaluate((z) => window.__viewer.setZoom(z), z);
+      await settle(P, 500);
+      await P.page.evaluate(() => window.__viewer.search('zigzag'));
+      await settle(P, 300);
+      await P.page.evaluate(() => { window.__viewer.search(''); window.__viewer.goToPage(1); });
+      await settle(P, 500);
+      const before = await view(P);
+      await P.page.evaluate((x) => { window.__viewer.setSidebar(x); window.__viewer.search('zigzag'); }, x);
+      await settle(P, 500);
+      const now = await quiet(P);
+      bad.push(...hitInView(now, where));
+      bad.push(...checkZoom(before, now, await P.page.evaluate((from) => window.__rec.zoom.slice(from), before.zoomCalls), true, where));
+      if (P.errors.length) bad.push(`${where}: page errors: ${P.errors.slice(0, 2).join('; ')}`);
+      cases++;
+      await P.context.close();
+    }
+  }
+  return { bad, cases, pending };
+}
+
 /** Fixed cases, the viewer's lower half below the window: the focus inside the sidebar (on a thumbnail, or in the
  *  comments' filter), then the part removed by a close or a view change, through the handle or the controlled prop:
  *  the focus goes to the pages or to the new tab, never to body, and the host page does not scroll. */
@@ -628,6 +766,10 @@ verdict('sequences', failures.length === 0, failures.length ? `${failures.length
 {
   const f = await focusMoves();
   verdict('focus', f.bad.length === 0, f.bad.length ? f.bad.join('; ') : `${f.cases} cases: a part with the focus removed by a close or a view change, through the handle and the prop, gives the focus to the pages or the new tab; the host page does not scroll`);
+}
+{
+  const z = await zoomWithSidebar();
+  verdict('zoom with the sidebar', z.bad.length === 0, z.bad.length ? z.bad.slice(0, 8).join('; ') : `${z.cases} cases: setZoom and a sidebar click in one task, the sidebar opened in a fit mode then a thumbnail clicked before the resize zoom (${z.pending} of 2 with that zoom reported after the click), setSidebar and search in one task on warm pages: the page, place or hit in view, the zoom reported once per change`);
 }
 {
   const d = await sidebarDuringSearch();
