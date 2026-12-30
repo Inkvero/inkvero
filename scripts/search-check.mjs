@@ -167,6 +167,15 @@ async function navDocument(name, to) {
 }
 await navDocument('n50', NAV);
 await navDocument('e50', END);
+// s2 and s1: short documents (2 pages of 600 x 250 pt, 1 page of 600 x 400 pt) that fit in the scroll area at
+// fit-width, so that the scroll stays at 0 across a change from one to the other.
+async function shortDocument(name, pages, h) {
+  const doc = await pdflib.PDFDocument.create();
+  for (let i = 0; i < pages; i++) doc.addPage([600, h]).drawText(`Short page ${i + 1}`, { x: 40, y: h - 50, size: 14 });
+  writeFileSync(path.join(docsDir, `${name}.pdf`), await doc.save());
+}
+await shortDocument('s2', 2, 250);
+await shortDocument('s1', 1, 400);
 const pageCount = (name) => DOCS[name]?.pages.length ?? 0;
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -1085,6 +1094,40 @@ async function readingPlaceCases(build) {
     await bookmark(P);
     await evalIn(P, () => window.__open('n50')); await loaded(P, 2); await settle(P);
   }, 1);
+  // A document change that leaves the scroll at 0: both documents fit in the scroll area, so no scroll event comes
+  // between them. goToPage(2) on s2, then s1 (one page) opened; a width change, then setZoom(4) (s1 no longer fits),
+  // goToPage(1), a scroll by hand, setZoom(3): every zoom keeps the reading place, reported once per change.
+  const id = 'goToPage(2) on a 2-page document that fits, then a 1-page one (the scroll at 0 throughout); wider, setZoom(4), goToPage(1), by hand down 300 px, setZoom(3)';
+  if (pickCase(`reading place: ${id}`)) {
+    const P = await open(build, 's2', 'all', '&width=820&sidebar=thumbnails');
+    const bad = [];
+    try {
+      await settle(P);
+      await evalIn(P, () => window.__viewer.setZoom('fit-width'));
+      await zoomQuiet(P);
+      const fits = () => evalIn(P, () => { const e = document.querySelector('.ui-viewer-scroll'); return { top: e.scrollTop, fits: e.scrollHeight <= e.clientHeight }; });
+      await evalIn(P, () => window.__viewer.goToPage(2));
+      await settle(P);
+      const a = await fits();
+      await evalIn(P, () => window.__open('s1')); await loaded(P, 2); await settle(P);
+      const b = await fits();
+      if (!a.fits || a.top !== 0 || !b.fits || b.top !== 0) bad.push(`the scroll is not at 0 with both documents fitting (s2 ${JSON.stringify(a)}, s1 ${JSON.stringify(b)}): the case is not tested`);
+      const step = async (label, act) => {
+        const place = await evalIn(P, () => window.__geo.place());
+        const from = await evalIn(P, () => window.__rec.zoom.length);
+        await act();
+        await zoomQuiet(P);
+        bad.push(...[...await placeKept(P, place, ''), ...await zoomReports(P, from, '')].map((x) => `${label}: ${x.replace(/^: /, '')}`));
+      };
+      await step('wider', () => widen(P, 1));
+      await step('setZoom(4)', () => evalIn(P, () => window.__viewer.setZoom(4)));
+      await evalIn(P, () => window.__viewer.goToPage(1)); await settle(P);
+      await handScroll(P, 300);
+      await step('setZoom(3)', () => evalIn(P, () => window.__viewer.setZoom(3)));
+      if (P.errors.length) bad.push(`page errors: ${P.errors.slice(0, 2).join('; ')}`);
+    } finally { await P.context.close(); }
+    rows.push({ id, ok: !bad.length, bad });
+  }
   return rows;
 }
 
