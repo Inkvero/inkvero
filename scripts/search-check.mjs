@@ -1432,6 +1432,20 @@ async function zoomAfterJump(build) {
       row(id, [...(x.r.end ? ['the jump stopped at the end: the case is not tested'] : []), ...await placeKept(P, x.r.place, '')].map((b) => b.replace(/^: /, '')), false);
     } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
   }
+  // fixed rows: the toolbar's Zoom in three times after a search (as Ctrl+= three times), and a search cleared between a
+  // page jump and the zoom (clearSearch() must not drop a page target)
+  for (const [id, j, steps, between, mustFail] of [
+    [`${JUMPS[4].id}, Zoom in three times, from fit-page`, JUMPS[4], times(3, ['button', L.zoomIn]), undefined, true],
+    ['goToPage(50), clearSearch(), then setZoom(4), from fit-page', JUMPS[0], [['set', 4]], async (P) => { await evalIn(P, () => window.__viewer.clearSearch()); await zoomQuiet(P); }, true],
+  ]) {
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-page', steps, false, between);
+      P = x.P;
+      row(id, [...await jumpTargetShown(P, j), ...await reportsPerChange(P, x.from, x.scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail); } finally { await P?.context.close(); }
+  }
   // the reading place kept: a zoom call that changes nothing forgets the target; so does a new document
   for (const [id, j, act] of [
     ["the 'zigzag' hit, setZoom('fit-width') (no change), then setZoom(4)", JUMPS[4], (P) => evalIn(P, () => window.__viewer.setZoom('fit-width'))],
