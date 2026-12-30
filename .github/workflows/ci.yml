@@ -192,6 +192,109 @@ jobs:
       - name: Check that the released build fails the flipping cases
         run: npm run check:sidebar -- --only "fit-page boundary" --boundary-on base --base 0.4.2 --work node_modules/.tmp/fit-page-base
 
+  # The random sequences of the search and sidebar checks at full length: 200 of each, in four parallel blocks of 50
+  # consecutive seeds whose union is fixed (search from 20261230, sidebar from 80711), so every run checks the same
+  # 200; and in each block 20 more from seeds that change with every run. The log names every seed.
+  search-sequences:
+    name: Viewer search sequences, block ${{ matrix.block }} of 4 (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        block: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Seeds
+        id: seeds
+        run: |
+          fixed=$((20261230 + (${{ matrix.block }} - 1) * 50))
+          fresh=$((30000000 + ${{ github.run_number }} * 1000 + ${{ matrix.block }} * 50))
+          echo "fresh=$fresh" >> "$GITHUB_OUTPUT"
+          echo "fixed seeds: $(seq -s ' ' $fixed $((fixed + 49)))"
+          echo "fresh seeds: $(seq -s ' ' $fresh $((fresh + 19)))"
+
+      - name: Fixed seeds
+        run: node scripts/search-check.mjs --only sequences --sequences 200 --seed 20261230 --part ${{ matrix.block }}/4 --base 0.4.2 --no-compare --work node_modules/.tmp/search-fixed
+
+      - name: Fresh seeds
+        if: always()
+        run: node scripts/search-check.mjs --only sequences --sequences 20 --seed ${{ steps.seeds.outputs.fresh }} --base 0.4.2 --no-compare --work node_modules/.tmp/search-fresh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: search-sequences-${{ matrix.block }}
+          path: |
+            node_modules/.tmp/search-fixed/log.txt
+            node_modules/.tmp/search-fixed/report.json
+            node_modules/.tmp/search-fresh/log.txt
+            node_modules/.tmp/search-fresh/report.json
+          retention-days: 30
+
+  sidebar-sequences:
+    name: Viewer sidebar sequences, block ${{ matrix.block }} of 4 (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        block: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Seeds
+        id: seeds
+        run: |
+          fixed=$((80711 + (${{ matrix.block }} - 1) * 50))
+          fresh=$((40000000 + ${{ github.run_number }} * 1000 + ${{ matrix.block }} * 50))
+          echo "fresh=$fresh" >> "$GITHUB_OUTPUT"
+          echo "fixed seeds: $(seq -s ' ' $fixed $((fixed + 49)))"
+          echo "fresh seeds: $(seq -s ' ' $fresh $((fresh + 19)))"
+
+      - name: Fixed seeds
+        run: node scripts/sidebar-check.mjs --only sequences --sequences 200 --seed 80711 --part ${{ matrix.block }}/4 --base 0.4.2 --no-compare --work node_modules/.tmp/sidebar-fixed
+
+      - name: Fresh seeds
+        if: always()
+        run: node scripts/sidebar-check.mjs --only sequences --sequences 20 --seed ${{ steps.seeds.outputs.fresh }} --base 0.4.2 --no-compare --work node_modules/.tmp/sidebar-fresh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sidebar-sequences-${{ matrix.block }}
+          path: |
+            node_modules/.tmp/sidebar-fixed/log.txt
+            node_modules/.tmp/sidebar-fixed/report.json
+            node_modules/.tmp/sidebar-fresh/log.txt
+            node_modules/.tmp/sidebar-fresh/report.json
+          retention-days: 30
+
   # Pins the Node line contributors use (.nvmrc) and checks the packed tarballs.
   pack:
     name: Pack
