@@ -66,7 +66,9 @@
 //             (bookmark, link, comment) inside it. A zoom with no explicit scroll before its draw, and an explicit
 //             scroll followed by a zoom in the same task, keep the reading place. A Ctrl/Cmd + wheel step that cannot
 //             change the zoom leaves no stored place behind (and keeps a fit mode). Fixed events on the 50-page
-//             document (and 3 and 500 pages), and the sequences' "zoomThen", "thenZoom" and width events.
+//             document (and 3 and 500 pages), and the sequences' "zoomThen", "thenZoom" and width events. After a
+//             jump whose scroll stopped at the end of the range, with nothing scrolled since, a zoom shows the jump's
+//             target instead (see "zoom after a jump"); the sequences follow the same rule.
 //             The reading place: the page at the reading line (30 % down the scroll area; at the end of the scroll
 //             range, just above its bottom, as the viewer's current page) and the scroll area's top edge as a fraction
 //             of that page's height, which must differ by less than 0.01 after the zoom. Where the scroll range ends
@@ -300,6 +302,8 @@ async function checkWrites(P, from, prevStatus, label) {
 // ---- sequences ----------------------------------------------------------------------------------------------------
 const VOCAB = [...Object.values(SEARCH_VOCABULARY), ...RANDOM_WORDS, 'jigsaw', 'zigzag'];
 let widthEvents = 0;
+// how the sequences' thenZoom events were judged: the reading place, or (scroll at the end) a page or a hit target
+const sequenceDecisions = { place: 0, page: 0, hit: 0 };
 async function sequence(build, seed, big) {
   const r = rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
@@ -313,6 +317,12 @@ async function sequence(build, seed, big) {
   const labels = [];
   const promises = [];
   let status = '';
+  // The last explicit scroll's target ({ page } or { hit }), as the viewer keeps it: set by every explicit scroll;
+  // forgotten by a new document, by a zoom call that changes no scale and, for a hit, by a search call that replaces or
+  // clears it. The sequences make no scroll by hand. A zoom with the scroll at the end of its range shows it.
+  let tgt = null;
+  const dropHit = () => { if (tgt?.hit) tgt = null; };
+  const scaleNow = () => P.page.evaluate(() => window.__viewer.getZoom().scale);
   let writesSeen = await P.page.evaluate(() => window.__rec.writes.length);
   let searchSeen = await P.page.evaluate(() => window.__rec.search.length);
   status = (await view(P)).regions[0] ?? '';
@@ -378,6 +388,7 @@ async function sequence(build, seed, big) {
         promises.push({ k: res.promise, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0;
+        if (want > 0) tgt = { hit: true }; else dropHit();
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.35 && build === 'head') {
         const d = r() < 0.5 ? 1 : -1;
@@ -387,12 +398,14 @@ async function sequence(build, seed, big) {
         if (res.value !== want) problems.push(`${label}: returned ${res.value}, model ${want}`);
         await settle(P, { hit: want >= 0 });
         hitCheck = want >= 0;
+        if (want >= 0) tgt = { hit: true };
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.4 && build === 'head') {
         label = 'clearSearch()';
         m.clear();
         const { a1, sy } = await viaButton('clear');
         await settle(P);
+        dropHit();
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.45) {
         const [q1, q2] = [pick(VOCAB.slice(0, 2)), pick(VOCAB)];
@@ -405,6 +418,7 @@ async function sequence(build, seed, big) {
         promises.push({ k: res.promise, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0;
+        if (want > 0) tgt = { hit: true }; else dropHit();
       } else if (k < 0.55 && hasBox) {
         const t = pick(VOCAB.filter((q) => q.length < 40 && q.trim()));
         label = `type "${t.trim()}" + Enter`;
@@ -415,6 +429,7 @@ async function sequence(build, seed, big) {
         await P.page.press('.ui-search input', 'Enter');
         await settle(P, { hit: pub(m.s).count > 0 });
         hitCheck = pub(m.s).count > 0;
+        if (hitCheck) tgt = { hit: true }; else dropHit();
       } else if (k < 0.65 && hasBox) {
         const which = Math.floor(r() * 4);
         label = ['Enter', 'Shift+Enter', 'next button', 'previous button'][which];
@@ -430,17 +445,20 @@ async function sequence(build, seed, big) {
         }
         await settle(P, { hit: pub(m.s).count > 0 });
         hitCheck = pub(m.s).count > 0;
+        if (hitCheck) tgt = { hit: true }; else if (which < 2) dropHit();
       } else if (k < 0.7 && hasBox) {
         label = r() < 0.5 ? 'Escape' : 'clear button';
         if (label === 'Escape' || m.draft) m.clear();
         if (label === 'Escape') await P.page.press('.ui-search input', 'Escape');
         else await P.page.click('.ui-search > button:nth-of-type(3)', { force: true }).catch(() => {});
         await settle(P);
+        dropHit();
       } else if (k < 0.8) {
         const p = 1 + Math.floor(r() * Math.max(1, pageCount(m.doc)));
         label = `goToPage(${p})`;
         const { a1, sy } = await viaButton('goTo', p);
         await settle(P);
+        tgt = { page: p };
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.85) {
         label = "search('')";
@@ -448,11 +466,12 @@ async function sequence(build, seed, big) {
         const { res } = await viaButton('search', '');
         promises.push({ k: res.promise, want: 0, label });
         await settle(P);
+        dropHit();
       } else if (k < 0.9) {
         const d = pick(['d3', 'd50', 'e3', 'none', 'notpdf']);
         label = `document ${d}`;
         const reload = d !== current || d === 'notpdf'; // the same address again is no new document
-        if (reload) m.document(d);
+        if (reload) { m.document(d); tgt = null; }
         const before2 = await P.page.evaluate(() => window.__rec.loads + window.__rec.errors);
         await P.page.evaluate((d) => window.__open(d), d);
         if (reload && d !== 'none') await loaded(P, before2 + 1);
@@ -482,6 +501,7 @@ async function sequence(build, seed, big) {
         await P.page.waitForTimeout(300);
         if (what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
         else hitCheck = hit;
+        if (what === 'goTo') tgt = { page: arg }; else if (hit) tgt = { hit: true }; else if (what === 'search') dropHit();
       } else if (k < 0.95 && m.doc && build === 'head') {
         // zoomThen: setZoom(z), then (in the same task or the next) an explicit scroll, which must be shown at the new
         // zoom; thenZoom: an explicit scroll, then setZoom(z) in the same task, which keeps the reading place (a
@@ -492,23 +512,39 @@ async function sequence(build, seed, big) {
         const zoomFirst = r() < 0.5, nextTask = zoomFirst && r() < 0.5;
         const name = what === 'search' ? `search(${JSON.stringify(arg.slice(0, 12))})` : what === 'goTo' ? `goToPage(${arg})` : what === 'next' ? 'searchNext()' : 'searchPrevious()';
         label = zoomFirst ? `setZoom(${JSON.stringify(z)}) then ${name}${nextTask ? ' in the next task' : ' in one task'}` : `${name} then setZoom(${JSON.stringify(z)}) in one task`;
+        const s0 = await scaleNow();
         const res = await twoCalls(P, zoomFirst ? [['setZoom', z], [what, arg]] : [[what, arg], ['place'], ['setZoom', z]], nextTask);
         const want = what === 'search' ? m.search(arg, res.start - 1) : what === 'next' ? m.step(1) : what === 'previous' ? m.step(-1) : null;
         const hit = what === 'search' ? want > 0 : what !== 'goTo' && want >= 0;
         await settle(P, { hit });
+        // the target the zoom call finds: this task's explicit scroll, or the one before (a search drops a hit's)
+        let t = tgt;
+        if (what === 'goTo') t = { page: arg }; else if (what === 'search') { if (t?.hit) t = null; } else if (want >= 0) t = { hit: true };
         if (zoomFirst && what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
         else if (zoomFirst || (what === 'search' && hit)) hitCheck = hit;
-        else problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`));
+        else if (res.end && t) {
+          // the scroll stopped at the end and nothing scrolled since: the zoom shows the target
+          sequenceDecisions[t.hit ? 'hit' : 'page']++;
+          if (t.hit) hitCheck = true; else problems.push(...await pageShown(P, t.page, `event ${e + 1} (${label})`));
+        } else { sequenceDecisions.place++; problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`)); }
+        const unchanged = s0 === await scaleNow(); // a zoom call that changes no scale forgets the target
+        if (zoomFirst) { if (unchanged) tgt = null; t = what === 'goTo' ? { page: arg } : what === 'search' ? (hit ? { hit: true } : tgt?.hit ? null : tgt) : want >= 0 ? { hit: true } : tgt; }
+        else if (unchanged) t = null;
+        tgt = what === 'search' && hit && !zoomFirst ? { hit: true } : t;
       } else if (k >= 0.95 && m.doc && build === 'head') {
         const q = pick(VOCAB.filter((x) => x.trim() && x.length <= 1000));
         const z = pick([4, 4, 2, 0.5, 'fit-page', 'fit-width']);
         const delay = pick([0, 30, 30, 120]);
         label = `search(${JSON.stringify(q.slice(0, 12))}) and setZoom(${JSON.stringify(z)}) ${delay} ms later`;
         const want = m.search(q, start);
+        const s0 = await scaleNow();
         const res = await zoomDuring(P, q, z, delay);
         promises.push({ k: res.k, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0 && res.running; // a zoom after the search ended keeps the place, not the hit
+        dropHit(); // the search call drops a hit's target; then the zoom and the new hit come in either order
+        const unchanged = s0 === await scaleNow();
+        if (res.running) { if (unchanged) tgt = null; if (want > 0) tgt = { hit: true }; } else { if (want > 0) tgt = { hit: true }; if (unchanged) tgt = null; }
       } else {
         label = 'wait';
         await settle(P);
@@ -694,7 +730,7 @@ const twoCalls = (P, calls, nextTask) => evalIn(P, ([calls, nextTask]) => new Pr
     else if (name === 'previous') v.searchPrevious();
     else if (name === 'goTo') v.goToPage(arg);
     else if (name === 'click') document.querySelectorAll(arg[0])[arg[1]].click();
-    else if (name === 'place') out.place = window.__geo.place();
+    else if (name === 'place') { const a = window.__geo.area(); out.place = window.__geo.place(); out.end = a.scrollTop >= a.max - 1; }
   };
   run(calls[0]);
   const rest = () => { for (const c of calls.slice(1)) run(c); resolve(out); };
@@ -1432,6 +1468,7 @@ if (wanted('reopen')) {
   const r = await reopen(target);
   verdict('reopen', r.length === 0, r.length ? r.join('; ') : 'a file cleared and given again opens again, another file after clearing opens (with and without StrictMode)');
 }
+if (wanted('sequences')) log(`sequences: an explicit scroll then setZoom in one task judged by the reading place ${sequenceDecisions.place} time(s), by the target with the scroll at the end ${sequenceDecisions.page} (a page) and ${sequenceDecisions.hit} (a hit)`);
 if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500; ${widthEvents} width events), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
 if (target === 'head') {
   if (wanted('view at zoom 4')) {
