@@ -132,7 +132,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   // The last explicit scroll target, with the scrollTop it left (or that the last zoom left). When a fit mode follows a
   // change of the viewer's size while nothing has scrolled since, the new zoom shows this target, not the reading place;
   // a zoom call shows it when the scroll is stopped at the end of its range, where the reading place would leave it out
-  // of view. Forgotten on a scroll by the user, a zoom call that changes nothing, a new document or a new target.
+  // of view. Forgotten on a scroll by the user, a zoom call that changes no scale, a new document or a new target, and
+  // a hit's when a search replaces or clears the hit.
   const target = useRef<Place | null>(null);
   const texts = useRef<{ doc: Loaded | null; pages: Map<number, PageText> }>({ doc: null, pages: new Map() });
   const searchRun = useRef(0);
@@ -390,6 +391,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   const runSearch = useCallback(async (query: string): Promise<number> => {
     const id = ++searchRun.current;
+    if (target.current?.xs) target.current = null; // the current hit is replaced or cleared: its place is no target
     if (typeof query === 'string') setDraft(query);
     if (!doc || !query.trim()) { searchTo(IDLE); return 0; }
     if (query.length > SEARCH_QUERY_MAX) { searchTo({ ...IDLE, doc, query }); return 0; }
@@ -429,6 +431,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   const clearSearch = useCallback(() => {
     searchRun.current++;
+    if (target.current?.xs) target.current = null;
     setDraft('');
     searchTo(IDLE);
   }, [searchTo]);
@@ -436,7 +439,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   // The box's text edited: a search that is not for this text ends.
   const editDraft = (text: string) => {
     setDraft(text);
-    if (search.current.s.doc) { searchRun.current++; searchTo(IDLE); }
+    if (search.current.s.doc) { searchRun.current++; searchTo(IDLE); if (target.current?.xs) target.current = null; }
   };
 
   // the hits of each page (rebuilt only for a new search), and the current one
