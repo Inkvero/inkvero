@@ -8,6 +8,7 @@
 // URL parameters:  file  a document under docs/ (without .pdf), "none" or "notpdf"     toolbar  all | nobox | off
 //                  strict  1 to mount the viewer inside React's StrictMode
 //                  sidebar  thumbnails | bookmarks | comments to open the sidebar on that view (closed without it)
+//                  width  the width of the viewer's container in px (1000 without it); window.__width(px) changes it
 import { createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PdfViewer } from '@inkvero/pdf-viewer';
@@ -16,6 +17,9 @@ import './host.css';
 
 const q = new URLSearchParams(location.search);
 const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false };
+const frame = document.getElementById('frame');
+window.__width = (px) => { frame.style.width = `${px}px`; };
+if (q.get('width')) window.__width(Number(q.get('width')));
 const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0 });
 
 // every page text asked from the pdf.js worker, with its time and page (a search that has to read a page not read

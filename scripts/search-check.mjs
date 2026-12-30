@@ -20,6 +20,9 @@
 //   --head-dist <dir>    the build under test (default packages/pdf-viewer/dist)
 //   --only <names>       run only these verdicts (comma-separated, for example "scroll during zoom")
 //   --events <n>         run the fixed events of "scroll during zoom" n times (default 1)
+//   --resize-rounds <n>  run the cases of "scroll during resize" n times (default 1)
+//   --resize-on base     run "scroll during resize" on the released build (--base) instead of the build under test
+//   --resize-cases <t>   run only the cases of "scroll during resize" whose name contains <t> (alternatives: a|b)
 //   --work <dir>         working folder (default node_modules/.tmp/search-check); the report is report.json in it
 //
 // What it checks:
@@ -59,12 +62,23 @@
 //             (bookmark, link, comment) inside it. A zoom with no explicit scroll before its draw, and an explicit
 //             scroll followed by a zoom in the same task, keep the reading place. A Ctrl/Cmd + wheel step that cannot
 //             change the zoom leaves no stored place behind (and keeps a fit mode). Fixed events on the 50-page
-//             document (and 3 and 500 pages), and the sequences' "zoomThen" and "thenZoom" events.
+//             document (and 3 and 500 pages), and the sequences' "zoomThen", "thenZoom" and width events.
 //             The reading place: the page at the reading line (30 % down the scroll area; at the end of the scroll
 //             range, just above its bottom, as the viewer's current page) and the scroll area's top edge as a fraction
 //             of that page's height, which must differ by less than 0.01 after the zoom. Where the scroll range ends
 //             before a page or a place can reach the wanted position, the scroll must be at that end with the page in
 //             view (and the current page is not compared).
+//   scroll during resize  A fit mode follows the viewer's width, and the new zoom is drawn a frame later. A scroll
+//             target set in the same task as the width change is shown once that zoom is drawn: the width changed by
+//             the built-in sidebar (opened, closed: its button) and by the host's container (wider, narrower, also in
+//             8 steps over 200 ms), at fit-width and at fit-page (where the width limits it); targets goToPage(40) and
+//             goToPage(50), a search to the hit on page 50 and a step forward or back to a mid hit, a thumbnail and a
+//             bookmark click (pages 40 and 50; with the sidebar opening, the click comes before the zoom is reported,
+//             except a bookmark's: the outline is read again each time), and a comment and a link click (page 50); a hit
+//             at a page's right edge below the smallest zoom, where the page is wider than the scroll area. A page at
+//             the top of the scroll area (or the scroll at the end with it in view), a place or a hit inside the area,
+//             both ways; the zoom reported once per change. A width change with no explicit scroll since the last one,
+//             or after a user scroll, a setZoom or a document change keeps the reading place.
 import { build } from 'vite';
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
@@ -133,22 +147,35 @@ for (const [name, layout] of Object.entries(DOCS)) writeFileSync(path.join(docsD
 // n50: the pages of d50, with a bookmark, a link on page 1 and a comment, each leading to a place on page 40. The places
 // lie in the upper half of the page, so that the page is still the current one when the place is at the top of the
 // scroll area at zoom 0.5, and more than one screen below the page's top at zoom 4. Display units (scale 1, from the
-// page's top).
+// page's top). e50: the same, leading to places low on the last page (END), which the scroll range cannot bring to the
+// top of the scroll area.
 const NAV = { page: 40, bookmark: 360, link: PAGE_H - 400, comment: 352 };
-{
+const END = { page: 50, bookmark: PAGE_H - 120, link: PAGE_H - 110, comment: PAGE_H - 130 };
+async function navDocument(name, to) {
   const { PDFDocument, PDFName, PDFNull, PDFString } = pdflib;
   const doc = await PDFDocument.load(readFileSync(path.join(docsDir, 'd50.pdf')));
-  const ctx = doc.context, pages = doc.getPages(), to = pages[NAV.page - 1].ref;
-  const xyz = (top) => [to, PDFName.of('XYZ'), PDFNull, PAGE_H - top, PDFNull];
+  const ctx = doc.context, pages = doc.getPages(), ref = pages[to.page - 1].ref;
+  const xyz = (top) => [ref, PDFName.of('XYZ'), PDFNull, PAGE_H - top, PDFNull];
   const outlines = ctx.nextRef();
-  const item = ctx.register(ctx.obj({ Title: PDFString.of(`Page ${NAV.page}`), Parent: outlines, Dest: xyz(NAV.bookmark) }));
+  const item = ctx.register(ctx.obj({ Title: PDFString.of(`Page ${to.page}`), Parent: outlines, Dest: xyz(to.bookmark) }));
   ctx.assign(outlines, ctx.obj({ Type: 'Outlines', First: item, Last: item, Count: 1 }));
   doc.catalog.set(PDFName.of('Outlines'), outlines);
-  pages[0].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [60, 300, 400, 500], Border: [0, 0, 0], Dest: xyz(NAV.link) }))]));
-  pages[NAV.page - 1].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [300, PAGE_H - NAV.comment - 20, 320, PAGE_H - NAV.comment], Contents: PDFString.of('A note'), T: PDFString.of('Reader'), Name: 'Note' }))]));
-  writeFileSync(path.join(docsDir, 'n50.pdf'), await doc.save({ useObjectStreams: false }));
-  DOCS.n50 = DOCS.d50;
+  pages[0].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [60, 300, 400, 500], Border: [0, 0, 0], Dest: xyz(to.link) }))]));
+  pages[to.page - 1].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [300, PAGE_H - to.comment - 20, 320, PAGE_H - to.comment], Contents: PDFString.of('A note'), T: PDFString.of('Reader'), Name: 'Note' }))]));
+  writeFileSync(path.join(docsDir, `${name}.pdf`), await doc.save({ useObjectStreams: false }));
+  DOCS[name] = DOCS.d50;
 }
+await navDocument('n50', NAV);
+await navDocument('e50', END);
+// s2 and s1: short documents (2 pages of 600 x 250 pt, 1 page of 600 x 400 pt) that fit in the scroll area at
+// fit-width, so that the scroll stays at 0 across a change from one to the other.
+async function shortDocument(name, pages, h) {
+  const doc = await pdflib.PDFDocument.create();
+  for (let i = 0; i < pages; i++) doc.addPage([600, h]).drawText(`Short page ${i + 1}`, { x: 40, y: h - 50, size: 14 });
+  writeFileSync(path.join(docsDir, `${name}.pdf`), await doc.save());
+}
+await shortDocument('s2', 2, 250);
+await shortDocument('s1', 1, 400);
 const pageCount = (name) => DOCS[name]?.pages.length ?? 0;
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
@@ -321,6 +348,7 @@ async function checkWrites(P, from, prevStatus, label) {
 
 // ---- sequences ----------------------------------------------------------------------------------------------------
 const VOCAB = [...Object.values(SEARCH_VOCABULARY), ...RANDOM_WORDS, 'jigsaw', 'zigzag'];
+let widthEvents = 0;
 async function sequence(build, seed, big) {
   const r = rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
@@ -329,6 +357,7 @@ async function sequence(build, seed, big) {
   const P = await open(build, doc, toolbar);
   const m = new Model(doc);
   let current = doc;
+  let width = 1000; // the host's container
   const problems = [];
   const labels = [];
   const promises = [];
@@ -478,6 +507,30 @@ async function sequence(build, seed, big) {
         if (reload && d !== 'none') await loaded(P, before2 + 1);
         current = d;
         await settle(P);
+      } else if (k < 0.92 && m.doc && build === 'head') {
+        // the host's container wider or narrower, and an explicit scroll in the same task: in a fit mode the zoom
+        // follows the width a frame later, and the scroll's target must be shown at the new zoom
+        width = width === 1000 ? 820 : 1000;
+        const what = pick(['search', 'next', 'previous', 'goTo', 'goTo']);
+        const arg = what === 'search' ? pick(VOCAB.filter((x) => x.length <= 1000)) : what === 'goTo' ? 1 + Math.floor(r() * pageCount(m.doc)) : undefined;
+        const name = what === 'search' ? `search(${JSON.stringify(arg.slice(0, 12))})` : what === 'goTo' ? `goToPage(${arg})` : what === 'next' ? 'searchNext()' : 'searchPrevious()';
+        label = `width ${width} and ${name} in one task`;
+        widthEvents++;
+        const res = await P.page.evaluate(([w, what, arg]) => {
+          const v = window.__viewer, out = {};
+          window.__width(w);
+          if (what === 'search') { out.start = v.getCurrentPage(); void v.search(arg); }
+          else if (what === 'next') v.searchNext();
+          else if (what === 'previous') v.searchPrevious();
+          else v.goToPage(arg);
+          return out;
+        }, [width, what, arg]);
+        const want = what === 'search' ? m.search(arg, res.start - 1 >= 0 ? res.start - 1 : start) : what === 'next' ? m.step(1) : what === 'previous' ? m.step(-1) : null;
+        const hit = what === 'search' ? want > 0 : what !== 'goTo' && want >= 0;
+        await settle(P, { hit });
+        await P.page.waitForTimeout(300);
+        if (what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
+        else hitCheck = hit;
       } else if (k < 0.95 && m.doc && build === 'head') {
         // zoomThen: setZoom(z), then (in the same task or the next) an explicit scroll, which must be shown at the new
         // zoom; thenZoom: an explicit scroll, then setZoom(z) in the same task, which keeps the reading place (a
@@ -851,6 +904,262 @@ async function scrollDuringZoom() {
   return rows;
 }
 
+// ---- a scroll target set before a resize zoom is drawn ------------------------------------------------------------
+// A fit mode follows the viewer's width: the zoom changes one frame after the width does. A scroll target set in the
+// same task as the width change (before that zoom is drawn) must be in view once it is drawn.
+const RESIZE_ROUNDS = Number(option('--resize-rounds', 1));
+const RESIZE_ON = option('--resize-on', 'head');
+const RESIZE_PICK = option('--resize-cases', '') ? option('--resize-cases').split('|') : null;
+const pickCase = (id) => !RESIZE_PICK || RESIZE_PICK.some((t) => id.includes(t));
+const SIDEBAR_BUTTON = `.ui-topbar button[aria-label="${L.sidebar}"]`;
+/** The width changes at each zoom: the container's width at the start, the sidebar open at the start, and the change.
+ *  At fit-page the widths are chosen so that the width limits the zoom (portrait pages need less than 482 px of scroll
+ *  area); `side` is added to a host width when the sidebar (200 px) stays open during the case. */
+const widthChanges = (zoom) => {
+  const fw = zoom === 'fit-width';
+  return [
+    { name: 'sidebar closed', width: fw ? 1000 : 600, open: true, button: true },
+    { name: 'sidebar opened', width: fw ? 1000 : 600, open: false, button: true },
+    { name: 'host wider', width: fw ? 820 : 420, to: fw ? 1000 : 470, open: null, side: 200 },
+    { name: 'host narrower', width: fw ? 1000 : 470, to: fw ? 820 : 420, open: null, side: 200 },
+  ];
+};
+/** The targets: what is called, on which document, which sidebar view it needs, and what must be in view. */
+const RESIZE_TARGETS = [
+  { name: 'goToPage(40)', doc: 'd50', view: 'thumbnails', call: ['goTo', 40], want: { page: 40 } },
+  { name: 'goToPage(50)', doc: 'd50', view: 'thumbnails', call: ['goTo', 50], want: { page: 50 } },
+  { name: "search('zigzag'), the hit on page 50", doc: 'd50', view: 'thumbnails', warm: true, call: ['search', 'zigzag'], want: { hit: true } },
+  { name: "searchNext() to hit 12 of 'jinx'", doc: 'd50', view: 'thumbnails', query: 'jinx', steps: 10, call: ['next'], want: { hit: true } },
+  { name: "searchPrevious() to hit 12 of 'jinx'", doc: 'd50', view: 'thumbnails', query: 'jinx', steps: 12, call: ['previous'], want: { hit: true } },
+  { name: 'thumbnail 40', doc: 'd50', view: 'thumbnails', click: ['.ui-sidebar .ui-thumb-body', 39], want: { page: 40 } },
+  { name: 'thumbnail 50', doc: 'd50', view: 'thumbnails', click: ['.ui-sidebar .ui-thumb-body', 49], want: { page: 50 } },
+  { name: `the bookmark to page 40 (top ${NAV.bookmark})`, doc: 'n50', view: 'bookmarks', click: ['.ui-sidebar .ui-outline-item', 0], want: { page: 40, top: NAV.bookmark } },
+  { name: `the bookmark to page 50 (top ${Math.round(END.bookmark)})`, doc: 'e50', view: 'bookmarks', click: ['.ui-sidebar .ui-outline-item', 0], want: { page: 50, top: END.bookmark } },
+];
+/** The extra cases: a comment and a link, page 50, fit-width, host wider. */
+const RESIZE_EXTRA = [
+  { name: `the comment on page 50 (top ${Math.round(END.comment)})`, doc: 'e50', view: 'comments', click: ['.ui-sidebar .ui-comment', 0], want: { page: 50, top: END.comment } },
+  { name: `the link on page 1 to page 50 (top ${Math.round(END.link)})`, doc: 'e50', view: 'comments', click: ['.page[data-page-number="1"] a.link', 0], want: { page: 50, top: END.link } },
+];
+
+/** The page or place of `want` in view, vertically (as pageShown and placeShown) and horizontally (the page's left
+ *  edge inside the scroll area); a hit wholly inside it, both ways. */
+async function targetShown(P, want, label) {
+  if (want.hit) {
+    const now = await view(P);
+    if (!now.on.length) return [`${label}: no current highlight`];
+    return now.on.filter((o) => o.left < now.vis.left - 0.5 || o.right > now.vis.right + 0.5 || o.top < now.vis.top - 0.5 || o.bottom > now.vis.bottom + 0.5)
+      .map((o) => `${label}: the current hit ${JSON.stringify([o.left, o.top, o.right, o.bottom].map(Math.round))} is outside the scroll area ${JSON.stringify(Object.values(now.vis).map(Math.round))}`);
+  }
+  const bad = want.top === undefined ? await pageShown(P, want.page, label) : await placeShown(P, want.page, want.top, label);
+  const x = await evalIn(P, (n) => { const a = window.__geo.area(), p = document.querySelector(`.page[data-page-number="${n}"]`)?.getBoundingClientRect(); return p ? { left: p.left - a.left, w: a.right - a.left } : null; }, want.page);
+  if (x && (x.left < -0.5 || x.left >= x.w)) bad.push(`${label}: page ${want.page}'s left edge is ${Math.round(x.left)} px from the scroll area's left, outside 0 to ${Math.round(x.w)}`);
+  return bad;
+}
+/** The zoom reports since `from` (R4): at least one (the width change must change the zoom, or the case is not tested),
+ *  none repeating the one before, and the last equal to getZoom(). */
+async function zoomReports(P, from, label) {
+  const z = await evalIn(P, (from) => ({ calls: window.__rec.zoom.slice(from), prev: window.__rec.zoom[from - 1] ?? null, now: window.__viewer.getZoom() }), from);
+  const bad = [];
+  if (!z.calls.length) bad.push(`${label}: the zoom did not change (the case is not tested)`);
+  let prev = z.prev;
+  for (const c of z.calls) { if (prev && c[0] === prev[0] && c[1] === prev[1]) bad.push(`${label}: an onZoomChange call without a change ${JSON.stringify(c)}`); prev = c; }
+  const last = z.calls[z.calls.length - 1];
+  if (last && (last[0] !== z.now.zoom || last[1] !== z.now.scale)) bad.push(`${label}: getZoom ${JSON.stringify(z.now)}, last onZoomChange ${JSON.stringify(last)}`);
+  return bad;
+}
+/** Settled, and no zoom report for 600 ms (at most 10 s). */
+async function zoomQuiet(P) {
+  await settle(P);
+  let n = -1;
+  for (let i = 0; i < 20; i++) {
+    const m = await evalIn(P, () => window.__rec.zoom.length);
+    if (m === n) break;
+    n = m;
+    await P.page.waitForTimeout(600);
+  }
+}
+const scrollTo = (P, y) => evalIn(P, (y) => { document.querySelector('.ui-viewer-scroll').scrollTop = y; }, y);
+const handScroll = async (P, y) => { await scrollTo(P, y); await P.page.waitForTimeout(150); };
+
+/** The sidebar opened with a bookmark as the target: the Bookmarks pane reads the outline anew each time it is shown,
+ *  so its items are drawn only after the zoom is reported, and no click can come before it. The bookmark is clicked as
+ *  soon as it is drawn, and the place must be in view. */
+const late = (src, t) => src.button && !src.open && t.view === 'bookmarks';
+/** One case: open at `zoom` and the start width, prepare the target, then in one task the width change and the target
+ *  (for the sidebar opening, the sidebar's part is clicked as soon as it is drawn, before the zoom is reported; for the
+ *  sidebar closing, a click in it comes just before the button, while it is still there). `steps`: the width change in
+ *  that many steps, 25 ms apart. */
+async function resizeCase(build, zoom, src, t, steps = 1) {
+  const open0 = src.open === null || src.open ? t.view : false; // the host's width changes with the sidebar open, as measured
+  const preClose = src.button && !src.open && t.click; // the sidebar must have the view: open on it, then close it
+  if (src.side && zoom === 'fit-page') src = { ...src, width: src.width + src.side, to: src.to + src.side };
+  const P = await open(build, t.doc, 'all', `&width=${src.width}${open0 || preClose ? `&sidebar=${t.view}` : ''}`);
+  try {
+    await settle(P);
+    await evalIn(P, (z) => window.__viewer.setZoom(z), zoom);
+    await zoomQuiet(P);
+    if (preClose) { await P.page.click(SIDEBAR_BUTTON); await zoomQuiet(P); }
+    if (t.warm) await warmUp(P);
+    if (t.query) { await evalIn(P, (q) => window.__viewer.search(q), t.query); await settle(P, { hit: true }); for (let i = 0; i < t.steps; i++) await evalIn(P, () => window.__viewer.searchNext()); await settle(P, { hit: true }); }
+    if (t.click && !preClose) await P.page.waitForFunction(([sel, i]) => document.querySelectorAll(sel).length > i, t.click, { timeout: 30000 });
+    const from = await evalIn(P, () => window.__rec.zoom.length);
+    const r = await evalIn(P, ([src, t, steps, button]) => new Promise((resolve) => {
+      const v = window.__viewer, z0 = window.__rec.zoom.length, out = { early: true };
+      const target = () => {
+        if (t.click) document.querySelectorAll(t.click[0])[t.click[1]].click();
+        else if (t.call[0] === 'goTo') v.goToPage(t.call[1]);
+        else if (t.call[0] === 'search') void v.search(t.call[1]);
+        else if (t.call[0] === 'previous') v.searchPrevious();
+        else v.searchNext();
+      };
+      const widths = (to, from) => Array.from({ length: steps }, (_, i) => Math.round(from + ((to - from) * (i + 1)) / steps));
+      if (src.button && !src.open && t.click) {
+        const mo = new MutationObserver(() => {
+          const el = document.querySelectorAll(t.click[0])[t.click[1]];
+          if (!el) return;
+          mo.disconnect(); out.early = window.__rec.zoom.length === z0; el.click(); resolve(out);
+        });
+        mo.observe(document.body, { childList: true, subtree: true });
+        document.querySelector(button).click();
+        return;
+      }
+      if (src.button) {
+        if (t.click && src.open && t.click[0].startsWith('.ui-sidebar')) { target(); document.querySelector(button).click(); }
+        else { document.querySelector(button).click(); target(); }
+        resolve(out);
+        return;
+      }
+      const ws = widths(src.to, src.width);
+      if (src.targetFirst) target();
+      window.__width(ws[0]);
+      if (!src.targetFirst) target();
+      ws.slice(1).forEach((w, i) => setTimeout(() => window.__width(w), 25 * (i + 1)));
+      setTimeout(() => resolve(out), 25 * steps);
+    }), [src, t, steps, SIDEBAR_BUTTON]);
+    await settle(P, { hit: !!t.want.hit });
+    await zoomQuiet(P);
+    const bad = [...await targetShown(P, t.want, ''), ...await zoomReports(P, from, '')];
+    if (!r.early && !late(src, t)) bad.push('the zoom was reported before the click (the case is not tested)');
+    if (P.errors.length) bad.push(`page errors: ${P.errors.slice(0, 2).join('; ')}`);
+    return bad.map((b) => b.replace(/^: /, ''));
+  } finally { await P.context.close(); }
+}
+
+/** The reading place kept: a width change with no explicit scroll since the last one, or after a user scroll, a
+ *  setZoom or a document change following an explicit scroll. The explicit scrolls are ones whose target the reading
+ *  place would not show (a hit or a place low on the last page, at the end of the scroll range), so that showing the
+ *  old target instead of the reading place fails. Fit-width, the sidebar open, the host's container 820 px, then 1000
+ *  (in one step, and in 8 steps over 200 ms). */
+async function readingPlaceCases(build) {
+  const rows = [];
+  const widen = async (P, steps) => {
+    await evalIn(P, (steps) => { const ws = Array.from({ length: steps }, (_, i) => Math.round(820 + (180 * (i + 1)) / steps)); window.__width(ws[0]); ws.slice(1).forEach((w, i) => setTimeout(() => window.__width(w), 25 * (i + 1))); }, steps);
+    await P.page.waitForTimeout(25 * steps);
+    await zoomQuiet(P);
+  };
+  const run = async (id, doc, view, prepare, steps) => {
+    if (!pickCase(`reading place: ${id}`)) return;
+    const P = await open(build, doc, 'all', `&width=820&sidebar=${view}`);
+    try {
+      await settle(P);
+      await evalIn(P, () => window.__viewer.setZoom('fit-width'));
+      await zoomQuiet(P);
+      await prepare(P);
+      await zoomQuiet(P);
+      const place = await evalIn(P, () => window.__geo.place());
+      const from = await evalIn(P, () => window.__rec.zoom.length);
+      await widen(P, steps);
+      const bad = [...await placeKept(P, place, ''), ...await zoomReports(P, from, '')].map((b) => b.replace(/^: /, ''));
+      if (P.errors.length) bad.push(`page errors: ${P.errors.slice(0, 2).join('; ')}`);
+      rows.push({ id, ok: !bad.length, bad });
+    } finally { await P.context.close(); }
+  };
+  const zigzag = async (P) => { await warmUp(P); await evalIn(P, () => window.__viewer.search('zigzag')); await settle(P, { hit: true }); };
+  const bookmark = async (P) => { await P.page.waitForSelector('.ui-sidebar .ui-outline-item'); await P.page.click('.ui-sidebar .ui-outline-item'); await settle(P); };
+  const away = async (P) => { const y = await evalIn(P, () => document.querySelector('.ui-viewer-scroll').scrollTop); await handScroll(P, y - 300); await handScroll(P, y); };
+  for (const steps of [1, 8]) {
+    const sx = steps > 1 ? ', width in 8 steps' : '';
+    await run(`no explicit scroll: by hand to page 30, 40 % down${sx}`, 'd50', 'thumbnails', async (P) => {
+      await handScroll(P, await evalIn(P, () => { const p = document.querySelector('.page[data-page-number="30"]'); return p.offsetTop - 8 + Math.round(p.offsetHeight * 0.4); }));
+    }, steps);
+    await run(`search('zigzag') to the hit on page 50, then by hand up 300 px and back${sx}`, 'd50', 'thumbnails', async (P) => { await zigzag(P); await away(P); }, steps);
+    await run(`the bookmark to page 50 (top ${Math.round(END.bookmark)}), then by hand up 300 px and back${sx}`, 'e50', 'bookmarks', async (P) => { await bookmark(P); await away(P); }, steps);
+  }
+  await run("search('zigzag') to the hit on page 50, then setZoom('fit-width') (no change)", 'd50', 'thumbnails', async (P) => {
+    await zigzag(P);
+    await evalIn(P, () => window.__viewer.setZoom('fit-width'));
+  }, 1);
+  await run(`the bookmark to page 50 (top ${Math.round(END.bookmark)}) on e50, then another document (n50) opened`, 'e50', 'bookmarks', async (P) => {
+    await bookmark(P);
+    await evalIn(P, () => window.__open('n50')); await loaded(P, 2); await settle(P);
+  }, 1);
+  // A document change that leaves the scroll at 0: both documents fit in the scroll area, so no scroll event comes
+  // between them. goToPage(2) on s2, then s1 (one page) opened; a width change, then setZoom(4) (s1 no longer fits),
+  // goToPage(1), a scroll by hand, setZoom(3): every zoom keeps the reading place, reported once per change.
+  const id = 'goToPage(2) on a 2-page document that fits, then a 1-page one (the scroll at 0 throughout); wider, setZoom(4), goToPage(1), by hand down 300 px, setZoom(3)';
+  if (pickCase(`reading place: ${id}`)) {
+    const P = await open(build, 's2', 'all', '&width=820&sidebar=thumbnails');
+    const bad = [];
+    try {
+      await settle(P);
+      await evalIn(P, () => window.__viewer.setZoom('fit-width'));
+      await zoomQuiet(P);
+      const fits = () => evalIn(P, () => { const e = document.querySelector('.ui-viewer-scroll'); return { top: e.scrollTop, fits: e.scrollHeight <= e.clientHeight }; });
+      await evalIn(P, () => window.__viewer.goToPage(2));
+      await settle(P);
+      const a = await fits();
+      await evalIn(P, () => window.__open('s1')); await loaded(P, 2); await settle(P);
+      const b = await fits();
+      if (!a.fits || a.top !== 0 || !b.fits || b.top !== 0) bad.push(`the scroll is not at 0 with both documents fitting (s2 ${JSON.stringify(a)}, s1 ${JSON.stringify(b)}): the case is not tested`);
+      const step = async (label, act) => {
+        const place = await evalIn(P, () => window.__geo.place());
+        const from = await evalIn(P, () => window.__rec.zoom.length);
+        await act();
+        await zoomQuiet(P);
+        bad.push(...[...await placeKept(P, place, ''), ...await zoomReports(P, from, '')].map((x) => `${label}: ${x.replace(/^: /, '')}`));
+      };
+      await step('wider', () => widen(P, 1));
+      await step('setZoom(4)', () => evalIn(P, () => window.__viewer.setZoom(4)));
+      await evalIn(P, () => window.__viewer.goToPage(1)); await settle(P);
+      await handScroll(P, 300);
+      await step('setZoom(3)', () => evalIn(P, () => window.__viewer.setZoom(3)));
+      if (P.errors.length) bad.push(`page errors: ${P.errors.slice(0, 2).join('; ')}`);
+    } finally { await P.context.close(); }
+    rows.push({ id, ok: !bad.length, bad });
+  }
+  return rows;
+}
+
+async function scrollDuringResize(build) {
+  const rows = [];
+  const row = (id, bad) => { rows.push({ id, ok: !bad.length, bad }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
+  const one = async (id, f) => { if (pickCase(id)) row(id, await f()); };
+  for (let round = 1; round <= RESIZE_ROUNDS; round++) {
+    log(`scroll during resize, round ${round} of ${RESIZE_ROUNDS} (${build}):`);
+    for (const zoom of ['fit-width', 'fit-page']) {
+      for (const src of widthChanges(zoom)) {
+        for (const t of RESIZE_TARGETS) await one(`${zoom}, ${src.name} + ${t.name}${late(src, t) ? ' (after the zoom: the outline loads asynchronously)' : ''}`, () => resizeCase(build, zoom, src, t));
+      }
+    }
+    const wider = widthChanges('fit-width')[2];
+    for (const t of RESIZE_EXTRA) await one(`fit-width, ${wider.name} + ${t.name}`, () => resizeCase(build, 'fit-width', wider, t));
+    // below the smallest zoom the page is wider than the scroll area: the hit's horizontal extent must be kept too
+    // (the target before the width change: shown at the old zoom, where the page fits; and after it)
+    const edge = { name: "searchNext() to the hit at the right edge of d3 ('zephyr')", doc: 'd3', view: 'thumbnails', query: 'zephyr', steps: 0, call: ['next'], want: { hit: true } };
+    for (const targetFirst of [true, false]) {
+      const tiny = { name: `host narrower, from 400 to 120 px (below the smallest zoom), the target ${targetFirst ? 'before' : 'after'} the width`, width: 400, to: 120, open: false, targetFirst };
+      await one(`fit-width, ${tiny.name} + ${edge.name}`, () => resizeCase(build, 'fit-width', tiny, edge));
+    }
+    // the width in 8 steps over about 200 ms, both ways
+    for (const src of widthChanges('fit-width').slice(2)) {
+      for (const t of RESIZE_TARGETS.slice(0, 3)) await one(`fit-width, ${src.name} in 8 steps + ${t.name}`, () => resizeCase(build, 'fit-width', src, t, 8));
+    }
+    for (const x of await readingPlaceCases(build)) row(`reading place: ${x.id}`, x.bad);
+  }
+  return rows;
+}
+
 // ---- a file cleared and given again ------------------------------------------------------------------------------
 async function reopen(build) {
   const bad = [];
@@ -976,7 +1285,7 @@ async function zoomSequence() {
 
 // ---- run ----------------------------------------------------------------------------------------------------------
 const sites = { head: await site('head', headDist) };
-if ((compare && wanted('compare')) || target === 'base') sites.base = await site('base', baseDist());
+if ((compare && wanted('compare')) || target === 'base' || RESIZE_ON === 'base') sites.base = await site('base', baseDist());
 const { server, port: p } = await startServer(sites);
 port = p;
 browser = await chromium.launch();
@@ -1002,7 +1311,7 @@ if (wanted('reopen')) {
   const r = await reopen(target);
   verdict('reopen', r.length === 0, r.length ? r.join('; ') : 'a file cleared and given again opens again, another file after clearing opens (with and without StrictMode)');
 }
-if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
+if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500; ${widthEvents} width events), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
 if (target === 'head') {
   if (wanted('view at zoom 4')) {
     const z4 = await zoomedHit('head');
@@ -1031,6 +1340,14 @@ if (target === 'head') {
     verdict('scroll during zoom', bad.length === 0, bad.length
       ? `${bad.length} of ${all.length} event run(s) failed (${[...new Set(bad.map((x) => x.id))].join(', ')}):\n    ${bad.slice(0, 20).map((x) => `${x.id} ${x.variant}: ${x.bad.join('; ')}`).join('\n    ')}`
       : `${all.length} event runs (E1 to E15, C1${EVENT_ROUNDS > 1 ? `, ${EVENT_ROUNDS} rounds` : ''}): an explicit scroll before a zoom is drawn is shown at the new zoom; the reading place is kept otherwise; a no-op Ctrl+wheel leaves nothing behind`);
+  }
+  if (wanted('scroll during resize')) {
+    const all = await scrollDuringResize(RESIZE_ON);
+    const bad = all.filter((x) => !x.ok);
+    report.resize = all;
+    verdict('scroll during resize', bad.length === 0, bad.length
+      ? `${bad.length} of ${all.length} case run(s) failed:\n    ${bad.slice(0, 20).map((x) => `${x.id}: ${x.bad.join('; ')}`).join('\n    ')}`
+      : `${all.length} case runs${RESIZE_ROUNDS > 1 ? ` (${RESIZE_ROUNDS} rounds)` : ''}: the sidebar opened or closed and the host's container wider or narrower (also in 8 steps), at fit-width and fit-page, with goToPage, a search step, a thumbnail, bookmark, comment or link click in the same task: the target in view once the zoom is drawn, the zoom reported once per change; the reading place kept with no explicit scroll since, after a user scroll, a setZoom or a document change`);
   }
   if (compare && wanted('compare')) {
     const c = await compareWithBase();
