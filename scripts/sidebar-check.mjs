@@ -30,7 +30,8 @@
 //             the focus (at once and 500 ms later); a removed part that had the focus gives it to the pages (close) or
 //             to the new tab (view change), never to body; the host page never scrolls; in a fit mode, getZoom()
 //             equals the last onZoomChange call, a factor change is called once and no call comes without a change
-//             (for a sidebar change during a search in 'fit-page', only once that search has settled: a known limit);
+//             (for a sidebar change during a search in 'fit-page': once that search has settled, at most two calls, the
+//             search's move to a page of another size and the new width);
 //             after a sidebar change during a search, the current hit is inside the scroll area once the search ends
 //             (also as fixed cases on 50 and 500 pages, the sidebar opened, closed or switched 30 ms after the search).
 //   focus     Fixed cases: the focus on a thumbnail, in the comments' filter or on a tab, then a close or a view change
@@ -56,6 +57,24 @@
 //             toolbars, through a fixed walk; also with sidebarState and onSidebarChange given as undefined.
 //   page      With the viewer's lower half below the window, the released build's thumbnail list scrolls the host
 //             page (300 px) and this build's does not.
+//   fit-page boundary  Run only when named in --only (it has its own CI job). On documents whose pages do not all
+//             have the same fit-page zoom (m5: three A4 portrait pages, then A4 landscape; x6: landscape, portrait,
+//             portrait, landscape, portrait, landscape; y7: A5, A4, Letter, A3, a 595 x 100 strip, A4, A4 landscape;
+//             and d3): a slow wheel scroll through the whole document (40 px every 80 ms) down, and back up from the
+//             end; the scroll bar set to the end and dragged there (20 px a frame); the wheel to the end; Page Down to
+//             the end and End; and to every page after the first: goToPage, a search to its first and to its last
+//             line, its thumbnail, and goToPage followed by the sidebar button or by a narrower container. In
+//             'fit-page': one onZoomChange call per change of the current page to a page of another fit (one more for
+//             a sidebar or width change), none once the input has stopped for 1 s, getZoom() equal to the last call,
+//             the current page never going back while the input goes one way (after a jump it changes at most twice),
+//             and, for the wheel and the scroll bar, across a zoom drawn after a change of the current page, the page
+//             at the reading line and its place on it (within 0.01 of its height) kept, except with the scroll at an
+//             end of its range or the reading line between two pages. In 'fit-width'
+//             and at zoom 1 the scroll rows and the jumps with a width change give no call but the one for the width
+//             in 'fit-width'.
+//             --boundary-on base runs the rows that flip on the released build (the walks and the scroll bar to the
+//             end in 'fit-page') on it, and passes when each of them fails there. --boundary-docs d3,x6 runs fewer
+//             documents.
 import { chromium } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -73,6 +92,8 @@ const baseVersion = option('--base', '0.3.0');
 const compare = !argv.includes('--no-compare');
 const ONLY = option('--only', '') ? option('--only').split(',') : null;
 const wanted = (name) => !ONLY || ONLY.includes(name);
+const BOUNDARY_ON = option('--boundary-on', 'head');
+const BOUNDARY_DOCS = option('--boundary-docs', 'd3,m5,x6,y7').split(',');
 const work = path.resolve(option('--work', path.join(root, 'node_modules/.tmp/sidebar-check')));
 mkdirSync(work, { recursive: true });
 const logFile = path.join(work, 'log.txt');
@@ -86,6 +107,23 @@ mkdirSync(path.join(work, 'docs'), { recursive: true });
 for (const [name, layout] of Object.entries(DOCS)) writeFileSync(path.join(work, 'docs', `${name}.pdf`), await drawSearchDocument(pdflib, layout));
 await writeNavDocument(path.join(work, 'docs')); // n50: d50 with a bookmark and a comment leading to places on page 40
 await writeNavDocument(path.join(work, 'docs'), 'e50', END); // e50: the same, leading to places low on page 50
+// Documents with pages of several sizes, for the fit-page boundary cases: 'Page n, line l:' on every line that fits.
+const P_A4 = [595.28, 841.89], L_A4 = [841.89, 595.28];
+const MIXED = {
+  m5: [P_A4, P_A4, P_A4, L_A4],
+  x6: [L_A4, P_A4, P_A4, L_A4, P_A4, L_A4],
+  y7: [[419.53, 595.28], P_A4, [612, 792], [841.89, 1190.55], [595.28, 100], P_A4, L_A4],
+};
+const linesOn = (h) => Math.max(1, Math.floor((h - 56) / 24) + 1); // lines at y = h - 40 - 24 l, above y 16
+for (const [name, sizes] of Object.entries(MIXED)) {
+  const doc = await pdflib.PDFDocument.create();
+  const font = await doc.embedFont(pdflib.StandardFonts.Helvetica);
+  sizes.forEach(([w, h], i) => {
+    const page = doc.addPage([w, h]);
+    for (let l = 0; l < linesOn(h); l++) page.drawText(`Page ${i + 1}, line ${l + 1}: lorem ipsum`, { x: 40, y: h - 40 - l * 24, size: 12, font });
+  });
+  writeFileSync(path.join(work, 'docs', `${name}.pdf`), await doc.save());
+}
 
 // ---- the page -----------------------------------------------------------------------------------------------------
 let browser, port;
@@ -399,10 +437,9 @@ async function sequence(seed, ctlStart) {
         if (later.focus !== 'host-button') problems.push(`${where}: focus on ${later.focus} 500 ms later`);
       }
       if (sideChange && fitSearch) {
-        // Known limit: in 'fit-page' a search on a document whose pages differ in orientation or size can change the
-        // zoom several times before it settles, with or without a sidebar change. For a sidebar change during a
-        // search in 'fit-page', the zoom window opens only once that search has settled: the zoom reports must stop
-        // (none for 1 s, within 15 s), and then getZoom() must equal the last report. At fit-width the full rule holds.
+        // A sidebar change during a search in 'fit-page' can give two real changes: the search's move to a page of
+        // another size and the sidebar's width. The model expects one, so here the reports must stop (none for 1 s,
+        // within 15 s), be at most two, and getZoom() must equal the last one. At fit-width the full rule holds.
         const t0 = Date.now();
         let n = now.zoomCalls;
         for (;;) {
@@ -414,6 +451,7 @@ async function sequence(seed, ctlStart) {
         }
         const settled = await view(P);
         problems.push(...checkZoom(settled, settled, [], false, where));
+        if (settled.zoomCalls - before.zoomCalls > 2) problems.push(`${where}: zoom: ${settled.zoomCalls - before.zoomCalls} onZoomChange calls after a sidebar change during a search, at most 2 wanted`);
         stats.zoomChecks++;
         stats.fitSearchSettled++;
       } else if (sideChange && typeof before.zoom?.zoom === 'string') {
@@ -840,10 +878,144 @@ export function use(): number { viewer.current?.goToPage(2); viewer.current?.set
   return results;
 }
 
+
+// ---- fit-page boundary ---------------------------------------------------------------------------------------------
+// In the page, every frame: the current page, page 1's drawn width (the zoom on screen), the page at the reading line
+// (30 % down the scroll area) with its place on it, and whether the scroll is at the top or the end of its range.
+const startFrames = () => {
+  const sc = document.querySelector('.ui-viewer-scroll');
+  const f = (window.__f = { frames: [], z0: window.__rec.zoom.length, run: true });
+  const tick = () => {
+    if (!f.run) return;
+    const kids = [...document.querySelectorAll('.page')], y = sc.scrollTop + sc.clientHeight * 0.3;
+    let i = kids.findIndex((k) => k.offsetTop + k.offsetHeight > y);
+    if (i < 0) i = kids.length - 1;
+    const k = kids[i];
+    f.frames.push({ cur: window.__viewer.getCurrentPage(), w: kids[0]?.offsetWidth ?? 0, rl: i + 1, frac: k ? (y - k.offsetTop) / Math.max(1, k.offsetHeight) : 0,
+      top: sc.scrollTop < 1, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1 });
+    requestAnimationFrame(tick);
+  };
+  tick(); // the state before the input
+};
+const stopFrames = () => {
+  const f = window.__f, sc = document.querySelector('.ui-viewer-scroll');
+  f.run = false;
+  return { frames: f.frames, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
+};
+
+/** The rules for one case. `sizes`: the pages' sizes; `dir`: 1 or -1 for input that goes one way, 0 for a jump;
+ *  `extra`: the calls a sidebar or width change may add; `place`: the input moves the scroll only between frames (the
+ *  wheel in steps, the scroll bar), so the reading place across a zoom can be compared frame to frame. */
+function judgeBoundary(r, mode, sizes, dir, extra, place) {
+  const bad = [];
+  const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
+  // the fit-page zoom of each page, as the viewer computes it (the area less its padding)
+  const fit = sizes.map(([w, h]) => Math.min((r.w - 48) / w, (r.h - 40) / h).toFixed(4));
+  const fitChanges = pages.filter((c, i) => i > 0 && fit[c - 1] !== fit[pages[i - 1] - 1]).length;
+  const allowed = mode === 'fit-page' ? fitChanges + extra : mode === 'fit-width' ? extra : 0;
+  if (r.calls.length > allowed) bad.push(`${r.calls.length} onZoomChange calls, at most ${allowed} wanted (current pages ${pages.join(',')})`);
+  if (r.late > 0) bad.push(`${r.late} onZoomChange call(s) after the input had stopped for 1 s`);
+  const last = r.calls.at(-1);
+  if (last && (last[0] !== r.zoom.zoom || last[1] !== r.zoom.scale)) bad.push(`getZoom ${JSON.stringify(r.zoom)}, last onZoomChange ${JSON.stringify(last)}`);
+  if (dir && !pages.every((c, i) => i === 0 || (dir > 0 ? c > pages[i - 1] : c < pages[i - 1]))) bad.push(`the current page went back: ${pages.slice(0, 16).join(',')}`);
+  if (!dir && pages.length > 3) bad.push(`the current page changed ${pages.length - 1} times after one jump: ${pages.slice(0, 16).join(',')}`);
+  if (mode === 'fit-page' && place) {
+    for (let i = 1; i < r.frames.length; i++) {
+      const a = r.frames[i - 1], b = r.frames[i];
+      // a reading line in the gap above a page (a negative place) has no place on it to keep
+      if (a.w === b.w || !a.w || !b.w || b.end || b.top || a.cur !== b.cur || a.frac < 0) continue;
+      if (a.rl !== b.rl || Math.abs(a.frac - b.frac) >= 0.01) {
+        bad.push(`across the zoom (page 1 ${a.w} to ${b.w} px wide) the reading line moved from page ${a.rl} at ${a.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}`);
+        break;
+      }
+    }
+  }
+  return bad;
+}
+
+/** Fixed cases at the boundaries between pages of different sizes (see "fit-page boundary" above). */
+async function fitPageBoundary() {
+  const bad = [], failedOnBase = [], passedOnBase = [];
+  let cases = 0;
+  const onBase = BOUNDARY_ON === 'base';
+  const sizesOf = { ...MIXED, d3: null };
+  const atEnd = (P) => P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); return s.scrollTop >= s.scrollHeight - s.clientHeight - 1; });
+  const atTop = (P) => P.page.evaluate(() => document.querySelector('.ui-viewer-scroll').scrollTop < 1);
+  const wheelTo = async (P, dy, done) => { for (let i = 0; i < 400 && !(await done(P)); i++) { await P.page.mouse.wheel(0, dy); await P.page.waitForTimeout(80); } };
+  const goTo = (P, k) => P.page.evaluate((k) => window.__viewer.goToPage(k), k);
+  for (const mode of onBase ? ['fit-page'] : ['fit-page', 'fit-width', 1]) {
+    for (const doc of BOUNDARY_DOCS) {
+      const run = async (name, { dir = 0, extra = 0, params = '', fromEnd = false, all = false, mustFail = false, place = false }, act) => {
+        if (onBase ? !mustFail : mode !== 'fit-page' && !all) return;
+        const where = `${doc} at ${mode}, ${name}`;
+        const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=${params || 'false'}`);
+        try {
+          await settle(P, 500);
+          await P.page.evaluate((m) => window.__viewer.setZoom(m), mode);
+          await settle(P, 800);
+          if (fromEnd) {
+            await P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); s.scrollTop = s.scrollHeight; });
+            await P.page.waitForTimeout(4000);
+          }
+          const sizes = sizesOf[doc] ?? await P.page.evaluate(() => [...document.querySelectorAll('.page')].map((e) => [e.offsetWidth, e.offsetHeight]));
+          const box = await P.page.locator('.ui-viewer-scroll').boundingBox();
+          await P.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await P.page.evaluate(startFrames);
+          await Promise.race([act(P), new Promise((r) => setTimeout(r, 60000))]);
+          await P.page.waitForTimeout(1000);
+          await P.page.evaluate(() => { window.__f.lateFrom = window.__rec.zoom.length; });
+          await P.page.waitForTimeout(3000);
+          const found = judgeBoundary(await P.page.evaluate(stopFrames), mode, sizes, dir, extra, place);
+          if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
+          else bad.push(...found.map((b) => `${where}: ${b}`));
+          bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
+          cases++;
+        } finally { await P.context.close(); }
+      };
+      const n = sizesOf[doc]?.length ?? 3;
+      await run('a slow wheel scroll to the end', { dir: 1, all: true, mustFail: true, place: true }, (P) => wheelTo(P, 40, atEnd));
+      await run('a slow wheel scroll back up from the end', { dir: -1, fromEnd: true, mustFail: true, place: true }, (P) => wheelTo(P, -40, atTop));
+      await run('the scroll bar set to the end', { all: true, mustFail: doc === 'd3' }, (P) => P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); s.scrollTop = s.scrollHeight; }));
+      await run('the scroll bar dragged to the end (20 px a frame)', { dir: 1, place: true }, (P) => P.page.evaluate(() => new Promise((done) => {
+        const s = document.querySelector('.ui-viewer-scroll');
+        const step = () => { if (s.scrollTop >= s.scrollHeight - s.clientHeight - 1) return done(); s.scrollTop += 20; requestAnimationFrame(step); };
+        step();
+      })));
+      await run('the wheel to the end (200 px steps)', { dir: 1 }, async (P) => { for (let i = 0; i < 60 && !(await atEnd(P)); i++) { await P.page.mouse.wheel(0, 200); await P.page.waitForTimeout(60); } });
+      await run('Page Down to the end', { dir: 1 }, async (P) => {
+        await P.page.focus('.ui-viewer-scroll');
+        for (let i = 0; i < 40 && !(await atEnd(P)); i++) { await P.page.keyboard.press('PageDown'); await P.page.waitForTimeout(250); }
+      });
+      await run('End (an animated scroll through the pages)', { dir: 1 }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('End'); });
+      if (doc === 'd3') await run("search('zigzag'), the hit at the end of the range", {}, (P) => P.page.evaluate(() => window.__viewer.search('zigzag')));
+      for (let k = 2; k <= n; k++) {
+        await run(`goToPage(${k})`, {}, (P) => goTo(P, k));
+        if (sizesOf[doc]) {
+          await run(`a search to the first line of page ${k}`, {}, (P) => P.page.evaluate((k) => window.__viewer.search(`Page ${k}, line 1:`), k));
+          const l = linesOn(sizesOf[doc][k - 1][1]);
+          await run(`a search to the last line of page ${k}`, {}, (P) => P.page.evaluate(([k, l]) => window.__viewer.search(`Page ${k}, line ${l}:`), [k, l]));
+        }
+        await run(`thumbnail ${k}`, { params: 'thumbnails' }, async (P) => { await P.page.locator('.ui-sidebar .ui-thumb-body').nth(k - 1).click(); });
+        await run(`goToPage(${k}), then the sidebar button`, { extra: 1 }, async (P) => {
+          await goTo(P, k);
+          await P.page.waitForTimeout(120);
+          await P.page.click(`.ui-topbar button[aria-label="${L.sidebar}"]`);
+        });
+        await run(`goToPage(${k}), then the container 760 px wide`, { extra: 1, all: k === n }, async (P) => {
+          await goTo(P, k);
+          await P.page.waitForTimeout(120);
+          await P.page.evaluate(() => window.__width(760));
+        });
+      }
+    }
+  }
+  return { bad, cases, failedOnBase, passedOnBase };
+}
+
 // ---- run ----------------------------------------------------------------------------------------------------------
-const baseDistDir = compare ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
+const baseDistDir = compare || BOUNDARY_ON === 'base' ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
 const sites = { head: await hostSite(work, 'head', headDist) };
-if (compare) sites.base = await hostSite(work, 'base', baseDistDir);
+if (baseDistDir) sites.base = await hostSite(work, 'base', baseDistDir);
 const { server, port: p } = await startServer(work, sites);
 port = p;
 browser = await chromium.launch();
@@ -892,6 +1064,15 @@ if (compare && wanted('compare')) {
   const s = await hostPageScroll();
   const ok = s.base.every((y) => y > 0) && s.head.every((y) => y === 0);
   verdict('page', ok, `host page scrollY after page 30 with the thumbnails open, and after opening them at page 30: released ${s.base.join(', ')} (must be > 0), this build ${s.head.join(', ')} (must be 0)`);
+}
+if (ONLY?.includes('fit-page boundary')) {
+  const r = await fitPageBoundary();
+  if (BOUNDARY_ON === 'base') {
+    const ok = r.passedOnBase.length === 0 && r.failedOnBase.length > 0 && r.bad.length === 0;
+    verdict('fit-page boundary', ok, ok ? `the ${r.failedOnBase.length} cases that flip on the released build fail there` : `on the released build these cases do not fail: ${r.passedOnBase.join('; ') || 'none ran'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
+  } else {
+    verdict('fit-page boundary', r.bad.length === 0, r.bad.length ? `${r.bad.length} problem(s): ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's`);
+  }
 }
 writeFileSync(path.join(work, 'report.json'), JSON.stringify({ ...report, failures }, null, 1));
 await browser.close();
