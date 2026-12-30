@@ -12,6 +12,8 @@
 //   --sequences <n>      random sequences of ref calls, box input and document changes (default 30); 90 % of them
 //                        on the 3- and 50-page documents, the rest on the 500-page one
 //   --seed <n>           first seed of the sequences (default 1)
+//   --part <k>/<n>       run only the k-th of n equal parts of those sequences, each exactly as in the whole run
+//                        (for parallel jobs whose union is the whole run)
 //   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.3.0; fetched with npm pack)
 //   --base-dist <dir>    use this dist/ folder as the released build instead of fetching it
 //   --no-compare         skip the comparison with the released build
@@ -106,6 +108,8 @@ const argv = process.argv.slice(2);
 const option = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
 const SEQUENCES = Number(option('--sequences', 30));
 const SEED = Number(option('--seed', 1));
+const [PART, PARTS] = option('--part', '1/1').split('/').map(Number);
+const FROM = Math.floor(((PART - 1) * SEQUENCES) / PARTS), TO = Math.floor((PART * SEQUENCES) / PARTS);
 const baseVersion = option('--base', '0.3.0');
 const compare = !argv.includes('--no-compare');
 const ONLY = option('--only', '') ? option('--only').split(',') : null;
@@ -1460,7 +1464,9 @@ if (wanted('types')) {
 }
 const failures = [];
 const big = Math.round(SEQUENCES / 10);
-for (let i = 0; i < (wanted('sequences') ? SEQUENCES : 0); i++) {
+const bigHere = Math.max(0, TO - Math.max(FROM, SEQUENCES - big)); // the 500-page sequences in this part
+if (wanted('sequences')) log(`sequences: seeds ${SEED + FROM} to ${SEED + TO - 1}${PARTS > 1 ? ` (part ${PART} of ${PARTS} of ${SEQUENCES} from seed ${SEED})` : ''}`);
+for (let i = FROM; i < (wanted('sequences') ? TO : 0); i++) {
   const f = await sequence(target, SEED + i, i >= SEQUENCES - big).catch((e) => [`seed ${SEED + i}: ${String(e).split('\n')[0]}`]);
   if (f.length) { failures.push(f); log(f.join('\n    ')); }
   if (failures.length >= 5) break;
@@ -1470,7 +1476,7 @@ if (wanted('reopen')) {
   verdict('reopen', r.length === 0, r.length ? r.join('; ') : 'a file cleared and given again opens again, another file after clearing opens (with and without StrictMode)');
 }
 if (wanted('sequences')) log(`sequences: an explicit scroll then setZoom in one task judged by the reading place ${sequenceDecisions.place} time(s), by the target with the scroll at the end ${sequenceDecisions.page} (a page) and ${sequenceDecisions.hit} (a hit)`);
-if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500; ${widthEvents} width events), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
+if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${TO - FROM} sequences (${TO - FROM - bigHere} on 3 and 50 pages, ${bigHere} on 500; ${widthEvents} width events), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
 if (target === 'head') {
   if (wanted('view at zoom 4')) {
     const z4 = await zoomedHit('head');

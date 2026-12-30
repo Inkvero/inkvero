@@ -12,6 +12,8 @@
 //
 //   --sequences <n>      random sequences (default 30), half of them with the host holding the state
 //   --seed <n>           first seed of the sequences (default 1)
+//   --part <k>/<n>       run only the k-th of n equal parts of those sequences, each exactly as in the whole run
+//                        (for parallel jobs whose union is the whole run)
 //   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.3.0; fetched with npm pack)
 //   --base-dist <dir>    use this dist/ folder as the released build instead of fetching it
 //   --no-compare         skip the comparison with the released build
@@ -88,6 +90,8 @@ const argv = process.argv.slice(2);
 const option = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
 const SEQUENCES = Number(option('--sequences', 30));
 const SEED = Number(option('--seed', 1));
+const [PART, PARTS] = option('--part', '1/1').split('/').map(Number);
+const FROM = Math.floor(((PART - 1) * SEQUENCES) / PARTS), TO = Math.floor((PART * SEQUENCES) / PARTS);
 const baseVersion = option('--base', '0.3.0');
 const compare = !argv.includes('--no-compare');
 const ONLY = option('--only', '') ? option('--only').split(',') : null;
@@ -1035,7 +1039,8 @@ if (wanted('types')) {
   verdict('types', ok, ok ? 'dist/index.d.ts exports SidebarState and names every new method and prop; a host file written for the released types compiles against both' : `SidebarState exported: ${exported}; missing: ${members.join(', ')}; host file: released ${t.released}, head ${t.head}`);
 }
 const failures = [];
-for (let i = 0; i < (wanted('sequences') ? SEQUENCES : 0); i++) {
+if (wanted('sequences')) log(`sequences: seeds ${SEED + FROM} to ${SEED + TO - 1}${PARTS > 1 ? ` (part ${PART} of ${PARTS} of ${SEQUENCES} from seed ${SEED})` : ''}`);
+for (let i = FROM; i < (wanted('sequences') ? TO : 0); i++) {
   const f = await sequence(SEED + i, i % 2 === 1).catch((e) => [`seed ${SEED + i}: ${String(e).split('\n')[0]}`]);
   if (f.length) { failures.push(f); log(f.join('\n    ')); }
   if (failures.length >= 5) break;
@@ -1043,7 +1048,7 @@ for (let i = 0; i < (wanted('sequences') ? SEQUENCES : 0); i++) {
 if (wanted('sequences')) {
 log(`exercised: ${JSON.stringify(stats)}`);
 report.stats = stats;
-verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${Math.floor(SEQUENCES / 2)} with the host holding the state): state, calls, button, tabs and pane as the model; focus kept or moved as named; the host page never scrolled; zoom reported once per change; the hit in view after a sidebar change during a search`);
+verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${TO - FROM} sequences (${Math.floor(TO / 2) - Math.floor(FROM / 2)} with the host holding the state): state, calls, button, tabs and pane as the model; focus kept or moved as named; the host page never scrolled; zoom reported once per change; the hit in view after a sidebar change during a search`);
 }
 if (wanted('focus')) {
   const f = await focusMoves();
