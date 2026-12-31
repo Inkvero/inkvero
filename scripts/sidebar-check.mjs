@@ -74,16 +74,17 @@
 //             - a slow wheel scroll (40 px every 80 ms) through the whole document down, and back up from the end;
 //             - at every boundary (a page followed by one of another fit): the wheel down, the wheel up from the end
 //               and the scroll bar dragged (20 px a frame) to just before the boundary (the last step before the next
-//               page is current) and to just after it (the first step at which it is); at both places reached by the
-//               wheel down, the sidebar button and the container 760 px wide and then 1000 px again; and the wheel
-//               down to just after it, then one step back up;
+//               page is current) and to just after it (the first step at which it is); at each of these places, the
+//               sidebar button and the container 760 px wide and then 1000 px again; and the wheel down to just after
+//               it, then one step back up;
 //             - the slow wheel to the end, then the sidebar button or the width change; the scroll bar set to the end
 //               and dragged there (on y7 also from several start offsets); the wheel to the end in 200 px steps; Page
-//               Down to the end, Page Up from the end to the top, End and Home; on d3 search('zigzag'), alone and
-//               followed 120 ms later by the sidebar button;
+//               Down to the end, Page Up from the end to the top, End and Home, the last three also followed by the
+//               sidebar button or the width change; on d3 search('zigzag'), alone and followed 120 ms later by the
+//               sidebar button or the width change;
 //             - to every page after the first: goToPage, a search to its first and to its last line, its thumbnail,
-//               goToPage followed by the sidebar button or by a narrower container, and at a boundary the search
-//               followed 120 ms later by the sidebar button;
+//               goToPage, the search to its first line and the thumbnail each followed by the sidebar button or by
+//               the container 760 px wide and then 1000 px again;
 //             - the viewer opened at a page (initialPage, with the mode as initialZoom; also on l5: A4, A4, A4
 //               landscape, A4, A4, and e3: A4 landscape twice, then A4 portrait);
 //             - in 'fit-page', the gap rows: at a boundary, the page before it current at its fit, the scroll set so
@@ -1062,8 +1063,8 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow) {
 }
 
 const OPENS = [['x6', 2], ['l5', 3], ['y7', 4], ['e3', 3], ['x6', 6], ['m5', 4], ['y7', 7]];
-// the rows that fail on the released build 0.4.2 (taken from a run of every 'fit-page' row on it), by name:
-// --boundary-on base runs these and passes when every one fails
+// the rows that fail on the released build 0.4.2 (taken from runs of every 'fit-page' row on it: each failed in two
+// runs), by name: --boundary-on base runs these and passes when every one fails
 const MUST_FAIL = [
   'd3 at fit-page, the wheel up from the end to just before page 2',
   'd3 at fit-page, the wheel down to just after page 3',
@@ -1209,6 +1210,90 @@ const MUST_FAIL = [
   'y7 at fit-page, the wheel down to just after page 5, then one step back up',
   'y7 at fit-page, the wheel down to just after page 6, then one step back up',
   'y7 at fit-page, the wheel down to just after page 7, then one step back up',
+  'd3 at fit-page, the wheel up from the end to just before page 2, then the sidebar button',
+  'd3 at fit-page, the wheel up from the end to just before page 2, then the container 760 and 1000 px wide',
+  'd3 at fit-page, the scroll bar dragged to just after page 3 (20 px a frame), then the sidebar button',
+  'd3 at fit-page, the scroll bar dragged to just after page 3 (20 px a frame), then the container 760 and 1000 px wide',
+  'd3 at fit-page, End (an animated scroll through the pages), then the sidebar button',
+  'd3 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
+  'm5 at fit-page, the wheel up from the end to just before page 3, then the sidebar button',
+  'm5 at fit-page, the wheel up from the end to just before page 3, then the container 760 and 1000 px wide',
+  'm5 at fit-page, the scroll bar dragged to just after page 4 (20 px a frame), then the sidebar button',
+  'm5 at fit-page, the scroll bar dragged to just after page 4 (20 px a frame), then the container 760 and 1000 px wide',
+  'm5 at fit-page, End (an animated scroll through the pages), then the sidebar button',
+  'm5 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
+  'x6 at fit-page, the wheel up from the end to just before page 1, then the sidebar button',
+  'x6 at fit-page, the wheel up from the end to just before page 1, then the container 760 and 1000 px wide',
+  'x6 at fit-page, the wheel up from the end to just after page 1, then the sidebar button',
+  'x6 at fit-page, the wheel up from the end to just after page 1, then the container 760 and 1000 px wide',
+  'x6 at fit-page, the wheel up from the end to just before page 3, then the sidebar button',
+  'x6 at fit-page, the wheel up from the end to just before page 3, then the container 760 and 1000 px wide',
+  'x6 at fit-page, the wheel up from the end to just after page 3, then the sidebar button',
+  'x6 at fit-page, the scroll bar dragged to just after page 4 (20 px a frame), then the sidebar button',
+  'x6 at fit-page, the wheel up from the end to just after page 3, then the container 760 and 1000 px wide',
+  'x6 at fit-page, the scroll bar dragged to just after page 4 (20 px a frame), then the container 760 and 1000 px wide',
+  'x6 at fit-page, the gap rows down to page 4',
+  'x6 at fit-page, the gap rows up to page 3',
+  'x6 at fit-page, the wheel up from the end to just before page 4, then the sidebar button',
+  'x6 at fit-page, the scroll bar dragged to just before page 5 (20 px a frame), then the sidebar button',
+  'x6 at fit-page, the wheel up from the end to just before page 4, then the container 760 and 1000 px wide',
+  'x6 at fit-page, the scroll bar dragged to just before page 5 (20 px a frame), then the container 760 and 1000 px wide',
+  'x6 at fit-page, the wheel up from the end to just after page 4, then the sidebar button',
+  'x6 at fit-page, the scroll bar dragged to just after page 5 (20 px a frame), then the sidebar button',
+  'x6 at fit-page, the wheel up from the end to just after page 4, then the container 760 and 1000 px wide',
+  'x6 at fit-page, the scroll bar dragged to just after page 5 (20 px a frame), then the container 760 and 1000 px wide',
+  'x6 at fit-page, the scroll bar dragged to just before page 6 (20 px a frame), then the sidebar button',
+  'x6 at fit-page, the scroll bar dragged to just before page 6 (20 px a frame), then the container 760 and 1000 px wide',
+  'x6 at fit-page, the wheel up from the end to just after page 5, then the sidebar button',
+  'x6 at fit-page, the scroll bar dragged to just after page 6 (20 px a frame), then the sidebar button',
+  'x6 at fit-page, the wheel up from the end to just after page 5, then the container 760 and 1000 px wide',
+  'x6 at fit-page, the scroll bar dragged to just after page 6 (20 px a frame), then the container 760 and 1000 px wide',
+  'x6 at fit-page, End (an animated scroll through the pages), then the sidebar button',
+  'x6 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just before page 1, then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just before page 1, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just after page 1, then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just after page 1, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just before page 2, then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just before page 2, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just after page 2, then the sidebar button',
+  'y7 at fit-page, the scroll bar dragged to just after page 3 (20 px a frame), then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just after page 2, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the scroll bar dragged to just after page 3 (20 px a frame), then the container 760 and 1000 px wide',
+  'y7 at fit-page, the gap rows down to page 3',
+  'y7 at fit-page, the wheel up from the end to just before page 3, then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just before page 3, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just after page 3, then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just after page 3, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just before page 4, then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just before page 4, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just after page 4, then the sidebar button',
+  'y7 at fit-page, the scroll bar dragged to just after page 5 (20 px a frame), then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just after page 4, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the scroll bar dragged to just after page 5 (20 px a frame), then the container 760 and 1000 px wide',
+  'y7 at fit-page, the gap rows down to page 5',
+  'y7 at fit-page, the gap rows up to page 4',
+  'y7 at fit-page, the wheel up from the end to just before page 5, then the sidebar button',
+  'y7 at fit-page, the scroll bar dragged to just before page 6 (20 px a frame), then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just before page 5, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the scroll bar dragged to just before page 6 (20 px a frame), then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just after page 5, then the sidebar button',
+  'y7 at fit-page, the scroll bar dragged to just after page 6 (20 px a frame), then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just after page 5, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the scroll bar dragged to just after page 6 (20 px a frame), then the container 760 and 1000 px wide',
+  'y7 at fit-page, the gap rows down to page 6',
+  'y7 at fit-page, the gap rows up to page 5',
+  'y7 at fit-page, the scroll bar dragged to just before page 7 (20 px a frame), then the sidebar button',
+  'y7 at fit-page, the scroll bar dragged to just before page 7 (20 px a frame), then the container 760 and 1000 px wide',
+  'y7 at fit-page, the wheel up from the end to just after page 6, then the sidebar button',
+  'y7 at fit-page, the scroll bar dragged to just after page 7 (20 px a frame), then the sidebar button',
+  'y7 at fit-page, the wheel up from the end to just after page 6, then the container 760 and 1000 px wide',
+  'y7 at fit-page, the scroll bar dragged to just after page 7 (20 px a frame), then the container 760 and 1000 px wide',
+  'y7 at fit-page, the gap rows down to page 7',
+  'y7 at fit-page, the gap rows up to page 6',
+  'y7 at fit-page, End (an animated scroll through the pages), then the sidebar button',
+  'y7 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
+  'y7 at fit-page, thumbnail 7, then the sidebar button',
 ];
 const placedText = () => `${placed.compared} compared, not compared: ${placed.end} at the end of the range (the end kept), ${placed.top} at its top, ${placed.gap} with the reading line between two pages, ${placed.moved} with the current page changed in the same frame`;
 /** Fixed cases at the boundaries between pages of different sizes (see "fit-page boundary" above). */
@@ -1255,6 +1340,7 @@ async function fitPageBoundary() {
     step();
   });
   const goTo = (P, k) => P.page.evaluate((k) => window.__viewer.goToPage(k), k);
+  const until = async (P, done) => { for (let i = 0; i < 50 && !(await done(P)); i++) await P.page.waitForTimeout(100); };
   const sidebar = async (P) => { await P.page.evaluate(() => { window.__f.mark = window.__f.frames.length; }); await P.page.click(`.ui-topbar button[aria-label="${L.sidebar}"]`); };
   const widths = async (P) => {
     await P.page.evaluate(() => { window.__f.mark = window.__f.frames.length; window.__width(760); });
@@ -1288,7 +1374,7 @@ async function fitPageBoundary() {
     for (const doc of BOUNDARY_DOCS) {
       const run = async (name, { dir = 0, extra = 0, params = '', fromEnd = false, start = 0, place = false, slow = false }, act) => {
         const where = `${doc} at ${mode}, ${name}`;
-        if (BOUNDARY_SWEEP || (onBase ? !MUST_FAIL.includes(where) : !rowWanted(where))) return;
+        if (BOUNDARY_SWEEP || !rowWanted(where) || (onBase && !MUST_FAIL.includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
           const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=${params || 'false'}`);
@@ -1331,7 +1417,7 @@ async function fitPageBoundary() {
       // the gap rows (in 'fit-page' only): the fixed ones, or with --boundary-sweep the sweep
       const gapRow = async (k, dir, sweep) => {
         const where = `${doc} at fit-page, the gap ${sweep ? 'sweep' : 'rows'} ${dir > 0 ? `down to page ${k + 1}` : `up to page ${k}`}`;
-        if (onBase ? !MUST_FAIL.includes(where) : !rowWanted(where)) return;
+        if (!rowWanted(where) || (onBase && !MUST_FAIL.includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
           const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=false`);
@@ -1373,6 +1459,10 @@ async function fitPageBoundary() {
           await run(`the scroll bar dragged to ${at} page ${k + 1} (20 px a frame)`, { dir: 1, place: true }, (P) => P.page.evaluate(drag, [k + 1, after]));
           await run(`the wheel down to ${at} page ${k + 1}, then the sidebar button`, { dir: 1, extra: 1 }, async (P) => (await wheelStop(P, 40, k + 1, after)) || sidebar(P));
           await run(`the wheel down to ${at} page ${k + 1}, then the container 760 and 1000 px wide`, { dir: 1, extra: 2 }, async (P) => (await wheelStop(P, 40, k + 1, after)) || widths(P));
+          await run(`the wheel up from the end to ${at} page ${k}, then the sidebar button`, { dir: -1, fromEnd: true, extra: 1 }, async (P) => (await wheelStop(P, -40, k, after)) || sidebar(P));
+          await run(`the wheel up from the end to ${at} page ${k}, then the container 760 and 1000 px wide`, { dir: -1, fromEnd: true, extra: 2 }, async (P) => (await wheelStop(P, -40, k, after)) || widths(P));
+          await run(`the scroll bar dragged to ${at} page ${k + 1} (20 px a frame), then the sidebar button`, { dir: 1, extra: 1 }, async (P) => (await P.page.evaluate(drag, [k + 1, after])) || sidebar(P));
+          await run(`the scroll bar dragged to ${at} page ${k + 1} (20 px a frame), then the container 760 and 1000 px wide`, { dir: 1, extra: 2 }, async (P) => (await P.page.evaluate(drag, [k + 1, after])) || widths(P));
         }
         // just before the boundary, reached from just after it
         await run(`the wheel down to just after page ${k + 1}, then one step back up`, { dir: 1 }, async (P) => {
@@ -1403,8 +1493,23 @@ async function fitPageBoundary() {
       });
       await run('End (an animated scroll through the pages)', { dir: 1 }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('End'); });
       await run('Home from the end (an animated scroll through the pages)', { dir: -1, fromEnd: true }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('Home'); });
+      // the same keys, then (once the scroll has reached the top or the end) the sidebar button or the width change
+      for (const [then, extra, act] of [['the sidebar button', 1, sidebar], ['the container 760 and 1000 px wide', 2, widths]]) {
+        await run(`Page Up from the end to the top, then ${then}`, { dir: -1, fromEnd: true, extra }, async (P) => {
+          await P.page.focus('.ui-viewer-scroll');
+          for (let i = 0; i < 40 && !(await atTop(P)); i++) { await P.page.keyboard.press('PageUp'); await P.page.waitForTimeout(250); }
+          await act(P);
+        });
+        await run(`End (an animated scroll through the pages), then ${then}`, { dir: 1, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('End'); await until(P, atEnd); await act(P); });
+        await run(`Home from the end (an animated scroll through the pages), then ${then}`, { dir: -1, fromEnd: true, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('Home'); await until(P, atTop); await act(P); });
+      }
       if (doc === 'd3') {
         await run("search('zigzag'), the hit at the end of the range", {}, (P) => P.page.evaluate(() => window.__viewer.search('zigzag')));
+        await run("search('zigzag'), then the container 760 and 1000 px wide 120 ms later", { extra: 2 }, async (P) => {
+          await P.page.evaluate(() => window.__viewer.search('zigzag'));
+          await P.page.waitForTimeout(120);
+          await widths(P);
+        });
         await run("search('zigzag'), then the sidebar button 120 ms later", { extra: 1 }, async (P) => {
           await P.page.evaluate(() => window.__viewer.search('zigzag'));
           await P.page.waitForTimeout(120);
@@ -1417,24 +1522,37 @@ async function fitPageBoundary() {
           await run(`a search to the first line of page ${k}`, {}, (P) => P.page.evaluate((k) => window.__viewer.search(`Page ${k}, line 1:`), k));
           const l = linesOn(sizesOf[doc][k - 1][1]);
           await run(`a search to the last line of page ${k}`, {}, (P) => P.page.evaluate(([k, l]) => window.__viewer.search(`Page ${k}, line ${l}:`), [k, l]));
-          if (bounds.includes(k - 1)) {
-            await run(`a search to the first line of page ${k}, then the sidebar button 120 ms later`, { extra: 1 }, async (P) => {
-              await P.page.evaluate((k) => window.__viewer.search(`Page ${k}, line 1:`), k);
-              await P.page.waitForTimeout(120);
-              await sidebar(P);
-            });
-          }
+          await run(`a search to the first line of page ${k}, then the sidebar button 120 ms later`, { extra: 1 }, async (P) => {
+            await P.page.evaluate((k) => window.__viewer.search(`Page ${k}, line 1:`), k);
+            await P.page.waitForTimeout(120);
+            await sidebar(P);
+          });
+          await run(`a search to the first line of page ${k}, then the container 760 and 1000 px wide 120 ms later`, { extra: 2 }, async (P) => {
+            await P.page.evaluate((k) => window.__viewer.search(`Page ${k}, line 1:`), k);
+            await P.page.waitForTimeout(120);
+            await widths(P);
+          });
         }
         await run(`thumbnail ${k}`, { params: 'thumbnails' }, async (P) => { await P.page.locator('.ui-sidebar .ui-thumb-body').nth(k - 1).click(); });
+        await run(`thumbnail ${k}, then the sidebar button`, { params: 'thumbnails', extra: 1 }, async (P) => {
+          await P.page.locator('.ui-sidebar .ui-thumb-body').nth(k - 1).click();
+          await P.page.waitForTimeout(120);
+          await sidebar(P);
+        });
+        await run(`thumbnail ${k}, then the container 760 and 1000 px wide`, { params: 'thumbnails', extra: 2 }, async (P) => {
+          await P.page.locator('.ui-sidebar .ui-thumb-body').nth(k - 1).click();
+          await P.page.waitForTimeout(120);
+          await widths(P);
+        });
         await run(`goToPage(${k}), then the sidebar button`, { extra: 1 }, async (P) => {
           await goTo(P, k);
           await P.page.waitForTimeout(120);
           await sidebar(P);
         });
-        await run(`goToPage(${k}), then the container 760 px wide`, { extra: 1 }, async (P) => {
+        await run(`goToPage(${k}), then the container 760 and 1000 px wide`, { extra: 2 }, async (P) => {
           await goTo(P, k);
           await P.page.waitForTimeout(120);
-          await P.page.evaluate(() => window.__width(760));
+          await widths(P);
         });
       }
     }
