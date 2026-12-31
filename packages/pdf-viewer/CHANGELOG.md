@@ -1,5 +1,22 @@
 # @inkvero/pdf-viewer
 
+## 0.5.0
+
+### Minor Changes
+
+- a792fd8: Drive the viewer's sidebar from your own controls. The `ref` handle gains `getSidebar()` and `setSidebar(true | false | view)`, and the props gain `onSidebarChange` and `sidebarState`, all using the new exported `SidebarState` type (`{ open, view }`). The built-in button and tabs and the handle share one sidebar state. Without `sidebarState` the viewer holds the state and calls `onSidebarChange` once per change, in order, after the render that includes it (changes made together are drawn once). With `sidebarState` the host holds it: the viewer draws exactly that state and calls `onSidebarChange` with each change asked for, from the button, a tab or `setSidebar()`, and changes nothing by itself. Nothing is called at mount, on a document change or when a prop changes. `setSidebar(true)` opens on the current view.
+  
+  Behaviour changes:
+  
+  - The thumbnail list keeps the current page in view by scrolling only itself, no longer the page around the viewer.
+  - When the sidebar is closed or switched while the focus is inside it, the focus moves to the pages (on a close) or to the new tab (on a view change) instead of being lost.
+  - `PdfViewerHandle` and `PdfViewerProps` gain members: a host that implements `PdfViewerHandle` itself (a mock, for example) gets type errors for the new methods.
+
+### Patch Changes
+
+- 640bd71: In `'fit-page'` the zoom fits the current page. On a document with pages of different sizes or orientations (for example a landscape page among portrait ones), scrolling across such a page by wheel, scroll bar or keys, especially to the end of the document or stopping just before the other page became current, could make the zoom switch back and forth many times for about three seconds, with the current page alternating and `onZoomChange` called for every switch. Now each change of the current page to a page with a different fit changes the zoom exactly once, and the page you scrolled to stays current. The place under the reading line (about a third down the view) is kept across that zoom, or the end of the document if you were at the end. Other zooms (`setZoom()` on the ref handle, the toolbar, keyboard shortcuts, Ctrl/Cmd + wheel, a resize of the viewer) keep the reading position as before, and a document opened at `initialPage` shows that page's top as before. `'fit-width'` and fixed zooms are not affected. Known limit: in `'fit-page'`, at the end of a document whose last page is a low strip, far lower than the view, so that the page before it comes to rest at the very end of the scroll, a small scroll up and back changes the current page and the zoom, once per scroll; earlier versions kept still there.
+- e6cb2e8: After a jump near the end of a document (`goToPage()`, a search step, or a click on a thumbnail or bookmark), the scroll often stops at the end of its range, so the target cannot be brought to the top. Until now, a zoom made after such a jump kept the reading position, so at a larger zoom the page, place or search match could end up out of view, whether the zoom came from `setZoom()` on the ref handle, the toolbar's Zoom in and Zoom out, Ctrl/Cmd + plus or minus, or Ctrl/Cmd + mouse wheel, in the same moment as the jump or later, and also when zooming out and back in. Now, after a jump that stopped at the document's end, a zoom set in the same moment or later keeps the page, place or match in view until you scroll, make another jump, or open another document. A zoom after you have scrolled keeps the reading position, as before, and so does a zoom after a jump that did not stop at the end. Known limit: calling `setZoom()` with the zoom already shown counts as a zoom, so a later zoom after it keeps the reading position. A second known limit: after two zoom changes in one moment (for example two `setZoom()` calls in a row), or after pinch or Ctrl/Cmd + wheel events that arrive faster than the viewer draws, a later zoom keeps the reading position, not the jump's target.
+
 ## 0.4.2
 
 ### Patch Changes
