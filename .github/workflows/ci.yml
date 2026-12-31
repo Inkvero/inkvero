@@ -165,12 +165,19 @@ jobs:
       - name: Check the sidebar
         run: npm run check:sidebar
 
-  # In 'fit-page' on documents with pages of several sizes: one zoom report per change of the current page, and the
-  # zoom never sending the current page back; and the cases that flip on the released build fail there.
+  # The fit-page boundary check (scripts/sidebar-check.mjs): on documents with pages of several sizes, one zoom report
+  # per change of the current page and the zoom never sending the current page back, at every boundary and for every
+  # input; the rows are fixed, and on y7 the scroll bar's drag also starts from four offsets drawn from the run number
+  # and the try (printed in the log). 'fit-page' runs every row ten times, in three parts a try.
   fit-page:
-    name: Viewer fit-page boundary (Chromium)
+    name: Viewer fit-page boundary, part ${{ matrix.part }} of 3, try ${{ matrix.try }} (Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+        try: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
 
@@ -187,10 +194,125 @@ jobs:
         run: npx playwright-core install --with-deps chromium-headless-shell
 
       - name: Check this build
-        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/3 --boundary-seed $(( ${{ github.run_number }} * 100 + ${{ matrix.try }} )) --work node_modules/.tmp/fit-page
 
-      - name: Check that the released build fails the flipping cases
-        run: npm run check:sidebar -- --only "fit-page boundary" --boundary-on base --base 0.4.2 --work node_modules/.tmp/fit-page-base
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-${{ matrix.part }}-${{ matrix.try }}
+          path: |
+            node_modules/.tmp/fit-page/log.txt
+            node_modules/.tmp/fit-page/report.json
+          retention-days: 30
+
+  # The same rows in 'fit-width' and at zoom 1, once: no zoom report but the one for a width change in 'fit-width'.
+  fit-page-controls:
+    name: Viewer fit-page boundary, the other zoom modes, part ${{ matrix.part }} of 6 (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-width|at 1," --boundary-part ${{ matrix.part }}/6 --boundary-seed $(( ${{ github.run_number }} * 100 )) --work node_modules/.tmp/fit-page
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-controls-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page/log.txt
+            node_modules/.tmp/fit-page/report.json
+          retention-days: 30
+
+  # The 'fit-page' rows of d3 and m5 in WebKit and Firefox, three tries each.
+  fit-page-browsers:
+    name: Viewer fit-page boundary, d3 and m5, part ${{ matrix.part }} of 3 (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps ${{ matrix.browser }}
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-docs d3,m5 --boundary-rows "at fit-page" --boundary-tries 3 --boundary-part ${{ matrix.part }}/3 --work node_modules/.tmp/fit-page
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-${{ matrix.browser }}-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page/log.txt
+            node_modules/.tmp/fit-page/report.json
+          retention-days: 30
+
+  # The released build 0.4.2 fails every row named as failing there (the count is asserted), in two jobs by document.
+  fit-page-released:
+    name: Viewer fit-page boundary on the released build, ${{ matrix.docs }} (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        docs: ['d3,m5,x6', 'y7']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check that the released build fails the named rows
+        run: npm run check:sidebar -- --only "fit-page boundary" --boundary-on base --base 0.4.2 --boundary-docs ${{ matrix.docs }} --work node_modules/.tmp/fit-page-base
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-released-${{ strategy.job-index }}
+          path: |
+            node_modules/.tmp/fit-page-base/log.txt
+            node_modules/.tmp/fit-page-base/report.json
+          retention-days: 30
 
   # The random sequences of the search and sidebar checks at full length: 200 of each, in four parallel blocks of 50
   # consecutive seeds whose union is fixed (search from 20261230, sidebar from 80711), so every run checks the same
