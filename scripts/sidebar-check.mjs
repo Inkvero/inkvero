@@ -924,18 +924,23 @@ export function use(): number { viewer.current?.goToPage(2); viewer.current?.set
 // In the page, every frame: the current page, page 1's drawn width (the zoom on screen), the page at the reading line
 // (30 % down the scroll area) with its place on it, and whether the scroll is at the top or the end of its range. A
 // scroll made by the check itself in a frame (the scroll bar's steps) is sampled at once as well, and so is every read
-// of the scroll area's scrollTop, so that a zoom is compared with the place the scroll had when the viewer read it to
-// decide the zoom, not with the place a frame earlier.
+// of the scroll area's scrollTop that follows no write the check did not make: a zoom is compared from the place the
+// scroll had when the viewer read it to decide the zoom (a browser may apply one wheel step over several frames, the
+// rest landing after the last frame), to the place in the first frame drawn at the new zoom.
 const startFrames = () => {
   const sc = document.querySelector('.ui-viewer-scroll');
   const f = (window.__f = { frames: [], z0: window.__rec.zoom.length, run: true });
   let sampling = false;
   const tick = () => {
     if (!f.run) return;
-    f.sample();
+    foreign = false;
+    f.sample('f');
     requestAnimationFrame(tick);
   };
-  f.sample = () => {
+  // kind: 'f' a frame, 's' the check's own step, 'r' a read of scrollTop; foreign: a write the check did not make came
+  // since the last frame
+  let foreign = false;
+  f.sample = (kind = 's') => {
     const was = sampling;
     sampling = true; // its own reads of scrollTop are not sampled
     const kids = [...document.querySelectorAll('.page')], y = sc.scrollTop + sc.clientHeight * 0.3;
@@ -944,7 +949,7 @@ const startFrames = () => {
     const k = kids[i];
     // (inside the viewer's own update its handle can be detached for a moment: the current page is the last one seen)
     f.frames.push({ cur: window.__viewer ? window.__viewer.getCurrentPage() : f.frames.at(-1)?.cur, w: kids[0]?.offsetWidth ?? 0, rl: i + 1, frac: k ? (y - k.offsetTop) / Math.max(1, k.offsetHeight) : 0,
-      top: sc.scrollTop < 1, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1 });
+      top: sc.scrollTop < 1, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1, kind, foreign });
     sampling = was;
   };
   // the page that would be current with the scroll at y: the viewer's rule (the reading line, or at the end of the
@@ -962,10 +967,13 @@ const startFrames = () => {
   Object.defineProperty(sc, 'scrollTop', {
     configurable: true,
     get() {
-      if (f.run && !sampling) f.sample();
+      if (f.run && !sampling) f.sample('r');
       return top.get.call(this);
     },
-    set(v) { top.set.call(this, v); },
+    set(v) {
+      if (!f.own) foreign = true;
+      top.set.call(this, v);
+    },
   });
   tick(); // the state before the input
 };
@@ -1062,16 +1070,21 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow) {
   if (after.length > 3) bad.push(`the current page changed ${after.length - 1} times after the sidebar or width change or the step back: ${after.slice(0, 16).join(',')}`);
   if (!dir && pages.length > 3) bad.push(`the current page changed ${pages.length - 1} times after one jump: ${pages.slice(0, 16).join(',')}`);
   if (mode === 'fit-page' && place) {
-    for (let i = 1; i < r.frames.length; i++) {
-      const a = r.frames[i - 1], b = r.frames[i];
-      if (a.w === b.w || !a.w || !b.w) continue;
-      if (a.cur !== b.cur) { placed.moved++; continue; }
-      if (a.end && !b.end) { bad.push(`across the zoom (page 1 ${a.w} to ${b.w} px wide) the scroll left the end of its range`); break; }
+    // before: the last sample at the old zoom that is a frame, a step of the check, or a read of the scroll that follows
+    // no write the check did not make; after: the first frame at the new zoom (reads in between are neither)
+    let a = null;
+    for (const b of r.frames) {
+      if (!(a && a.w && b.w && b.w !== a.w)) { if (b.kind !== 'r' || !b.foreign) a = b; continue; }
+      if (b.kind !== 'f') continue;
+      const was = a;
+      a = b;
+      if (was.cur !== b.cur) { placed.moved++; continue; }
+      if (was.end && !b.end) { bad.push(`across the zoom (page 1 ${was.w} to ${b.w} px wide) the scroll left the end of its range`); break; }
       // at an end of the range the end is kept; a reading line in the gap above a page has no place on it to keep
-      if (b.end || b.top || a.frac < 0) { placed[b.end ? 'end' : b.top ? 'top' : 'gap']++; continue; }
+      if (b.end || b.top || was.frac < 0) { placed[b.end ? 'end' : b.top ? 'top' : 'gap']++; continue; }
       placed.compared++;
-      if (a.rl !== b.rl || Math.abs(a.frac - b.frac) >= 0.01) {
-        bad.push(`across the zoom (page 1 ${a.w} to ${b.w} px wide) the reading line moved from page ${a.rl} at ${a.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}`);
+      if (was.rl !== b.rl || Math.abs(was.frac - b.frac) >= 0.01) {
+        bad.push(`across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}`);
         break;
       }
     }
@@ -1353,7 +1366,9 @@ async function fitPageBoundary() {
       if (now) return done(after ? '' : `page ${k} became current before the stop`);
       if (k && !after && window.__f.pageIf(s.scrollTop + 20) >= k) return done('');
       if (s.scrollTop >= s.scrollHeight - s.clientHeight - 1) return done(k ? `the end reached before the stop at page ${k}` : '');
+      window.__f.own = true; // the check's own step
       s.scrollTop += 20;
+      window.__f.own = false;
       window.__f.sample();
       requestAnimationFrame(step);
     };
@@ -1494,7 +1509,7 @@ async function fitPageBoundary() {
       }
       await run('the slow wheel to the end, then the sidebar button', { dir: 1, extra: 1 }, async (P) => { await wheelTo(P, 40, atEnd); await sidebar(P); });
       await run('the slow wheel to the end, then the container 760 and 1000 px wide', { dir: 1, extra: 2 }, async (P) => { await wheelTo(P, 40, atEnd); await widths(P); });
-      await run('the scroll bar set to the end', {}, (P) => P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); s.scrollTop = s.scrollHeight; }));
+      await run('the scroll bar set to the end', {}, (P) => P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); window.__f.own = true; s.scrollTop = s.scrollHeight; window.__f.own = false; }));
       await run('the scroll bar dragged to the end (20 px a frame)', { dir: 1, place: true }, (P) => P.page.evaluate(drag));
       // from a few start offsets: the reading line meets each boundary at another place in the gap between the pages
       if (doc === 'y7') {
