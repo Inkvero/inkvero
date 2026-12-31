@@ -980,7 +980,7 @@ const startFrames = () => {
 const stopFrames = () => {
   const f = window.__f, sc = document.querySelector('.ui-viewer-scroll');
   f.run = false;
-  return { frames: f.frames, mark: f.mark, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
+  return { frames: f.frames, mark: f.mark, markSize: f.markSize, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
 };
 
 // In the page, the gap rows at the boundary after page k (see "fit-page boundary" above): for each d in d0 to d1 (null:
@@ -1052,7 +1052,15 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow) {
   // the fit-page zoom of each page, as the viewer computes it (the area less its padding, within the zoom's limits)
   const fitZ = sizes.map(([w, h]) => Math.min(4, Math.max(0.25, Math.min((r.w - 48) / w, (r.h - 40) / h))));
   const fit = fitZ.map((z) => z.toFixed(4));
-  const fitChanges = pages.filter((c, i) => i > 0 && fit[c - 1] !== fit[pages[i - 1] - 1]).length;
+  // a fit change made before a sidebar or width mark is judged at the area's size at the mark, the rest at the final size
+  const fitAt = (w, h) => sizes.map(([pw, ph]) => Math.min(4, Math.max(0.25, Math.min((w - 48) / pw, (h - 40) / ph))).toFixed(4));
+  const fitBefore = r.mark !== undefined && r.markSize ? fitAt(r.markSize[0], r.markSize[1]) : fit;
+  let fitChanges = 0;
+  r.frames.forEach((x, i) => {
+    if (i === 0 || x.cur === r.frames[i - 1].cur) return;
+    const f = r.mark !== undefined && i < r.mark ? fitBefore : fit;
+    if (f[x.cur - 1] !== f[r.frames[i - 1].cur - 1]) fitChanges++;
+  });
   const allowed = mode === 'fit-page' ? fitChanges + extra : mode === 'fit-width' ? extra : 0;
   if (r.calls.length > allowed) bad.push(`${r.calls.length} onZoomChange calls, at most ${allowed} wanted (current pages ${pages.join(',')})`);
   // a slow walk: the zoom follows every change to a page of another fit, once
@@ -1323,7 +1331,6 @@ const MUST_FAIL = [
   'y7 at fit-page, the gap rows up to page 6',
   'y7 at fit-page, End (an animated scroll through the pages), then the sidebar button',
   'y7 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
-  'y7 at fit-page, thumbnail 7, then the sidebar button',
 ];
 const placedText = () => `${placed.compared} compared, not compared: ${placed.end} at the end of the range (the end kept), ${placed.top} at its top, ${placed.gap} with the reading line between two pages, ${placed.moved} with the current page changed in the same frame`;
 /** Fixed cases at the boundaries between pages of different sizes (see "fit-page boundary" above). */
@@ -1337,6 +1344,11 @@ async function fitPageBoundary() {
   const offsets = [4, 5, 6, 8, 10, 12, 14, 15, 16, 18, 25, 35];
   if (BOUNDARY_SEED) { const r = rng(BOUNDARY_SEED); for (let i = 0; i < 4; i++) offsets.push(1 + Math.floor(r() * 60)); }
   log(`fit-page boundary: ${BOUNDARY_TRIES} tries, part ${B_PART}/${B_PARTS}, y7 drag offsets ${offsets.join(' ')}${BOUNDARY_SEED ? ` (the last 4 from seed ${BOUNDARY_SEED})` : ''}`);
+  // the scroll has not moved for two frames: an animated scroll (End) is over before a sidebar or width mark is set
+  const still = (P) => P.page.evaluate(async () => {
+    const sc = document.querySelector('.ui-viewer-scroll'), frame = () => new Promise((r) => requestAnimationFrame(r));
+    for (let i = 0, last = NaN, same = 0; i < 120 && same < 2; i++) { await frame(); same = sc.scrollTop === last ? same + 1 : 0; last = sc.scrollTop; }
+  });
   const atEnd = (P) => P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); return s.scrollTop >= s.scrollHeight - s.clientHeight - 1; });
   const atTop = (P) => P.page.evaluate(() => document.querySelector('.ui-viewer-scroll').scrollTop < 1);
   const wheelTo = async (P, dy, done) => { for (let i = 0; i < 400 && !(await done(P)); i++) { await P.page.mouse.wheel(0, dy); await P.page.waitForTimeout(80); } };
@@ -1376,9 +1388,9 @@ async function fitPageBoundary() {
   });
   const goTo = (P, k) => P.page.evaluate((k) => window.__viewer.goToPage(k), k);
   const until = async (P, done) => { for (let i = 0; i < 50 && !(await done(P)); i++) await P.page.waitForTimeout(100); };
-  const sidebar = async (P) => { await P.page.evaluate(() => { window.__f.mark = window.__f.frames.length; }); await P.page.click(`.ui-topbar button[aria-label="${L.sidebar}"]`); };
+  const sidebar = async (P) => { await P.page.evaluate(() => { const sc = document.querySelector('.ui-viewer-scroll'); window.__f.mark = window.__f.frames.length; window.__f.markSize = [sc.clientWidth, sc.clientHeight]; }); await P.page.click(`.ui-topbar button[aria-label="${L.sidebar}"]`); };
   const widths = async (P) => {
-    await P.page.evaluate(() => { window.__f.mark = window.__f.frames.length; window.__width(760); });
+    await P.page.evaluate(() => { const sc = document.querySelector('.ui-viewer-scroll'); window.__f.mark = window.__f.frames.length; window.__f.markSize = [sc.clientWidth, sc.clientHeight]; window.__width(760); });
     await P.page.waitForTimeout(500);
     await P.page.evaluate(() => window.__width(1000));
   };
@@ -1535,7 +1547,7 @@ async function fitPageBoundary() {
           for (let i = 0; i < 40 && !(await atTop(P)); i++) { await P.page.keyboard.press('PageUp'); await P.page.waitForTimeout(250); }
           await act(P);
         });
-        await run(`End (an animated scroll through the pages), then ${then}`, { dir: 1, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('End'); await until(P, atEnd); await act(P); });
+        await run(`End (an animated scroll through the pages), then ${then}`, { dir: 1, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('End'); await until(P, atEnd); await still(P); await act(P); });
         await run(`Home from the end (an animated scroll through the pages), then ${then}`, { dir: -1, fromEnd: true, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('Home'); await until(P, atTop); await act(P); });
       }
       if (doc === 'd3') {
