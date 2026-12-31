@@ -18,6 +18,7 @@
 //                  callback  0 to give no onSidebarChange; explicit  1 to give sidebarState and onSidebarChange as
 //                         undefined;  below  1 to place the viewer's lower half below the window's bottom edge
 //                  width  the width of the viewer's container in px (1000 without it); window.__width(px) changes it
+//                  zoom, page  initialZoom ('fit-page', 'fit-width' or a number) and initialPage; left out when not given
 import { createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PdfViewer } from '@inkvero/pdf-viewer';
@@ -86,6 +87,8 @@ const render = (name) => {
   };
   if (sidebar !== ABSENT && sidebarParam !== 'absent') props.sidebar = sidebar;
   if (q.get('callback') !== '0') props.onSidebarChange = onSidebarChange;
+  if (q.has('zoom')) props.initialZoom = Number(q.get('zoom')) || q.get('zoom');
+  if (q.has('page')) props.initialPage = Number(q.get('page'));
   if (side.st !== ABSENT) props.sidebarState = side.st;
   if (q.get('explicit') === '1') Object.assign(props, { sidebarState: undefined, onSidebarChange: undefined });
   root.render(wrap(h(PdfViewer, props)));
