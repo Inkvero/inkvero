@@ -133,6 +133,14 @@ const BOUNDARY_TRIES = Number(option('--boundary-tries', 1));
 const BOUNDARY_SEED = Number(option('--boundary-seed', 0));
 const [B_PART, B_PARTS] = option('--boundary-part', '1/1').split('/').map(Number);
 const BOUNDARY_SWEEP = argv.includes('--boundary-sweep');
+// --wheel-place-step (off by default; set only for Linux WebKit, which applies each 40 px wheel step over several
+// frames): in the wheel rows, a reading place across a zoom that moved by at most one wheel step (40 px at the new
+// zoom), the way the wheel goes and on the same page, is printed as allowed and counted instead of failing the row.
+// Only the wheel rows can reach it: there the rest of the user's own step may land after the restore and before the
+// first frame drawn at the new zoom; the scroll bar drags and the jumps are the check's own synchronous scrollTop
+// writes, made whole within one step, and the rows with a sidebar or width change do not compare the place at all.
+// The number of zoom calls, the current page's flips and the current page stay strict.
+const WHEEL_PLACE_STEP = argv.includes('--wheel-place-step');
 const work = path.resolve(option('--work', path.join(root, 'node_modules/.tmp/sidebar-check')));
 mkdirSync(work, { recursive: true });
 const logFile = path.join(work, 'log.txt');
@@ -1045,8 +1053,9 @@ function judgeGap(cs, k, dir) {
  *  `extra`: the calls a sidebar or width change may add; `place`: the input moves the scroll only between frames (the
  *  wheel in steps, the scroll bar), so the reading place across a zoom can be compared frame to frame. */
 const placed = { compared: 0, end: 0, top: 0, gap: 0, moved: 0 }; // the zooms drawn in the place rows, by how judged
+const wheelStepAllowed = []; // with --wheel-place-step: the places moved by at most one wheel step, by row
 const gapStats = { cases: 0, bad: 0 }; // the gap rows' cases and their problems
-function judgeBoundary(r, mode, sizes, dir, extra, place, slow) {
+function judgeBoundary(r, mode, sizes, dir, extra, place, slow, where) {
   const bad = [];
   const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
   // the fit-page zoom of each page, as the viewer computes it (the area less its padding, within the zoom's limits)
@@ -1092,6 +1101,13 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow) {
       if (b.end || b.top || was.frac < 0) { placed[b.end ? 'end' : b.top ? 'top' : 'gap']++; continue; }
       placed.compared++;
       if (was.rl !== b.rl || Math.abs(was.frac - b.frac) >= 0.01) {
+        // the wheel rows (slow) only, with the option: one wheel step (40 px at the new zoom, as a fraction of the
+        // page's height there) the way the wheel goes, on the same page, is allowed and printed
+        const step = 40 / (sizes[b.rl - 1][1] * (b.w / sizes[0][0]));
+        if (WHEEL_PLACE_STEP && slow && was.rl === b.rl && (b.frac - was.frac) * dir > 0 && Math.abs(b.frac - was.frac) <= step) {
+          wheelStepAllowed.push(`${where}: across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}, within one wheel step (${step.toFixed(3)})`);
+          continue;
+        }
         bad.push(`across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}`);
         break;
       }
@@ -1332,7 +1348,7 @@ const MUST_FAIL = [
   'y7 at fit-page, End (an animated scroll through the pages), then the sidebar button',
   'y7 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
 ];
-const placedText = () => `${placed.compared} compared, not compared: ${placed.end} at the end of the range (the end kept), ${placed.top} at its top, ${placed.gap} with the reading line between two pages, ${placed.moved} with the current page changed in the same frame`;
+const placedText = () => `${placed.compared} compared${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} allowed within one wheel step)` : ''}, not compared: ${placed.end} at the end of the range (the end kept), ${placed.top} at its top, ${placed.gap} with the reading line between two pages, ${placed.moved} with the current page changed in the same frame`;
 /** Fixed cases at the boundaries between pages of different sizes (see "fit-page boundary" above). */
 async function fitPageBoundary() {
   const bad = [], failedOnBase = [], passedOnBase = [];
@@ -1445,7 +1461,7 @@ async function fitPageBoundary() {
             await P.page.evaluate(() => { window.__f.lateFrom = window.__rec.zoom.length; });
             await P.page.waitForTimeout(3000);
             const r = await P.page.evaluate(stopFrames), was = { ...placed };
-            const found = judgeBoundary(r, mode, ptOf[doc], dir, extra, place, slow);
+            const found = judgeBoundary(r, mode, ptOf[doc], dir, extra, place, slow, where);
             if (typeof miss === 'string' && miss) found.push(miss);
             const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
             writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}` : ''}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}\n`, { flag: 'a' });
@@ -1669,7 +1685,8 @@ if (ONLY?.includes('fit-page boundary')) {
     const ok = r.passedOnBase.length === 0 && r.failedOnBase.length > 0 && (B_PARTS > 1 || r.failedOnBase.length === named) && r.bad.length === 0;
     verdict('fit-page boundary', ok, ok ? `the ${r.failedOnBase.length} of ${named} cases named as flipping on the released build fail there` : `on the released build ${r.failedOnBase.length} of ${named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else {
-    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the gap rows: ${gapStats.cases} cases`);
+    if (WHEEL_PLACE_STEP) for (const w of wheelStepAllowed) log(`allowed (one wheel step): ${w}`);
+    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the gap rows: ${gapStats.cases} cases`);
   }
 }
 writeFileSync(path.join(work, 'report.json'), JSON.stringify({ ...report, failures }, null, 1));
