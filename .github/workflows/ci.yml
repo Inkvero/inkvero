@@ -118,9 +118,7 @@ jobs:
 
   # Drives the built viewer's search through its handle and its box in Chromium under the strict policy, against a
   # reference model; compares a host that only calls search(query) with the released build; checks the zoom reports
-  # (scripts/search-check.mjs). Then the same for the sidebar: the handle, the controlled prop, the built-in button
-  # and tabs, focus and the host page's scroll, and a host that uses none of it against the released build
-  # (scripts/sidebar-check.mjs).
+  # and where a zoom leaves the reading place or a jump's target (scripts/search-check.mjs).
   search:
     name: Viewer search (Chromium)
     runs-on: ubuntu-latest
@@ -142,6 +140,27 @@ jobs:
 
       - name: Check
         run: npm run check:search
+
+  # The same for the sidebar: the handle, the controlled prop, the built-in button and tabs, focus and the host page's
+  # scroll, and a host that uses none of it against the released build (scripts/sidebar-check.mjs).
+  sidebar:
+    name: Viewer sidebar (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
 
       - name: Check the sidebar
         run: npm run check:sidebar

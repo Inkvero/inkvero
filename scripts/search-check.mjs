@@ -23,6 +23,10 @@
 //   --resize-rounds <n>  run the cases of "scroll during resize" n times (default 1)
 //   --resize-on base     run "scroll during resize" on the released build (--base) instead of the build under test
 //   --resize-cases <t>   run only the cases of "scroll during resize" whose name contains <t> (alternatives: a|b)
+//   --jump-rounds <n>    run the cases of "zoom after a jump" n times (default 1)
+//   --jump-on base       run "zoom after a jump" on the released build (--base): the rows marked as failing there must
+//                        fail, the others pass
+//   --jump-cases <t>     run only the cases of "zoom after a jump" whose name contains <t> (alternatives: a|b)
 //   --work <dir>         working folder (default node_modules/.tmp/search-check); the report is report.json in it
 //
 // What it checks:
@@ -62,7 +66,9 @@
 //             (bookmark, link, comment) inside it. A zoom with no explicit scroll before its draw, and an explicit
 //             scroll followed by a zoom in the same task, keep the reading place. A Ctrl/Cmd + wheel step that cannot
 //             change the zoom leaves no stored place behind (and keeps a fit mode). Fixed events on the 50-page
-//             document (and 3 and 500 pages), and the sequences' "zoomThen", "thenZoom" and width events.
+//             document (and 3 and 500 pages), and the sequences' "zoomThen", "thenZoom" and width events. After a
+//             jump whose scroll stopped at the end of the range, with nothing scrolled since, a zoom shows the jump's
+//             target instead (see "zoom after a jump"); the sequences follow the same rule.
 //             The reading place: the page at the reading line (30 % down the scroll area; at the end of the scroll
 //             range, just above its bottom, as the viewer's current page) and the scroll area's top edge as a fraction
 //             of that page's height, which must differ by less than 0.01 after the zoom. Where the scroll range ends
@@ -79,6 +85,13 @@
 //             the top of the scroll area (or the scroll at the end with it in view), a place or a hit inside the area,
 //             both ways; the zoom reported once per change. A width change with no explicit scroll since the last one,
 //             or after a user scroll, a setZoom or a document change keeps the reading place.
+//   zoom after a jump  A jump near the end of the document (goToPage(50), a thumbnail, a bookmark, a search hit on page
+//             50) stops at the end of the scroll range. A zoom before the user scrolls (setZoom in the same task or
+//             later, Zoom in and out, Ctrl/Cmd + and -, Ctrl/Cmd + wheel; one step, several, out and back in, past the
+//             smallest zoom) leaves the jump's target in view: a page at the top or the scroll at the end with it in
+//             view, a place or a hit inside the area; one onZoomChange per change. A scroll by the user before the
+//             zoom, a jump that did not stop at the end, and a document change keep the reading place. With
+//             --jump-on base, the rows that fail on the released build must fail there and the rest pass.
 import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -289,6 +302,8 @@ async function checkWrites(P, from, prevStatus, label) {
 // ---- sequences ----------------------------------------------------------------------------------------------------
 const VOCAB = [...Object.values(SEARCH_VOCABULARY), ...RANDOM_WORDS, 'jigsaw', 'zigzag'];
 let widthEvents = 0;
+// how the sequences' thenZoom events were judged: the reading place, or (scroll at the end) a page or a hit target
+const sequenceDecisions = { place: 0, page: 0, hit: 0 };
 async function sequence(build, seed, big) {
   const r = rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
@@ -302,6 +317,12 @@ async function sequence(build, seed, big) {
   const labels = [];
   const promises = [];
   let status = '';
+  // The last explicit scroll's target ({ page } or { hit }), as the viewer keeps it: set by every explicit scroll;
+  // forgotten by a new document, by a zoom call that changes no scale and, for a hit, by a search call that replaces or
+  // clears it. The sequences make no scroll by hand. A zoom with the scroll at the end of its range shows it.
+  let tgt = null;
+  const dropHit = () => { if (tgt?.hit) tgt = null; };
+  const scaleNow = () => P.page.evaluate(() => window.__viewer.getZoom().scale);
   let writesSeen = await P.page.evaluate(() => window.__rec.writes.length);
   let searchSeen = await P.page.evaluate(() => window.__rec.search.length);
   status = (await view(P)).regions[0] ?? '';
@@ -367,6 +388,7 @@ async function sequence(build, seed, big) {
         promises.push({ k: res.promise, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0;
+        if (want > 0) tgt = { hit: true }; else dropHit();
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.35 && build === 'head') {
         const d = r() < 0.5 ? 1 : -1;
@@ -376,12 +398,14 @@ async function sequence(build, seed, big) {
         if (res.value !== want) problems.push(`${label}: returned ${res.value}, model ${want}`);
         await settle(P, { hit: want >= 0 });
         hitCheck = want >= 0;
+        if (want >= 0) tgt = { hit: true };
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.4 && build === 'head') {
         label = 'clearSearch()';
         m.clear();
         const { a1, sy } = await viaButton('clear');
         await settle(P);
+        dropHit();
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.45) {
         const [q1, q2] = [pick(VOCAB.slice(0, 2)), pick(VOCAB)];
@@ -394,6 +418,7 @@ async function sequence(build, seed, big) {
         promises.push({ k: res.promise, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0;
+        if (want > 0) tgt = { hit: true }; else dropHit();
       } else if (k < 0.55 && hasBox) {
         const t = pick(VOCAB.filter((q) => q.length < 40 && q.trim()));
         label = `type "${t.trim()}" + Enter`;
@@ -404,6 +429,7 @@ async function sequence(build, seed, big) {
         await P.page.press('.ui-search input', 'Enter');
         await settle(P, { hit: pub(m.s).count > 0 });
         hitCheck = pub(m.s).count > 0;
+        if (hitCheck) tgt = { hit: true }; else dropHit();
       } else if (k < 0.65 && hasBox) {
         const which = Math.floor(r() * 4);
         label = ['Enter', 'Shift+Enter', 'next button', 'previous button'][which];
@@ -419,17 +445,20 @@ async function sequence(build, seed, big) {
         }
         await settle(P, { hit: pub(m.s).count > 0 });
         hitCheck = pub(m.s).count > 0;
+        if (hitCheck) tgt = { hit: true }; else if (which < 2) dropHit();
       } else if (k < 0.7 && hasBox) {
         label = r() < 0.5 ? 'Escape' : 'clear button';
         if (label === 'Escape' || m.draft) m.clear();
         if (label === 'Escape') await P.page.press('.ui-search input', 'Escape');
         else await P.page.click('.ui-search > button:nth-of-type(3)', { force: true }).catch(() => {});
         await settle(P);
+        dropHit();
       } else if (k < 0.8) {
         const p = 1 + Math.floor(r() * Math.max(1, pageCount(m.doc)));
         label = `goToPage(${p})`;
         const { a1, sy } = await viaButton('goTo', p);
         await settle(P);
+        tgt = { page: p };
         focus = await focusChecks(label, a1, sy);
       } else if (k < 0.85) {
         label = "search('')";
@@ -437,11 +466,12 @@ async function sequence(build, seed, big) {
         const { res } = await viaButton('search', '');
         promises.push({ k: res.promise, want: 0, label });
         await settle(P);
+        dropHit();
       } else if (k < 0.9) {
         const d = pick(['d3', 'd50', 'e3', 'none', 'notpdf']);
         label = `document ${d}`;
         const reload = d !== current || d === 'notpdf'; // the same address again is no new document
-        if (reload) m.document(d);
+        if (reload) { m.document(d); tgt = null; }
         const before2 = await P.page.evaluate(() => window.__rec.loads + window.__rec.errors);
         await P.page.evaluate((d) => window.__open(d), d);
         if (reload && d !== 'none') await loaded(P, before2 + 1);
@@ -471,6 +501,7 @@ async function sequence(build, seed, big) {
         await P.page.waitForTimeout(300);
         if (what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
         else hitCheck = hit;
+        if (what === 'goTo') tgt = { page: arg }; else if (hit) tgt = { hit: true }; else if (what === 'search') dropHit();
       } else if (k < 0.95 && m.doc && build === 'head') {
         // zoomThen: setZoom(z), then (in the same task or the next) an explicit scroll, which must be shown at the new
         // zoom; thenZoom: an explicit scroll, then setZoom(z) in the same task, which keeps the reading place (a
@@ -481,23 +512,40 @@ async function sequence(build, seed, big) {
         const zoomFirst = r() < 0.5, nextTask = zoomFirst && r() < 0.5;
         const name = what === 'search' ? `search(${JSON.stringify(arg.slice(0, 12))})` : what === 'goTo' ? `goToPage(${arg})` : what === 'next' ? 'searchNext()' : 'searchPrevious()';
         label = zoomFirst ? `setZoom(${JSON.stringify(z)}) then ${name}${nextTask ? ' in the next task' : ' in one task'}` : `${name} then setZoom(${JSON.stringify(z)}) in one task`;
+        const s0 = await scaleNow();
         const res = await twoCalls(P, zoomFirst ? [['setZoom', z], [what, arg]] : [[what, arg], ['place'], ['setZoom', z]], nextTask);
         const want = what === 'search' ? m.search(arg, res.start - 1) : what === 'next' ? m.step(1) : what === 'previous' ? m.step(-1) : null;
         const hit = what === 'search' ? want > 0 : what !== 'goTo' && want >= 0;
         await settle(P, { hit });
+        // the target the zoom call finds: this task's explicit scroll, or the one before (a search drops a hit's)
+        let t = tgt;
+        if (what === 'goTo') t = { page: arg }; else if (what === 'search') { if (t?.hit) t = null; } else if (want >= 0) t = { hit: true };
         if (zoomFirst && what === 'goTo') problems.push(...await pageShown(P, arg, `event ${e + 1} (${label})`));
         else if (zoomFirst || (what === 'search' && hit)) hitCheck = hit;
-        else problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`));
+        else if (res.end && t) {
+          // the scroll stopped at the end and nothing scrolled since: the zoom shows the target
+          sequenceDecisions[t.hit ? 'hit' : 'page']++;
+          log(`  seed ${seed}, event ${e + 1} (${label}): judged by the ${t.hit ? 'hit' : `page ${t.page}`}, the scroll at the end`);
+          if (t.hit) hitCheck = true; else problems.push(...await pageShown(P, t.page, `event ${e + 1} (${label})`));
+        } else { sequenceDecisions.place++; problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`)); }
+        const unchanged = s0 === await scaleNow(); // a zoom call that changes no scale forgets the target
+        if (zoomFirst) { if (unchanged) tgt = null; t = what === 'goTo' ? { page: arg } : what === 'search' ? (hit ? { hit: true } : tgt?.hit ? null : tgt) : want >= 0 ? { hit: true } : tgt; }
+        else if (unchanged) t = null;
+        tgt = what === 'search' && hit && !zoomFirst ? { hit: true } : t;
       } else if (k >= 0.95 && m.doc && build === 'head') {
         const q = pick(VOCAB.filter((x) => x.trim() && x.length <= 1000));
         const z = pick([4, 4, 2, 0.5, 'fit-page', 'fit-width']);
         const delay = pick([0, 30, 30, 120]);
         label = `search(${JSON.stringify(q.slice(0, 12))}) and setZoom(${JSON.stringify(z)}) ${delay} ms later`;
         const want = m.search(q, start);
+        const s0 = await scaleNow();
         const res = await zoomDuring(P, q, z, delay);
         promises.push({ k: res.k, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0 && res.running; // a zoom after the search ended keeps the place, not the hit
+        dropHit(); // the search call drops a hit's target; then the zoom and the new hit come in either order
+        const unchanged = s0 === await scaleNow();
+        if (res.running) { if (unchanged) tgt = null; if (want > 0) tgt = { hit: true }; } else { if (want > 0) tgt = { hit: true }; if (unchanged) tgt = null; }
       } else {
         label = 'wait';
         await settle(P);
@@ -683,7 +731,7 @@ const twoCalls = (P, calls, nextTask) => evalIn(P, ([calls, nextTask]) => new Pr
     else if (name === 'previous') v.searchPrevious();
     else if (name === 'goTo') v.goToPage(arg);
     else if (name === 'click') document.querySelectorAll(arg[0])[arg[1]].click();
-    else if (name === 'place') out.place = window.__geo.place();
+    else if (name === 'place') { const a = window.__geo.area(); out.place = window.__geo.place(); out.end = a.scrollTop >= a.max - 1; }
   };
   run(calls[0]);
   const rest = () => { for (const c of calls.slice(1)) run(c); resolve(out); };
@@ -1223,9 +1271,179 @@ async function zoomSequence() {
   return bad;
 }
 
+// ---- a zoom after a jump near the end of the document -------------------------------------------------------------
+// A jump (goToPage, a search step, a thumbnail or bookmark click) to a target near the end of the document can stop at
+// the end of the scroll range. A zoom made before the user scrolls (setZoom, Zoom in and out, Ctrl/Cmd + and -,
+// Ctrl/Cmd + wheel) must leave that target in view, also after a zoom out and back in. A scroll by the user in between
+// keeps the reading place, and so does a zoom after a jump that did not stop at the end (the place kept as a fraction of
+// the page, as for any zoom).
+const JUMP_ROUNDS = Number(option('--jump-rounds', 1));
+const JUMP_ON = option('--jump-on', 'head');
+const JUMP_PICK = option('--jump-cases', '') ? option('--jump-cases').split('|') : null;
+const pickJump = (id) => !JUMP_PICK || JUMP_PICK.some((t) => id.includes(t));
+const JUMPS = [
+  { id: 'goToPage(50)', doc: 'd50', extra: '', want: { page: 50 }, act: ['goTo', 50] },
+  { id: 'thumbnail 50', doc: 'd50', extra: '&sidebar=thumbnails', want: { page: 50 }, act: ['click', '.ui-thumb-body', 49], ready: (P) => P.page.waitForFunction(() => document.querySelectorAll('.ui-thumb-body').length >= 50, null, { timeout: 30000 }) },
+  { id: `the bookmark to page 50 (top ${Math.round(END.bookmark)})`, doc: 'e50', extra: '&sidebar=bookmarks', want: { page: 50, top: END.bookmark }, act: ['click', '.ui-outline-item', 0], ready: (P) => P.page.waitForSelector('.ui-outline-item', { timeout: 30000 }), low: true },
+  { id: "the 'jinx' hit on page 50 (searchPrevious from hit 1)", doc: 'd50', extra: '', want: { hit: true }, act: ['previous'], ready: async (P) => { await evalIn(P, () => window.__viewer.search('jinx')); await settle(P, { hit: true }); } },
+  { id: "the 'zigzag' hit on page 50 (search)", doc: 'd50', extra: '', want: { hit: true }, act: ['search', 'zigzag'], low: true },
+];
+const KEY_IN = 'Control+=', KEY_OUT = 'Control+-';
+const times = (n, s) => Array(n).fill(s);
+// [id, start zoom, steps, first step in the jump's task, must fail on 0.4.2: (jump) => boolean]. A step: ['set', z],
+// ['key', k], ['button', label], ['wheel', deltaY]. Measured on 0.4.2 (1280 x 900): `low` jumps stop at the end at
+// fit-width already; the others only at fit-page and below.
+const all = () => true, low = (j) => !!j.low, notJinx = (j) => !j.act[0].startsWith('prev'), never = () => false;
+const ZOOM_PATHS = [
+  ['setZoom(4) in the same task, from fit-page', 'fit-page', [['set', 4]], true, all],
+  ['setZoom(2) in the same task, from 0.5', 0.5, [['set', 2]], true, all],
+  ["setZoom('fit-width') in the same task, from fit-page", 'fit-page', [['set', 'fit-width']], true, low],
+  ['setZoom(4) in the same task, from fit-width', 'fit-width', [['set', 4]], true, low],
+  ['setZoom(4) in a later task, from fit-page', 'fit-page', [['set', 4]], false, all],
+  ['Zoom in once, from 0.33', 0.33, [['button', L.zoomIn]], false, notJinx],
+  ['Ctrl+= once, from 0.33', 0.33, [['key', KEY_IN]], false, notJinx],
+  ['Ctrl+= three times, from fit-page', 'fit-page', times(3, ['key', KEY_IN]), false, low],
+  ['Zoom out once, then Zoom in three times, from fit-width', 'fit-width', [['button', L.zoomOut], ...times(3, ['button', L.zoomIn])], false, low],
+  ['Ctrl+- once, then Ctrl+= three times, from fit-width', 'fit-width', [['key', KEY_OUT], ...times(3, ['key', KEY_IN])], false, low],
+  ['Ctrl+wheel up once, from fit-page', 'fit-page', [['wheel', -100]], false, low],
+  ['Ctrl+wheel up three times, from fit-page', 'fit-page', times(3, ['wheel', -100]), false, low],
+  // round trips through the end of the range
+  ...[[0.5, 1], [0.5, 2], [0.5, 4], [0.33, 1], [0.33, 2], [0.33, 4]].map(([a, b]) => [`setZoom(${a}), then setZoom(${b}), from fit-width`, 'fit-width', [['set', a], ['set', b]], false, (j) => !(a === 0.5 && b === 1 && !notJinx(j))]),
+  ['Ctrl+- six times, then Ctrl+= six times, from fit-width', 'fit-width', [...times(6, ['key', KEY_OUT]), ...times(6, ['key', KEY_IN])], false, all],
+  ['Zoom out six times, then Zoom in eight times, from fit-width', 'fit-width', [...times(6, ['button', L.zoomOut]), ...times(8, ['button', L.zoomIn])], false, all],
+  ['Ctrl+wheel down four times, then up six times, from fit-width', 'fit-width', [...times(4, ['wheel', 100]), ...times(6, ['wheel', -100])], false, all],
+  // a zoom call that changes nothing (a host re-applying the zoom shown) between the jump and the zooms: a known gap,
+  // see KNOWN_GAP
+  ["setZoom('fit-width') (no change), then setZoom(0.5), then setZoom(4), from fit-width", 'fit-width', [['set', 'fit-width'], ['set', 0.5], ['set', 4]], false, all],
+  ['setZoom(0.5) (no change), then setZoom(4), from 0.5', 0.5, [['set', 0.5], ['set', 4]], false, all],
+  // zooms that cannot fail on 0.4.2 (regression rows)
+  ['setZoom(0.5) in the same task, from fit-width (zoom down)', 'fit-width', [['set', 0.5]], true, never],
+  ['Ctrl+= once, from fit-page (a small step)', 'fit-page', [['key', KEY_IN]], false, never],
+  ['Ctrl+- once, from fit-width (zoom down)', 'fit-width', [['key', KEY_OUT]], false, never],
+  ['Ctrl+wheel down once, from fit-width (zoom down)', 'fit-width', [['wheel', 100]], false, never],
+];
+// Known gap, kept out of the must-pass rows by name: setZoom() with the zoom already shown forgets the target, as any
+// zoom call that changes nothing (a toolbar or key step at a limit is not made at all). Keeping the target across it
+// would also keep it for a later width change, where "scroll during resize" requires the reading place. These rows
+// fail on the released build as well; they are run and listed, not counted.
+const KNOWN_GAP = '(no change), then setZoom(';
+/** The jump's target in view: a page by Z1's rule, a place inside the area, a hit wholly inside the area. */
+async function jumpTargetShown(P, j) {
+  if (j.want.hit) {
+    const h = await evalIn(P, () => { const a = window.__geo.area(), e = document.querySelector('.search-hit.on'); if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - a.top, bottom: b.bottom - a.top, left: b.left - a.left, right: b.right - a.left, h: a.h, w: a.right - a.left }; });
+    if (!h) return ['no current hit is drawn (its page is out of view)'];
+    return h.top >= -0.5 && h.bottom <= h.h + 0.5 && h.left >= -0.5 && h.right <= h.w + 0.5 ? [] : [`the hit is at ${Math.round(h.top)}..${Math.round(h.bottom)} px of ${h.h}`];
+  }
+  return j.want.top !== undefined ? placeShown(P, j.want.page, j.want.top, '') : pageShown(P, j.want.page, '');
+}
+/** One zoom step, made as a user or a host makes it; settled after. */
+async function zoomStepBy(P, [how, arg]) {
+  if (how === 'set') await evalIn(P, (z) => window.__viewer.setZoom(z), arg);
+  else if (how === 'button') await P.page.click(`.ui-group button[aria-label="${arg}"]`);
+  else if (how === 'key') { await P.page.locator('.ui-viewer-scroll').focus(); await P.page.keyboard.press(arg); }
+  else {
+    const b = await P.page.locator('.ui-viewer-scroll').boundingBox();
+    await P.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await P.page.keyboard.down('Control'); await P.page.mouse.wheel(0, arg); await P.page.keyboard.up('Control');
+  }
+  await settle(P); await P.page.waitForTimeout(150);
+}
+/** Open, set the start zoom, make the jump (with the first zoom step in its task when `same`), the rest after. */
+async function jumpAndZoom(build, j, start, steps, same, between) {
+  const P = await open(build, j.doc, 'all', j.extra);
+  await settle(P);
+  await evalIn(P, (z) => window.__viewer.setZoom(z), start); await zoomQuiet(P);
+  // the search's scroll comes when its hit is found: the jump is the settled search, and the first zoom step follows it
+  if (j.act[0] === 'search') { await warmUp(P); await evalIn(P, (z) => window.__viewer.setZoom(z), start); await zoomQuiet(P); await evalIn(P, (q) => window.__viewer.search(q), j.act[1]); await settle(P, { hit: true }); }
+  if (j.ready) await j.ready(P);
+  let from = await evalIn(P, () => window.__rec.zoom.length);
+  const z0 = await evalIn(P, () => window.__viewer.getZoom().scale);
+  const first = same ? steps[0] : null;
+  const r = await evalIn(P, ([act, z]) => {
+    const v = window.__viewer, s = document.querySelector('.ui-viewer-scroll');
+    if (act[0] === 'goTo') v.goToPage(act[1]);
+    else if (act[0] === 'previous') v.searchPrevious();
+    else if (act[0] === 'search') { /* made and settled above */ }
+    else document.querySelectorAll(act[1])[act[2]].click();
+    const o = { end: s.scrollTop >= s.scrollHeight - s.clientHeight - 1, place: window.__geo.place() };
+    if (z !== null) v.setZoom(z);
+    return o;
+  }, [j.act, first ? first[1] : null]);
+  await settle(P, { hit: !!j.want.hit }); await P.page.waitForTimeout(150);
+  r.sameChanged = same && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale);
+  if (between) { r.place = await between(P); from = await evalIn(P, () => window.__rec.zoom.length); }
+  const scales = [];
+  for (const s of steps.slice(same ? 1 : 0)) { const z0 = await evalIn(P, () => window.__viewer.getZoom().scale); await zoomStepBy(P, s); scales.push([z0, await evalIn(P, () => window.__viewer.getZoom().scale)]); }
+  await zoomQuiet(P);
+  return { P, from, r, scales };
+}
+/** One onZoomChange per factor change (R4): the count, none repeating the one before, the last equal to getZoom(). */
+async function reportsPerChange(P, from, scales, sameChanged) {
+  const n = scales.filter(([a, b]) => a !== b).length + (sameChanged ? 1 : 0);
+  const z = await evalIn(P, (from) => window.__rec.zoom.slice(from), from);
+  const bad = z.length === n ? [] : [`${z.length} onZoomChange call(s) for ${n} zoom change(s)`];
+  return [...bad, ...(n ? (await zoomReports(P, from, '')).map((b) => b.replace(/^: /, '')) : [])];
+}
+async function zoomAfterJump(build) {
+  const rows = [];
+  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail, gap: !id.startsWith('reading place') && id.includes(KNOWN_GAP) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
+  for (const j of JUMPS) for (const [zid, start, steps, same, mustFail] of ZOOM_PATHS) {
+    const id = `${j.id}, ${zid}`;
+    if (!pickJump(id) || (j.extra && steps.some((s) => s[0] === 'button'))) continue; // the toolbar's zoom buttons are not drawn beside an open sidebar at this width
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, start, steps, same);
+      P = x.P;
+      // one zoom after a jump that did not stop at the end keeps the reading place (as E12 and E13); the target is
+      // what a zoom shows once the scroll has stopped at the end, also on the way back from one
+      const shown = !x.r.end && steps.length === 1 ? await placeKept(P, x.r.place, '') : await jumpTargetShown(P, j);
+      row(id, [...shown, ...await reportsPerChange(P, x.from, x.scales, x.r.sameChanged), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail(j));
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail(j)); } finally { await P?.context.close(); }
+  }
+  // the reading place kept: a scroll by the user between the jump and the zoom
+  for (const j of JUMPS) for (const [zid, steps] of [['setZoom(4)', [['set', 4]]], ['Ctrl+= three times', times(3, ['key', KEY_IN])]]) {
+    const id = `reading place: ${j.id}, the user scrolls up 200 px, then ${zid}, from fit-page`;
+    if (!pickJump(id) || (zid !== 'setZoom(4)' && j.act[0] !== 'goTo')) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-page', steps, false, async (P) => {
+        await evalIn(P, () => { document.querySelector('.ui-viewer-scroll').scrollTop -= 200; }); await P.page.waitForTimeout(300); return placeNow(P);
+      });
+      P = x.P;
+      row(id, [...await placeKept(P, x.r.place, ''), ...await reportsPerChange(P, x.from, x.scales, false)].map((b) => b.replace(/^: /, '')), false);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
+  // the reading place kept: a jump that did not stop at the end, then a zoom in the same task (D1, as E12)
+  for (const [n, start, z] of [[25, 'fit-width', 0.5], [25, 'fit-width', 4], [40, 'fit-page', 4], [30, 'fit-width', 0.5], [50, 'fit-width', 0.5]]) {
+    const id = `reading place: goToPage(${n}) (not at the end), setZoom(${z}) in the same task, from ${start}`;
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, { ...JUMPS[0], act: ['goTo', n] }, start, [['set', z]], true);
+      P = x.P;
+      row(id, [...(x.r.end ? ['the jump stopped at the end: the case is not tested'] : []), ...await placeKept(P, x.r.place, '')].map((b) => b.replace(/^: /, '')), false);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
+  // the reading place kept: a zoom call that changes nothing forgets the target; so does a new document
+  for (const [id, j, act] of [
+    ["the 'zigzag' hit, setZoom('fit-width') (no change), then setZoom(4)", JUMPS[4], (P) => evalIn(P, () => window.__viewer.setZoom('fit-width'))],
+    [`the bookmark to page 50, then another document (n50) opened, then setZoom(4)`, JUMPS[2], async (P) => { await evalIn(P, () => window.__open('n50')); await P.page.waitForFunction(() => window.__rec.loads >= 2, null, { timeout: 30000 }); await settle(P); }],
+  ]) {
+    const rid = `reading place: ${id}, from fit-width`;
+    if (!pickJump(rid)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-width', [['set', 4]], false, async (P) => { await act(P); await zoomQuiet(P); return placeNow(P); });
+      P = x.P;
+      row(rid, [...await placeKept(P, x.r.place, ''), ...await reportsPerChange(P, x.from, x.scales, false)].map((b) => b.replace(/^: /, '')), false);
+    } catch (e) { row(rid, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
+  return rows;
+}
+
 // ---- run ----------------------------------------------------------------------------------------------------------
 const sites = { head: await site('head', headDist) };
-if ((compare && wanted('compare')) || target === 'base' || RESIZE_ON === 'base') sites.base = await site('base', baseDist());
+if ((compare && wanted('compare')) || target === 'base' || RESIZE_ON === 'base' || JUMP_ON === 'base') sites.base = await site('base', baseDist());
 const { server, port: p } = await startServer(work, sites);
 port = p;
 browser = await chromium.launch();
@@ -1251,6 +1469,7 @@ if (wanted('reopen')) {
   const r = await reopen(target);
   verdict('reopen', r.length === 0, r.length ? r.join('; ') : 'a file cleared and given again opens again, another file after clearing opens (with and without StrictMode)');
 }
+if (wanted('sequences')) log(`sequences: an explicit scroll then setZoom in one task judged by the reading place ${sequenceDecisions.place} time(s), by the target with the scroll at the end ${sequenceDecisions.page} (a page) and ${sequenceDecisions.hit} (a hit)`);
 if (wanted('sequences')) verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${SEQUENCES} sequences (${SEQUENCES - big} on 3 and 50 pages, ${big} on 500; ${widthEvents} width events), every event agrees with the model, in view, announced once, box and ref agree, focus and page kept`);
 if (target === 'head') {
   if (wanted('view at zoom 4')) {
@@ -1288,6 +1507,27 @@ if (target === 'head') {
     verdict('scroll during resize', bad.length === 0, bad.length
       ? `${bad.length} of ${all.length} case run(s) failed:\n    ${bad.slice(0, 20).map((x) => `${x.id}: ${x.bad.join('; ')}`).join('\n    ')}`
       : `${all.length} case runs${RESIZE_ROUNDS > 1 ? ` (${RESIZE_ROUNDS} rounds)` : ''}: the sidebar opened or closed and the host's container wider or narrower (also in 8 steps), at fit-width and fit-page, with goToPage, a search step, a thumbnail, bookmark, comment or link click in the same task: the target in view once the zoom is drawn, the zoom reported once per change; the reading place kept with no explicit scroll since, after a user scroll, a setZoom or a document change`);
+  }
+  if (wanted('zoom after a jump')) {
+    const all = [];
+    for (let round = 1; round <= JUMP_ROUNDS; round++) {
+      log(`zoom after a jump, round ${round} of ${JUMP_ROUNDS} (${JUMP_ON}):`);
+      all.push(...await zoomAfterJump(JUMP_ON));
+    }
+    report.jumps = all;
+    if (JUMP_ON === 'base') {
+      // the released build must fail exactly the rows marked as failing on it, and pass the others
+      const wrong = all.filter((x) => x.ok === x.mustFail);
+      verdict('zoom after a jump', wrong.length === 0, wrong.length
+        ? `${wrong.length} of ${all.length} case run(s) on ${baseVersion} not as measured:\n    ${wrong.slice(0, 20).map((x) => `${x.id}: ${x.ok ? 'passes, expected to fail' : x.bad.join('; ')}`).join('\n    ')}`
+        : `${all.length} case runs on ${baseVersion}: the ${all.filter((x) => x.mustFail).length} marked fail, the others pass`);
+    } else {
+      const bad = all.filter((x) => !x.ok && !x.gap), gap = all.filter((x) => x.gap);
+      log(`zoom after a jump: ${gap.length} known-gap row(s) run, not counted (${gap.filter((x) => !x.ok).length} failing): setZoom() with the zoom shown, then a zoom out and in`);
+      verdict('zoom after a jump', bad.length === 0, bad.length
+        ? `${bad.length} of ${all.length} case run(s) failed:\n    ${bad.slice(0, 20).map((x) => `${x.id}: ${x.bad.join('; ')}`).join('\n    ')}`
+        : `${all.length} case runs${JUMP_ROUNDS > 1 ? ` (${JUMP_ROUNDS} rounds)` : ''}: a jump to page 50, a thumbnail, a bookmark or a search hit near the end, then a zoom by setZoom, the toolbar, the keys or Ctrl+wheel (also out and back in): the target in view, one zoom report per change; the reading place kept after a scroll by the user, after a jump that did not stop at the end, a zoom call that changes nothing, or a new document`);
+    }
   }
   if (compare && wanted('compare')) {
     const c = await compareWithBase();

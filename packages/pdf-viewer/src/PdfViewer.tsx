@@ -66,6 +66,8 @@ function firstBelow(kids: Pages, y: number): number {
   while (lo < hi) { const mid = (lo + hi) >> 1; if (kids[mid].offsetTop + kids[mid].offsetHeight <= y) lo = mid + 1; else hi = mid; }
   return lo;
 }
+// The scroll is at the end of its range: a scroll asked for beyond it stopped there.
+const atEnd = (el: HTMLElement) => el.scrollTop >= el.scrollHeight - el.clientHeight - 1;
 /** The page being read: at the line 30 % down the scroll area, or at its bottom when it is scrolled to the end. */
 function pageAt(el: HTMLElement, kids: Pages): number {
   const top = el.scrollTop, h = el.clientHeight;
@@ -127,9 +129,11 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const mode = useRef<ViewerZoom>(initialZoom);
   // The place to show once a zoom change is drawn: a fraction of a page's height or a `top` on it, and a hit's extent.
   const anchor = useRef<Place | null>(null);
-  // The last explicit scroll target, with the scrollTop it left (or that the last restore of it left). When a fit mode
-  // follows a change of the viewer's size while nothing has scrolled since, the new zoom shows this target, not the
-  // reading place. Forgotten on a scroll by the user, a zoom call, a new document or a new target.
+  // The last explicit scroll target, with the scrollTop it left (or that the last zoom left). When a fit mode follows a
+  // change of the viewer's size while nothing has scrolled since, the new zoom shows this target, not the reading place;
+  // a zoom call shows it when the scroll is stopped at the end of its range, where the reading place would leave it out
+  // of view. Forgotten on a scroll by the user, a zoom call that changes no scale, a new document or a new target, and
+  // a hit's when a search replaces or clears the hit.
   const target = useRef<Place | null>(null);
   const texts = useRef<{ doc: Loaded | null; pages: Map<number, PageText> }>({ doc: null, pages: new Map() });
   const searchRun = useRef(0);
@@ -236,11 +240,17 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     anchor.current = { index, frac: (el.scrollTop - p.offsetTop) / Math.max(1, p.offsetHeight) };
   }, []);
 
+  // A zoom call: the target stays while nothing has scrolled since it, and is shown if the scroll stopped at the end.
+  const keepTarget = (t: Place | null, el: HTMLElement | null) => {
+    if (t && el && !anchor.current && Math.abs(el.scrollTop - t.at!) < 1) { target.current = t; if (atEnd(el)) anchor.current = t; }
+  };
+
   const applyZoom = useCallback((z: ViewerZoom) => {
+    const t = target.current, el = scroller.current;
     target.current = null;
     setMode(z);
     const next = zoomFor(z);
-    if (next !== zoom) { holdPosition(); setZoomState(next); }
+    if (next !== zoom) { keepTarget(t, el); holdPosition(); setZoomState(next); }
   }, [zoomFor, zoom, holdPosition]);
 
   // After the first layout of a document and after every zoom change: settle a fit mode's zoom for the current size
@@ -254,7 +264,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     anchor.current = null;
     el.scrollTop = a.top !== undefined ? p.offsetTop + a.top * zoom - 8 : p.offsetTop + a.frac * p.offsetHeight;
     if (a.xs) showX(el, p, a.xs[0], a.xs[1], zoom);
-    if (a === target.current) a.at = el.scrollTop; // shown again: still the target
+    if (target.current) target.current.at = el.scrollTop; // nothing scrolled since the target: it stays
     track();
   }, [zoom, doc]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -274,7 +284,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   const zoomStep = (dir: 1 | -1) => {
     const next = dir > 0 ? STEPS.find((s) => s > zoom + 0.001) ?? ZOOM_MAX : [...STEPS].reverse().find((s) => s < zoom - 0.001) ?? ZOOM_MIN;
-    applyZoom(next);
+    if (next !== zoom || typeof mode.current !== 'number') applyZoom(next); // at a limit: nothing to change
   };
 
   // Ctrl/Cmd + wheel zooms the viewer, not the page
@@ -287,8 +297,10 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       const delta = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
       const next = clampZoom(zoom * Math.exp(-Math.max(-40, Math.min(40, delta)) * 0.005));
       if (next === zoom) return; // at a limit, or a sideways wheel: no change, and no place kept for one
+      const t = target.current;
       target.current = null;
       setMode(next);
+      keepTarget(t, el);
       holdPosition();
       setZoomState(next);
     };
@@ -379,6 +391,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   const runSearch = useCallback(async (query: string): Promise<number> => {
     const id = ++searchRun.current;
+    if (target.current?.xs) target.current = null; // the current hit is replaced or cleared: its place is no target
     if (typeof query === 'string') setDraft(query);
     if (!doc || !query.trim()) { searchTo(IDLE); return 0; }
     if (query.length > SEARCH_QUERY_MAX) { searchTo({ ...IDLE, doc, query }); return 0; }
@@ -418,6 +431,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
 
   const clearSearch = useCallback(() => {
     searchRun.current++;
+    if (target.current?.xs) target.current = null;
     setDraft('');
     searchTo(IDLE);
   }, [searchTo]);
@@ -425,7 +439,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   // The box's text edited: a search that is not for this text ends.
   const editDraft = (text: string) => {
     setDraft(text);
-    if (search.current.s.doc) { searchRun.current++; searchTo(IDLE); }
+    if (search.current.s.doc) { searchRun.current++; searchTo(IDLE); if (target.current?.xs) target.current = null; }
   };
 
   // the hits of each page (rebuilt only for a new search), and the current one
