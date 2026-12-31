@@ -23,6 +23,8 @@
 //   --boundary-tries <n> fit-page boundary: run each row n times, each in a fresh browser context (default 1)
 //   --boundary-part <k>/<n>  fit-page boundary: run only every n-th row, from the k-th (for parallel jobs)
 //   --boundary-seed <n>  fit-page boundary: four more start offsets of the scroll bar's drag on y7, drawn from this seed
+//   --boundary-sweep     fit-page boundary: run only the gap sweep (every boundary of d3, m5, x6 and y7, both ways,
+//                        every reading line in the gap and short scrolls on), with --boundary-part for parallel jobs
 //   --browser <name>     chromium (default), webkit or firefox
 //   --work <dir>         working folder (default node_modules/.tmp/sidebar-check); the report is report.json in it
 //
@@ -83,7 +85,14 @@
 //               goToPage followed by the sidebar button or by a narrower container, and at a boundary the search
 //               followed 120 ms later by the sidebar button;
 //             - the viewer opened at a page (initialPage, with the mode as initialZoom; also on l5: A4, A4, A4
-//               landscape, A4, A4, and e3: A4 landscape twice, then A4 portrait).
+//               landscape, A4, A4, and e3: A4 landscape twice, then A4 portrait);
+//             - in 'fit-page', the gap rows: at a boundary, the page before it current at its fit, the scroll set so
+//               that the reading line is d px into the gap above the next page (down), or d px above the page's
+//               bottom coming from the page after it (up), the zoom of that change drawn, then s px more the same
+//               way: x6 at page 4 and every boundary of y7, d from 14 to the gap, s from 1 to 5. With
+//               --boundary-sweep instead: every boundary of d3, m5, x6 and y7, d from 1 to the gap, s 1 to 5, 10, 20
+//               and 40. After the zoom the reading line must be inside the new current page, and the scroll on must
+//               not make the page before the change current again (no onPageChange call back to it).
 //             In 'fit-page': one onZoomChange call per change of the current page to a page of another fit (one more
 //             for a sidebar change, two for the width there and back), exactly that on the slow wheel rows, none once
 //             the input has stopped for 1 s, getZoom() equal to the last call and to the fit of the current page, the
@@ -122,6 +131,7 @@ const rowWanted = (where) => !BOUNDARY_ROWS || BOUNDARY_ROWS.some((t) => where.i
 const BOUNDARY_TRIES = Number(option('--boundary-tries', 1));
 const BOUNDARY_SEED = Number(option('--boundary-seed', 0));
 const [B_PART, B_PARTS] = option('--boundary-part', '1/1').split('/').map(Number);
+const BOUNDARY_SWEEP = argv.includes('--boundary-sweep');
 const work = path.resolve(option('--work', path.join(root, 'node_modules/.tmp/sidebar-check')));
 mkdirSync(work, { recursive: true });
 const logFile = path.join(work, 'log.txt');
@@ -946,10 +956,68 @@ const stopFrames = () => {
   return { frames: f.frames, mark: f.mark, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
 };
 
+// In the page, the gap rows at the boundary after page k (see "fit-page boundary" above): for each d in d0 to d1 (null:
+// the gap, measured at the zoom before the change) and each s, from the page before the change current at its fit
+// (the reading line in its middle), the scroll set so that the reading line is d px above page k + 1's top (dir 1) or
+// above page k's bottom (dir -1), the zoom of the change drawn, then s px more the same way.
+const gapCases = async ([k, dir, d0, d1, ss, fits]) => {
+  const sc = document.querySelector('.ui-viewer-scroll'), kids = () => document.querySelectorAll('.page'), rec = window.__rec;
+  const frame = () => new Promise((r) => requestAnimationFrame(r)), cur = () => window.__viewer.getCurrentPage();
+  // until the zoom is the current page's fit and neither it nor the scroll has changed for 5 frames (at most 3 s)
+  const still = async () => {
+    let last = '', same = 0;
+    for (let i = 0; i < 180 && (same < 5 || Math.abs(window.__viewer.getZoom().scale / fits[cur() - 1] - 1) > 0.001); i++) {
+      await frame();
+      const now = `${kids()[0].offsetWidth} ${sc.scrollTop}`;
+      same = now === last ? same + 1 : 0;
+      last = now;
+    }
+  };
+  const from = dir > 0 ? k : k + 1, to = dir > 0 ? k + 1 : k, out = [];
+  const middle = async () => { const p = kids()[from - 1]; sc.scrollTop = p.offsetTop + p.offsetHeight / 2 - sc.clientHeight * 0.3; await still(); };
+  await middle();
+  const a = kids()[k - 1], gap = kids()[k].offsetTop - a.offsetTop - a.offsetHeight;
+  for (let d = d0; d <= (d1 ?? gap); d++) {
+    for (const s of ss) {
+      const c = { d, s, gap };
+      if (out.length) await middle();
+      if (cur() !== from) { c.setup = `page ${cur()} current with the reading line in the middle of page ${from}`; out.push(c); continue; }
+      const a = kids()[k - 1], b = kids()[k], p0 = rec.pages.length;
+      sc.scrollTop = (dir > 0 ? b.offsetTop : a.offsetTop + a.offsetHeight) - d - sc.clientHeight * 0.3;
+      c.end = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2; // the viewer's rule at the end of the range
+      c.was = Math.round(((dir > 0 ? b.offsetTop : a.offsetTop + a.offsetHeight) - sc.scrollTop - sc.clientHeight * 0.3) * 10) / 10; // d, unless the range ends first
+      c.top = sc.scrollTop < 1;
+      await still();
+      const t = kids()[to - 1], y = sc.scrollTop + sc.clientHeight * 0.3;
+      Object.assign(c, { cur: cur(), at: Math.round((y - t.offsetTop) * 10) / 10, h: t.offsetHeight });
+      sc.scrollTop += dir * s;
+      await still();
+      Object.assign(c, { pages: rec.pages.slice(p0), last: cur() });
+      out.push(c);
+    }
+  }
+  return out;
+};
+// the problems of one gap row's cases: the reading line outside the new current page after its zoom (above its top or
+// at or below its bottom), the page before the change current again, or the change not made
+function judgeGap(cs, k, dir) {
+  const from = dir > 0 ? k : k + 1, to = dir > 0 ? k + 1 : k, bad = [];
+  for (const c of cs) {
+    const at = `d ${c.d}, s ${c.s}${c.setup ? '' : c.end ? ` (the scroll at the end of its range, d ${c.was})` : c.top ? ` (the scroll at its top, d ${c.was})` : ''}`;
+    if (c.setup) { bad.push(`${at}: ${c.setup}`); continue; }
+    if (c.cur !== to) { bad.push(`${at}: page ${c.cur} current after the change, ${to} wanted`); continue; }
+    if (c.at < 0 || c.at >= c.h) bad.push(`${at}: after the zoom the reading line ${c.at} px below the top of page ${to} (${c.h} px high), outside it`);
+    const i = c.pages.indexOf(to);
+    if (c.pages.slice(i).includes(from) || c.last === from) bad.push(`${at}: the current page went back: ${c.pages.join(',')}`);
+  }
+  return bad;
+}
+
 /** The rules for one case. `sizes`: the pages' sizes; `dir`: 1 or -1 for input that goes one way, 0 for a jump;
  *  `extra`: the calls a sidebar or width change may add; `place`: the input moves the scroll only between frames (the
  *  wheel in steps, the scroll bar), so the reading place across a zoom can be compared frame to frame. */
 const placed = { compared: 0, end: 0, top: 0, gap: 0, moved: 0 }; // the zooms drawn in the place rows, by how judged
+const gapStats = { cases: 0, bad: 0 }; // the gap rows' cases and their problems
 function judgeBoundary(r, mode, sizes, dir, extra, place, slow) {
   const bad = [];
   const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
@@ -1195,7 +1263,7 @@ async function fitPageBoundary() {
   for (const mode of onBase ? ['fit-page'] : ['fit-page', 'fit-width', 1]) {
     // opened at a page (initialPage, with the mode as initialZoom): that page's top at the top of the scroll area, or
     // the scroll at the end of its range where the page cannot reach the top; that page current; in 'fit-page' its fit
-    for (const [doc, k] of onBase ? [] : OPENS) {
+    for (const [doc, k] of onBase || BOUNDARY_SWEEP ? [] : OPENS) {
       const where = `${doc} at ${mode}, opened at page ${k}`;
       if (!rowWanted(where) || !turn()) continue;
       for (let t = 0; t < BOUNDARY_TRIES; t++) {
@@ -1218,7 +1286,7 @@ async function fitPageBoundary() {
     for (const doc of BOUNDARY_DOCS) {
       const run = async (name, { dir = 0, extra = 0, params = '', fromEnd = false, start = 0, place = false, slow = false }, act) => {
         const where = `${doc} at ${mode}, ${name}`;
-        if (onBase ? !MUST_FAIL.includes(where) : !rowWanted(where)) return;
+        if (BOUNDARY_SWEEP || (onBase ? !MUST_FAIL.includes(where) : !rowWanted(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
           const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=${params || 'false'}`);
@@ -1258,6 +1326,41 @@ async function fitPageBoundary() {
       const fitOf = ([w, h]) => Math.min(952 / w, 660 / h).toFixed(4);
       const bounds = [];
       for (let k = 1; k < n; k++) if (fitOf(pt[k - 1]) !== fitOf(pt[k])) bounds.push(k);
+      // the gap rows (in 'fit-page' only): the fixed ones, or with --boundary-sweep the sweep
+      const gapRow = async (k, dir, sweep) => {
+        const where = `${doc} at fit-page, the gap ${sweep ? 'sweep' : 'rows'} ${dir > 0 ? `down to page ${k + 1}` : `up to page ${k}`}`;
+        if (onBase ? !MUST_FAIL.includes(where) : !rowWanted(where)) return;
+        if (!turn()) return;
+        for (let t = 0; t < BOUNDARY_TRIES; t++) {
+          const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=false`);
+          try {
+            await settle(P, 500);
+            await P.page.evaluate(() => window.__viewer.setZoom('fit-page'));
+            await settle(P, 800);
+            const w = await P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); return [s.clientWidth, s.clientHeight]; });
+            const fits = pt.map(([pw, ph]) => Math.min(4, Math.max(0.25, Math.min((w[0] - 48) / pw, (w[1] - 40) / ph))));
+            const cs = await P.page.evaluate(gapCases, [k, dir, sweep ? 1 : 14, null, sweep ? [1, 2, 3, 4, 5, 10, 20, 40] : [1, 2, 3, 4, 5], fits]);
+            const found = judgeGap(cs, k, dir);
+            writeFileSync(path.join(work, `gap-${doc}-${dir > 0 ? 'down' : 'up'}-${dir > 0 ? k + 1 : k}${t ? `-${t + 1}` : ''}.json`), JSON.stringify(cs));
+            const ends = cs.filter((c) => c.end).length;
+            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${cs.length} cases (gap ${cs[0]?.gap} px${ends ? `, ${ends} with the scroll at the end of its range` : ''}), ${new Set(found.map((b) => b.split(':')[0])).size} with a problem${found.length ? `: ${found.slice(0, 6).join('; ')}` : ''}\n`, { flag: 'a' });
+            if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
+            else bad.push(...found.map((b) => `${where}${t ? ` (try ${t + 1})` : ''}: ${b}`));
+            bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
+            gapStats.cases += cs.length;
+            gapStats.bad += new Set(found.map((b) => b.split(':')[0])).size; // the cases with a problem
+            cases++;
+          } finally { await P.context.close(); }
+        }
+      };
+      if (mode === 'fit-page') {
+        for (const k of bounds) {
+          for (const dir of [1, -1]) {
+            if (BOUNDARY_SWEEP) await gapRow(k, dir, true);
+            else if (doc === 'y7' || (doc === 'x6' && k === 3)) await gapRow(k, dir, false);
+          }
+        }
+      }
       await run('a slow wheel scroll to the end', { dir: 1, place: true, slow: true }, (P) => wheelTo(P, 40, atEnd));
       await run('a slow wheel scroll back up from the end', { dir: -1, fromEnd: true, place: true, slow: true }, (P) => wheelTo(P, -40, atTop));
       for (const k of bounds) {
@@ -1399,7 +1502,7 @@ if (ONLY?.includes('fit-page boundary')) {
     const ok = r.passedOnBase.length === 0 && r.failedOnBase.length > 0 && (B_PARTS > 1 || r.failedOnBase.length === named) && r.bad.length === 0;
     verdict('fit-page boundary', ok, ok ? `the ${r.failedOnBase.length} of ${named} cases named as flipping on the released build fail there` : `on the released build ${r.failedOnBase.length} of ${named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else {
-    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}`);
+    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the gap rows: ${gapStats.cases} cases`);
   }
 }
 writeFileSync(path.join(work, 'report.json'), JSON.stringify({ ...report, failures }, null, 1));

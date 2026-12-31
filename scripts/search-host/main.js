@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The host page of scripts/search-check.mjs and scripts/sidebar-check.mjs. It mounts the viewer (the build under test,
-// aliased by the script) and records in window.__rec: every onSearchChange, onZoomChange and onSidebarChange call
+// aliased by the script) and records in window.__rec: every onSearchChange, onZoomChange, onPageChange and onSidebarChange call
 // (with getSidebar() read inside it), and every write into a live region (the region's text after each mutation). A
 // host button outside the viewer runs window.__action when clicked, so that a ref call can be made from a button that
 // has focus.
@@ -27,7 +27,7 @@ import './host.css';
 
 const q = new URLSearchParams(location.search);
 const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false, withside: ['sidebar', 'pages', 'zoom'], noside: ['pages', 'zoom', 'search'] };
-const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0, side: [], sideGets: [] });
+const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0, side: [], sideGets: [], pages: [] });
 const ABSENT = (window.__ABSENT = '__absent__');
 const sidebarParam = q.get('sidebar');
 const sidebar = sidebarParam === null ? false : sidebarParam === 'true' ? true : sidebarParam === 'false' ? false : sidebarParam;
@@ -84,6 +84,7 @@ const render = (name) => {
     onError: () => { rec.errors++; },
     onSearchChange: (s) => { rec.search.push(s); rec.searchT.push(performance.now()); },
     onZoomChange: (zoom, scale) => rec.zoom.push([zoom, scale]),
+    onPageChange: (n) => rec.pages.push(n),
   };
   if (sidebar !== ABSENT && sidebarParam !== 'absent') props.sidebar = sidebar;
   if (q.get('callback') !== '0') props.onSidebarChange = onSidebarChange;
