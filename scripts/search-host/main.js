@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The host page of scripts/search-check.mjs and scripts/sidebar-check.mjs. It mounts the viewer (the build under test,
-// aliased by the script) and records in window.__rec: every onSearchChange, onZoomChange and onSidebarChange call
+// aliased by the script) and records in window.__rec: every onSearchChange, onZoomChange, onPageChange and onSidebarChange call
 // (with getSidebar() read inside it), and every write into a live region (the region's text after each mutation). A
 // host button outside the viewer runs window.__action when clicked, so that a ref call can be made from a button that
 // has focus.
@@ -18,6 +18,7 @@
 //                  callback  0 to give no onSidebarChange; explicit  1 to give sidebarState and onSidebarChange as
 //                         undefined;  below  1 to place the viewer's lower half below the window's bottom edge
 //                  width  the width of the viewer's container in px (1000 without it); window.__width(px) changes it
+//                  zoom, page  initialZoom ('fit-page', 'fit-width' or a number) and initialPage; left out when not given
 import { createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { PdfViewer } from '@inkvero/pdf-viewer';
@@ -26,7 +27,7 @@ import './host.css';
 
 const q = new URLSearchParams(location.search);
 const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false, withside: ['sidebar', 'pages', 'zoom'], noside: ['pages', 'zoom', 'search'] };
-const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0, side: [], sideGets: [] });
+const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0, side: [], sideGets: [], pages: [] });
 const ABSENT = (window.__ABSENT = '__absent__');
 const sidebarParam = q.get('sidebar');
 const sidebar = sidebarParam === null ? false : sidebarParam === 'true' ? true : sidebarParam === 'false' ? false : sidebarParam;
@@ -83,9 +84,12 @@ const render = (name) => {
     onError: () => { rec.errors++; },
     onSearchChange: (s) => { rec.search.push(s); rec.searchT.push(performance.now()); },
     onZoomChange: (zoom, scale) => rec.zoom.push([zoom, scale]),
+    onPageChange: (n) => rec.pages.push(n),
   };
   if (sidebar !== ABSENT && sidebarParam !== 'absent') props.sidebar = sidebar;
   if (q.get('callback') !== '0') props.onSidebarChange = onSidebarChange;
+  if (q.has('zoom')) props.initialZoom = Number(q.get('zoom')) || q.get('zoom');
+  if (q.has('page')) props.initialPage = Number(q.get('page'));
   if (side.st !== ABSENT) props.sidebarState = side.st;
   if (q.get('explicit') === '1') Object.assign(props, { sidebarState: undefined, onSidebarChange: undefined });
   root.render(wrap(h(PdfViewer, props)));

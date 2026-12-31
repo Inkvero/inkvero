@@ -1,0 +1,134 @@
+name: Fit-page boundary
+
+# The longer runs of the fit-page boundary check (scripts/sidebar-check.mjs; one try of it runs in ci.yml): every
+# 'fit-page' row ten times in Chromium, and once in WebKit and in Firefox; and the gap sweep (every boundary, every
+# place of the reading line in the gap, short scrolls on after the zoom) in Chromium and WebKit. Only when the viewer,
+# the scripts or this file change, or when started by hand.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'packages/pdf-viewer/src/**'
+      - 'scripts/**'
+      - '.github/workflows/fit-page.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fit-page-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The rows are fixed; on y7 the scroll bar's drag also starts from four offsets drawn from the run number and the
+  # try (printed in the log).
+  tries:
+    name: Viewer fit-page boundary, part ${{ matrix.part }} of 6, try ${{ matrix.try }} (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+        try: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/6 --boundary-seed $(( ${{ github.run_number }} * 100 + ${{ matrix.try }} )) --work node_modules/.tmp/fit-page
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-${{ matrix.part }}-${{ matrix.try }}
+          path: |
+            node_modules/.tmp/fit-page/log.txt
+            node_modules/.tmp/fit-page/report.json
+          retention-days: 30
+
+  browsers:
+    name: Viewer fit-page boundary, part ${{ matrix.part }} of 7 (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+        part: [1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps ${{ matrix.browser }}
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/7 --boundary-seed $(( ${{ github.run_number }} * 100 ))${{ matrix.browser == 'webkit' && ' --wheel-place-step' || '' }} --work node_modules/.tmp/fit-page
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-${{ matrix.browser }}-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page/log.txt
+            node_modules/.tmp/fit-page/report.json
+          retention-days: 30
+
+  # Every boundary of the four documents, both ways: the reading line at each whole pixel of the gap before the change
+  # of page, the zoom drawn, then 1 to 5, 10, 20 and 40 px more the same way. Fixed cases, no seed.
+  gap-sweep:
+    name: Viewer fit-page gap sweep, part ${{ matrix.part }} of 3 (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps ${{ matrix.browser == 'chromium' && 'chromium-headless-shell' || matrix.browser }}
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-sweep --boundary-part ${{ matrix.part }}/3 --work node_modules/.tmp/fit-page
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-gap-sweep-${{ matrix.browser }}-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page/log.txt
+            node_modules/.tmp/fit-page/report.json
+            node_modules/.tmp/fit-page/gap-*.json
+          retention-days: 30
