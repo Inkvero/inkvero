@@ -269,7 +269,9 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const a = anchor.current, el = scroller.current, p = pagesEl.current?.children[a?.index ?? -1] as HTMLElement | undefined;
     if (!a || !el || !p) return;
     anchor.current = null;
-    el.scrollTop = a.top !== undefined ? p.offsetTop + a.top * zoom - 8 : a.end ? el.scrollHeight : p.offsetTop + a.frac * p.offsetHeight - (a.r || 0);
+    // a zoom that the current page caused keeps the reading line inside that page, 1 px or more from its edges (at its
+    // top when the line was in the gap above it), so that a scroll on the same way does not choose the page before
+    el.scrollTop = a.top !== undefined ? p.offsetTop + a.top * zoom - 8 : a.end ? el.scrollHeight : p.offsetTop + (a.r ? Math.min(Math.max(a.frac * p.offsetHeight, 1), p.offsetHeight - 1) - a.r : a.frac * p.offsetHeight);
     if (a.r! >= 0) kept.current = el.scrollTop;
     if (a.xs) showX(el, p, a.xs[0], a.xs[1], zoom);
     if (target.current) target.current.at = el.scrollTop; // nothing scrolled since the target: it stays
