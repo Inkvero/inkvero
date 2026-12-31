@@ -118,7 +118,9 @@ jobs:
 
   # Drives the built viewer's search through its handle and its box in Chromium under the strict policy, against a
   # reference model; compares a host that only calls search(query) with the released build; checks the zoom reports
-  # (scripts/search-check.mjs).
+  # (scripts/search-check.mjs). Then the same for the sidebar: the handle, the controlled prop, the built-in button
+  # and tabs, focus and the host page's scroll, and a host that uses none of it against the released build
+  # (scripts/sidebar-check.mjs).
   search:
     name: Viewer search (Chromium)
     runs-on: ubuntu-latest
@@ -140,6 +142,9 @@ jobs:
 
       - name: Check
         run: npm run check:search
+
+      - name: Check the sidebar
+        run: npm run check:sidebar
 
   # Pins the Node line contributors use (.nvmrc) and checks the packed tarballs.
   pack:

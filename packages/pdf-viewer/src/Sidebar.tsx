@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
 import { Icon, type IconName } from '@inkvero/core/Icon';
 import type { SidebarView } from './api';
 import type { ResolvedLabels } from './labels';
@@ -13,7 +13,15 @@ export interface SidebarProps {
   onView: (v: SidebarView) => void;
   /** Go to a page (0-based), optionally to a position on it (scale-1 display space) and flash a box there. */
   onGo: (page: number, top?: number | null, flash?: Comment['box']) => void;
+  /** The sidebar or its pane is being removed while it holds the focus (the same function on every render). */
+  onFocusLost: () => void;
   labels: ResolvedLabels;
+}
+
+// Says when the part is removed while the focus is inside it (the cleanup runs before it leaves the page; the ref
+// is read then, as the part's element can change while it is shown). `lost` must not change.
+function useFocusLost(el: RefObject<HTMLElement | null>, lost: () => void) {
+  useLayoutEffect(() => () => { if (el.current?.contains(document.activeElement)) lost(); }, [el, lost]);
 }
 
 const VIEWS: [SidebarView, 'pages' | 'bookmarks' | 'comments', IconName][] = [
@@ -22,9 +30,11 @@ const VIEWS: [SidebarView, 'pages' | 'bookmarks' | 'comments', IconName][] = [
   ['comments', 'comments', 'note'],
 ];
 
-export function Sidebar({ pdf, sizes, current, view, onView, onGo, labels }: SidebarProps): JSX.Element {
+export function Sidebar({ pdf, sizes, current, view, onView, onGo, onFocusLost, labels }: SidebarProps): JSX.Element {
+  const aside = useRef<HTMLElement>(null);
+  useFocusLost(aside, onFocusLost);
   return (
-    <aside className="ui-sidebar" aria-label={labels.sidebarRegion}>
+    <aside className="ui-sidebar" aria-label={labels.sidebarRegion} ref={aside}>
       <div className="ui-side-switch trio" role="tablist" aria-label={labels.sidebarViews}>
         {VIEWS.map(([v, label, icon]) => (
           <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => onView(v)}>
@@ -32,18 +42,24 @@ export function Sidebar({ pdf, sizes, current, view, onView, onGo, labels }: Sid
           </button>
         ))}
       </div>
-      {view === 'thumbnails' && <Thumbnails pdf={pdf} sizes={sizes} current={current} onGo={onGo} labels={labels} />}
-      {view === 'bookmarks' && <Bookmarks pdf={pdf} current={current} onGo={onGo} labels={labels} />}
-      {view === 'comments' && <Comments pdf={pdf} onGo={onGo} labels={labels} />}
+      {view === 'thumbnails' && <Thumbnails pdf={pdf} sizes={sizes} current={current} onGo={onGo} onFocusLost={onFocusLost} labels={labels} />}
+      {view === 'bookmarks' && <Bookmarks pdf={pdf} current={current} onGo={onGo} onFocusLost={onFocusLost} labels={labels} />}
+      {view === 'comments' && <Comments pdf={pdf} onGo={onGo} onFocusLost={onFocusLost} labels={labels} />}
     </aside>
   );
 }
 
-function Thumbnails({ pdf, sizes, current, onGo, labels }: Pick<SidebarProps, 'pdf' | 'sizes' | 'current' | 'onGo' | 'labels'>) {
+function Thumbnails({ pdf, sizes, current, onGo, onFocusLost, labels }: Pick<SidebarProps, 'pdf' | 'sizes' | 'current' | 'onGo' | 'onFocusLost' | 'labels'>) {
   const list = useRef<HTMLUListElement>(null);
-  // keep the current page's thumbnail in view
+  useFocusLost(list, onFocusLost);
+  // keep the current page's thumbnail in view, as scrollIntoView({ block: 'nearest' }) would, but scrolling the list
+  // alone (never the page around the viewer)
   useEffect(() => {
-    list.current?.querySelector(`[data-index="${current}"]`)?.scrollIntoView({ block: 'nearest' });
+    const ul = list.current, li = ul?.querySelector(`[data-index="${current}"]`);
+    if (!ul || !li) return;
+    const r = li.getBoundingClientRect(), top = r.top - ul.getBoundingClientRect().top - ul.clientTop;
+    if (top < 0) ul.scrollTop += top;
+    else if (top + r.height > ul.clientHeight) ul.scrollTop += top + r.height - ul.clientHeight;
   }, [current]);
   return (
     <ul className="ui-thumbs" ref={list} aria-label={labels.pages}>
@@ -63,7 +79,9 @@ function Thumbnails({ pdf, sizes, current, onGo, labels }: Pick<SidebarProps, 'p
   );
 }
 
-function Bookmarks({ pdf, current, onGo, labels }: Pick<SidebarProps, 'pdf' | 'current' | 'onGo' | 'labels'>) {
+function Bookmarks({ pdf, current, onGo, onFocusLost, labels }: Pick<SidebarProps, 'pdf' | 'current' | 'onGo' | 'onFocusLost' | 'labels'>) {
+  const pane = useRef<HTMLElement>(null);
+  useFocusLost(pane, onFocusLost);
   const [items, setItems] = useState<Bookmark[] | null>(null);
   const [open, setOpen] = useState<Set<Bookmark>>(new Set());
   useEffect(() => {
@@ -71,8 +89,8 @@ function Bookmarks({ pdf, current, onGo, labels }: Pick<SidebarProps, 'pdf' | 'c
     loadBookmarks(pdf).then((b) => { if (!dead) setItems(b); }, () => { if (!dead) setItems([]); });
     return () => { dead = true; };
   }, [pdf]);
-  if (!items) return <p className="ui-outline-empty">{labels.readingBookmarks}</p>;
-  if (!items.length) return <p className="ui-outline-empty">{labels.noBookmarks}</p>;
+  if (!items) return <p className="ui-outline-empty" ref={pane as RefObject<HTMLParagraphElement>}>{labels.readingBookmarks}</p>;
+  if (!items.length) return <p className="ui-outline-empty" ref={pane as RefObject<HTMLParagraphElement>}>{labels.noBookmarks}</p>;
   const toggle = (b: Bookmark) => setOpen((s) => { const n = new Set(s); if (n.has(b)) n.delete(b); else n.add(b); return n; });
   const rows: JSX.Element[] = [];
   const walk = (list: Bookmark[], level: number) => {
@@ -105,10 +123,12 @@ function Bookmarks({ pdf, current, onGo, labels }: Pick<SidebarProps, 'pdf' | 'c
     }
   };
   walk(items, 0);
-  return <ul className="ui-outline" role="tree" aria-label={labels.bookmarks}>{rows}</ul>;
+  return <ul className="ui-outline" role="tree" aria-label={labels.bookmarks} ref={pane as RefObject<HTMLUListElement>}>{rows}</ul>;
 }
 
-function Comments({ pdf, onGo, labels }: Pick<SidebarProps, 'pdf' | 'onGo' | 'labels'>) {
+function Comments({ pdf, onGo, onFocusLost, labels }: Pick<SidebarProps, 'pdf' | 'onGo' | 'onFocusLost' | 'labels'>) {
+  const pane = useRef<HTMLElement>(null);
+  useFocusLost(pane, onFocusLost);
   const [all, setAll] = useState<Comment[] | null>(null);
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -126,7 +146,7 @@ function Comments({ pdf, onGo, labels }: Pick<SidebarProps, 'pdf' | 'onGo' | 'la
     const hit = (c: Comment): boolean => [c.text, c.author, labels[c.label]].some((s) => s.toLocaleLowerCase().includes(q)) || c.replies.some(hit);
     return all.filter(hit);
   }, [all, query, labels]);
-  if (!all) return <p className="ui-comments-empty">{labels.readingComments}</p>;
+  if (!all) return <p className="ui-comments-empty" ref={pane as RefObject<HTMLParagraphElement>}>{labels.readingComments}</p>;
   const rows: JSX.Element[] = [];
   let page = -1;
   const add = (c: Comment, depth: number) => {
@@ -153,7 +173,7 @@ function Comments({ pdf, onGo, labels }: Pick<SidebarProps, 'pdf' | 'onGo' | 'la
     add(c, 0);
   }
   return (
-    <div className="ui-side-pane ui-comments">
+    <div className="ui-side-pane ui-comments" ref={pane as RefObject<HTMLDivElement>}>
       <div className="ui-comments-bar">
         <input type="search" placeholder={labels.searchComments} aria-label={labels.searchComments} value={query} onChange={(e) => setQuery(e.target.value)} />
         <p>{all.length ? labels.commentCount(all.length) : null}</p>

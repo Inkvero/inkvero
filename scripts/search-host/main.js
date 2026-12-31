@@ -1,13 +1,22 @@
 // Copyright 2026 The Inkvero Authors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The host page of scripts/search-check.mjs. It mounts the viewer (the build under test, aliased by the script) and
-// records in window.__rec: every onSearchChange and onZoomChange call, and every write into a live region (the
-// region's text after each mutation). A host button outside the viewer runs window.__action when clicked, so that a
-// ref call can be made from a button that has focus.
-// URL parameters:  file  a document under docs/ (without .pdf), "none" or "notpdf"     toolbar  all | nobox | off
+// The host page of scripts/search-check.mjs and scripts/sidebar-check.mjs. It mounts the viewer (the build under test,
+// aliased by the script) and records in window.__rec: every onSearchChange, onZoomChange and onSidebarChange call
+// (with getSidebar() read inside it), and every write into a live region (the region's text after each mutation). A
+// host button outside the viewer runs window.__action when clicked, so that a ref call can be made from a button that
+// has focus.
+// URL parameters:  file  a document under docs/ (without .pdf), "none" or "notpdf"
+//                  toolbar  all | nobox | off | withside (sidebar, pages, zoom) | noside (pages, zoom, search)
 //                  strict  1 to mount the viewer inside React's StrictMode
-//                  sidebar  thumbnails | bookmarks | comments to open the sidebar on that view (closed without it)
+//                  sidebar  true | false | a view | absent (left out); false when not given
+//                  state  the sidebarState the host holds, as JSON ("undefined": given as undefined); left out when
+//                         not given. The host answers each call while window.__side.ask is true by its policy
+//                         (window.__side.policy: accept | ignore | partial, which refuses the comments view | late,
+//                         which keeps it in window.__side.late for window.__applyLate()); window.__setSidebarState(x)
+//                         sets it (window.__ABSENT: left out)
+//                  callback  0 to give no onSidebarChange; explicit  1 to give sidebarState and onSidebarChange as
+//                         undefined;  below  1 to place the viewer's lower half below the window's bottom edge
 //                  width  the width of the viewer's container in px (1000 without it); window.__width(px) changes it
 import { createElement as h, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,11 +25,16 @@ import '@inkvero/pdf-viewer/style.css';
 import './host.css';
 
 const q = new URLSearchParams(location.search);
-const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false };
+const TOOLBARS = { all: true, nobox: ['pages', 'zoom'], off: false, withside: ['sidebar', 'pages', 'zoom'], noside: ['pages', 'zoom', 'search'] };
+const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0, side: [], sideGets: [] });
+const ABSENT = (window.__ABSENT = '__absent__');
+const sidebarParam = q.get('sidebar');
+const sidebar = sidebarParam === null ? false : sidebarParam === 'true' ? true : sidebarParam === 'false' ? false : sidebarParam;
+const side = (window.__side = { st: q.has('state') ? (q.get('state') === 'undefined' ? undefined : JSON.parse(q.get('state'))) : ABSENT, policy: 'accept', ask: false, late: [] });
 const frame = document.getElementById('frame');
+if (q.get('below') === '1') frame.classList.add('below');
 window.__width = (px) => { frame.style.width = `${px}px`; };
 if (q.get('width')) window.__width(Number(q.get('width')));
-const rec = (window.__rec = { search: [], searchT: [], zoom: [], writes: [], reads: [], opens: [0], loads: 0, errors: 0 });
 
 // every page text asked from the pdf.js worker, with its time and page (a search that has to read a page not read
 // before cannot finish within one render, so its "Searching…" must be written), and the times a new document is given
@@ -50,20 +64,38 @@ document.getElementById('host-button').addEventListener('click', () => { window.
 const fileOf = (name) => (name === 'none' || !name ? null : name === 'notpdf' ? new TextEncoder().encode('not a PDF\n'.repeat(10)) : `docs/${name}.pdf`);
 const root = createRoot(document.getElementById('root'));
 const wrap = (el) => (q.get('strict') === '1' ? h(StrictMode, null, el) : el);
-const render = (name) => root.render(wrap(h(PdfViewer, {
-  ref: (v) => { window.__viewer = v; },
-  file: fileOf(name),
-  assets: 'inkvero/',
-  toolbar: TOOLBARS[q.get('toolbar') ?? 'all'],
-  sidebar: ['thumbnails', 'bookmarks', 'comments'].includes(q.get('sidebar')) ? q.get('sidebar') : false,
-  onDocumentLoad: () => { rec.loads++; },
-  onError: () => { rec.errors++; },
-  onSearchChange: (s) => { rec.search.push(s); rec.searchT.push(performance.now()); },
-  onZoomChange: (zoom, scale) => rec.zoom.push([zoom, scale]),
-})));
+const onSidebarChange = (s) => {
+  rec.side.push(s);
+  rec.sideGets.push(window.__viewer.getSidebar());
+  if (!side.ask) return;
+  if (side.policy === 'accept' || (side.policy === 'partial' && s.view !== 'comments')) window.__setSidebarState(s);
+  else if (side.policy === 'late') side.late.push(s);
+};
+const files = new Map(); // the same address gives the same input (a new array for "notpdf" would be a new document)
+const render = (name) => {
+  if (!files.has(name)) files.set(name, fileOf(name));
+  const props = {
+    ref: (v) => { window.__viewer = v; },
+    file: files.get(name),
+    assets: 'inkvero/',
+    toolbar: TOOLBARS[q.get('toolbar') ?? 'all'],
+    onDocumentLoad: () => { rec.loads++; },
+    onError: () => { rec.errors++; },
+    onSearchChange: (s) => { rec.search.push(s); rec.searchT.push(performance.now()); },
+    onZoomChange: (zoom, scale) => rec.zoom.push([zoom, scale]),
+  };
+  if (sidebar !== ABSENT && sidebarParam !== 'absent') props.sidebar = sidebar;
+  if (q.get('callback') !== '0') props.onSidebarChange = onSidebarChange;
+  if (side.st !== ABSENT) props.sidebarState = side.st;
+  if (q.get('explicit') === '1') Object.assign(props, { sidebarState: undefined, onSidebarChange: undefined });
+  root.render(wrap(h(PdfViewer, props)));
+};
 let current = q.get('file');
+window.__setSidebarState = (x) => { side.st = x; render(current); };
+window.__applyLate = () => { for (const s of side.late.splice(0)) window.__setSidebarState(s); };
 window.__open = (name) => {
   if (name !== current || name === 'notpdf') rec.opens.push(performance.now()); // the same address again is no new document
+  if (name === 'notpdf') files.delete(name);
   current = name;
   render(name);
 };

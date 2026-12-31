@@ -2,5 +2,6 @@ body { margin: 0; }
 #host-button { position: fixed; right: 8px; top: 8px; z-index: 10; }
 #frame { width: 1000px; height: 700px; margin: 60px 0 0 40px; }
 #frame.narrow { width: 760px; }
+#frame.below { margin-top: 500px; } /* the viewer's lower half below the window's bottom edge (900 px) */
 #root { width: 100%; height: 100%; }
 #below { height: 3000px; width: 3000px; } /* the host page scrolls both ways, so that a scroll of it shows */

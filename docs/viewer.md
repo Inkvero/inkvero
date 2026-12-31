@@ -31,16 +31,16 @@ Shortcuts act only while focus is inside the viewer; nothing is attached to the 
 
 - **`file`**: a `File`, `Blob`, `ArrayBuffer`, `Uint8Array`, or a URL to fetch. Without one, an empty state shows.
 - **`toolbar`**: show it, hide it, or pick and order its parts: `"sidebar"`, `"pages"`, `"zoom"`, `"search"`, `"print"`, `"download"`.
-- **`sidebar`**: start with the sidebar on thumbnails, bookmarks or comments, or closed.
+- **`sidebar`**: start with the sidebar on thumbnails, bookmarks or comments, or closed. It is the start value, read once at mount; a host can also hold the sidebar's state itself with `sidebarState` (see below).
 - **`initialPage`** and **`initialZoom`** (a number, `"fit-width"` or `"fit-page"`).
 - **Events**: `onDocumentLoad`, `onPageChange`, `onError` (with a stable error code; see [Errors](#errors)).
 - **`labels`**: every text the viewer shows or speaks, for another language; see [Texts and languages](#texts-and-languages).
-- **Handle** (`ref`): `goToPage`, `setZoom`, `getZoom`, `search`, `searchNext`, `searchPrevious`, `clearSearch`, `getSearchState`, `print`, `download`, `getCurrentPage`, `getPageCount`. Use it to build your own toolbar with `toolbar={false}`.
+- **Handle** (`ref`): `goToPage`, `setZoom`, `getZoom`, `getSidebar`, `setSidebar`, `search`, `searchNext`, `searchPrevious`, `clearSearch`, `getSearchState`, `print`, `download`, `getCurrentPage`, `getPageCount`. Use it to build your own toolbar with `toolbar={false}`.
 - **Theming**: colours are `--inkvero-*` custom properties; see the README's [Theming](../packages/pdf-viewer/README.md#theming) section.
 
 Several viewers can be used on one page; each keeps its own document, zoom, search and sidebar.
 
-### Your own search field and zoom controls
+### Your own controls
 
 The built-in search box and the handle share one search state. Hide the box with a toolbar list without `"search"`
 (for example `toolbar={['pages', 'zoom']}`) and call `search(query)`, `searchNext()`, `searchPrevious()` and
@@ -53,6 +53,8 @@ again. Without the box, Ctrl/⌘ F is left to your page and the browser.
 For zoom controls, `getZoom()` gives the mode and the factor pages are drawn at, and `onZoomChange(zoom, scale)` is
 called once per change, whatever caused it (the toolbar, `setZoom`, the keys, Ctrl/⌘ + wheel, or a fit mode following
 the viewer's size). See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
+
+For a sidebar button of your own, `getSidebar()` and `setSidebar()` on the handle drive the sidebar, and `onSidebarChange` reports every change; or hold the state in your own code with the controlled `sidebarState` prop. The rules, and two full examples, are in the package README section [Your own sidebar button](../packages/pdf-viewer/README.md#your-own-sidebar-button).
 
 ## Texts and languages
 

@@ -79,16 +79,13 @@
 //             the top of the scroll area (or the scroll at the end with it in view), a place or a hit inside the area,
 //             both ways; the zoom reported once per change. A width change with no explicit scroll since the last one,
 //             or after a user scroll, a setZoom or a document change keeps the reading place.
-import { build } from 'vite';
 import { chromium } from 'playwright-core';
-import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as pdflib from 'pdf-lib';
-import { POLICY } from './csp-policy.mjs';
-import { drawSearchDocument, expectedHits, PAGE_H, PAGE_W, RANDOM_WORDS, rng, SEARCH_VOCABULARY, searchLayout } from './search-test-documents.mjs';
+import { END, hostSite, NAV, releasedDist, startServer, writeNavDocument } from './lib/viewer-host.mjs';
+import { drawSearchDocument, expectedHits, PAGE_W, RANDOM_WORDS, rng, SEARCH_VOCABULARY, searchLayout } from './search-test-documents.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { defaultViewerLabels: L } = await import('../packages/pdf-viewer/src/labels.ts');
@@ -111,62 +108,20 @@ const log = (...a) => { const s = a.join(' '); console.log(s); writeFileSync(log
 // ---- builds and documents ---------------------------------------------------------------------------------------
 function baseDist() {
   if (option('--base-dist')) return path.resolve(option('--base-dist'));
-  const dir = path.join(work, `base-${baseVersion}`);
-  const dist = path.join(dir, 'package/dist');
-  if (!existsSync(path.join(dist, 'index.js'))) {
-    mkdirSync(dir, { recursive: true });
-    const tgz = execFileSync('npm', ['pack', `@inkvero/pdf-viewer@${baseVersion}`, '--pack-destination', dir, '--silent'], { cwd: dir, encoding: 'utf8' }).trim().split('\n').pop();
-    execFileSync('tar', ['-xzf', path.join(dir, tgz), '-C', dir]);
-  }
-  return dist;
+  return releasedDist(work, baseVersion);
 }
 const headDist = option('--head-dist') ? path.resolve(option('--head-dist')) : path.join(root, 'packages/pdf-viewer/dist');
 if (!existsSync(path.join(headDist, 'index.js'))) { console.error(`${headDist} has no index.js: run npm run build:packages`); process.exit(2); }
 
-async function site(name, dist) {
-  const out = path.join(work, 'sites', name);
-  await build({
-    root: path.join(root, 'scripts/search-host'), base: './', logLevel: 'warn', cacheDir: path.join(work, 'vite-cache', name),
-    resolve: {
-      alias: [
-        { find: /^@inkvero\/pdf-viewer\/style\.css$/, replacement: path.join(dist, 'style.css') },
-        { find: /^@inkvero\/pdf-viewer$/, replacement: path.join(dist, 'index.js') },
-      ],
-      dedupe: ['react', 'react-dom', 'pdfjs-dist'],
-    },
-    build: { outDir: out, emptyOutDir: true, target: 'esnext', sourcemap: false, chunkSizeWarningLimit: 8000 },
-  });
-  execFileSync(process.execPath, [path.join(root, 'packages/pdf-viewer/bin/copy-assets.mjs'), path.join(out, 'inkvero'), '--no-ocr'], { stdio: 'ignore' });
-  return out;
-}
+const site = (name, dist) => hostSite(work, name, dist);
 
 const DOCS = { d3: searchLayout(3, 31), d50: searchLayout(50, 32), d500: searchLayout(500, 33), e3: searchLayout(3, 34) };
 const docsDir = path.join(work, 'docs');
 mkdirSync(docsDir, { recursive: true });
 for (const [name, layout] of Object.entries(DOCS)) writeFileSync(path.join(docsDir, `${name}.pdf`), await drawSearchDocument(pdflib, layout));
-// n50: the pages of d50, with a bookmark, a link on page 1 and a comment, each leading to a place on page 40. The places
-// lie in the upper half of the page, so that the page is still the current one when the place is at the top of the
-// scroll area at zoom 0.5, and more than one screen below the page's top at zoom 4. Display units (scale 1, from the
-// page's top). e50: the same, leading to places low on the last page (END), which the scroll range cannot bring to the
-// top of the scroll area.
-const NAV = { page: 40, bookmark: 360, link: PAGE_H - 400, comment: 352 };
-const END = { page: 50, bookmark: PAGE_H - 120, link: PAGE_H - 110, comment: PAGE_H - 130 };
-async function navDocument(name, to) {
-  const { PDFDocument, PDFName, PDFNull, PDFString } = pdflib;
-  const doc = await PDFDocument.load(readFileSync(path.join(docsDir, 'd50.pdf')));
-  const ctx = doc.context, pages = doc.getPages(), ref = pages[to.page - 1].ref;
-  const xyz = (top) => [ref, PDFName.of('XYZ'), PDFNull, PAGE_H - top, PDFNull];
-  const outlines = ctx.nextRef();
-  const item = ctx.register(ctx.obj({ Title: PDFString.of(`Page ${to.page}`), Parent: outlines, Dest: xyz(to.bookmark) }));
-  ctx.assign(outlines, ctx.obj({ Type: 'Outlines', First: item, Last: item, Count: 1 }));
-  doc.catalog.set(PDFName.of('Outlines'), outlines);
-  pages[0].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [60, 300, 400, 500], Border: [0, 0, 0], Dest: xyz(to.link) }))]));
-  pages[to.page - 1].node.set(PDFName.of('Annots'), ctx.obj([ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Text', Rect: [300, PAGE_H - to.comment - 20, 320, PAGE_H - to.comment], Contents: PDFString.of('A note'), T: PDFString.of('Reader'), Name: 'Note' }))]));
-  writeFileSync(path.join(docsDir, `${name}.pdf`), await doc.save({ useObjectStreams: false }));
-  DOCS[name] = DOCS.d50;
-}
-await navDocument('n50', NAV);
-await navDocument('e50', END);
+await writeNavDocument(docsDir); // n50: d50 with a bookmark, a link and a comment leading to places on page 40 (NAV)
+await writeNavDocument(docsDir, 'e50', END); // e50: the same, leading to places low on page 50 (END)
+DOCS.n50 = DOCS.e50 = DOCS.d50;
 // s2 and s1: short documents (2 pages of 600 x 250 pt, 1 page of 600 x 400 pt) that fit in the scroll area at
 // fit-width, so that the scroll stays at 0 across a change from one to the other.
 async function shortDocument(name, pages, h) {
@@ -177,21 +132,6 @@ async function shortDocument(name, pages, h) {
 await shortDocument('s2', 2, 250);
 await shortDocument('s1', 1, 400);
 const pageCount = (name) => DOCS[name]?.pages.length ?? 0;
-
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css',
-  '.wasm': 'application/wasm', '.pdf': 'application/pdf', '.json': 'application/json', '.ttf': 'font/ttf', '.otf': 'font/otf', '.bcmap': 'application/octet-stream' };
-function startServer(sites) {
-  const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-    const [, name, ...rest] = url.pathname.split('/');
-    const base = rest[0] === 'docs' ? work : sites[name];
-    const file = base && path.join(base, path.normalize(decodeURIComponent(rest.join('/'))).replace(/^(\.\.[/\\])+/, ''));
-    let body;
-    try { if (!statSync(file).isFile()) throw new Error(); body = readFileSync(file); } catch { res.writeHead(404).end('not found'); return; }
-    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', 'Content-Security-Policy': POLICY }).end(body);
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port })));
-}
 
 // ---- the page -----------------------------------------------------------------------------------------------------
 let browser, port;
@@ -1286,7 +1226,7 @@ async function zoomSequence() {
 // ---- run ----------------------------------------------------------------------------------------------------------
 const sites = { head: await site('head', headDist) };
 if ((compare && wanted('compare')) || target === 'base' || RESIZE_ON === 'base') sites.base = await site('base', baseDist());
-const { server, port: p } = await startServer(sites);
+const { server, port: p } = await startServer(work, sites);
 port = p;
 browser = await chromium.launch();
 const report = { sequences: SEQUENCES, seed: SEED, target, base: baseVersion, verdicts: {} };
