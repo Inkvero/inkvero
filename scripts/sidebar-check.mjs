@@ -922,8 +922,9 @@ export function use(): number { viewer.current?.goToPage(2); viewer.current?.set
 // ---- fit-page boundary ---------------------------------------------------------------------------------------------
 // In the page, every frame: the current page, page 1's drawn width (the zoom on screen), the page at the reading line
 // (30 % down the scroll area) with its place on it, and whether the scroll is at the top or the end of its range. A
-// scroll made by the check itself in a frame (the scroll bar's steps) is sampled at once as well, so that a zoom drawn
-// in the same frame is compared with the place the scroll left, not with the place before it.
+// scroll made by the check itself in a frame (the scroll bar's steps) is sampled at once as well, and so is every scroll
+// event (a browser may apply one wheel step as two or three scrolls over several frames), so that a zoom is compared
+// with the place the input's last scroll before it left, not with the place a frame earlier.
 const startFrames = () => {
   const sc = document.querySelector('.ui-viewer-scroll');
   const f = (window.__f = { frames: [], z0: window.__rec.zoom.length, run: true });
@@ -948,6 +949,7 @@ const startFrames = () => {
     const kids = [...document.querySelectorAll('.page')], i = kids.findIndex((k) => k.offsetTop + k.offsetHeight > line);
     return (i < 0 ? kids.length - 1 : i) + 1;
   };
+  sc.addEventListener('scroll', () => { if (f.run) f.sample(); });
   tick(); // the state before the input
 };
 const stopFrames = () => {
