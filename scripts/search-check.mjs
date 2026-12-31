@@ -1336,12 +1336,13 @@ const ZOOM_PATHS = [
 // fail on the released build as well; they are run and listed, not counted.
 const KNOWN_GAP = '(no change), then setZoom(';
 // A second known gap, by the same rule: two zoom changes in one moment forget the target as well, so a later zoom keeps
-// the reading place (the viewer's changeset names it). The rows are run and listed, not counted.
+// the reading place (the viewer's changeset names it). Like the older rows, they are expected to fail on the
+// released build, and are run and listed on the head, not counted.
 const KNOWN_GAP_TWO = ', setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width';
 const isGap = (id) => !id.startsWith('reading place') && (id.includes(KNOWN_GAP) || (id.endsWith(KNOWN_GAP_TWO) && (id.startsWith(JUMPS[0].id) || id.startsWith(JUMPS[4].id))));
 // two zooms in one task right after the jump (the second argument of `same` counts them), then one more zoom later
 const GAP_PATHS = [
-  ['setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 0.33], ['set', 4]], 2, never],
+  ['setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 0.33], ['set', 4]], 2, all],
 ];
 /** The jump's target in view: a page by Z1's rule, a place inside the area, a hit wholly inside the area. */
 async function jumpTargetShown(P, j) {
