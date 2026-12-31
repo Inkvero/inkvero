@@ -923,24 +923,29 @@ export function use(): number { viewer.current?.goToPage(2); viewer.current?.set
 // ---- fit-page boundary ---------------------------------------------------------------------------------------------
 // In the page, every frame: the current page, page 1's drawn width (the zoom on screen), the page at the reading line
 // (30 % down the scroll area) with its place on it, and whether the scroll is at the top or the end of its range. A
-// scroll made by the check itself in a frame (the scroll bar's steps) is sampled at once as well, and so is every scroll
-// event (a browser may apply one wheel step as two or three scrolls over several frames), so that a zoom is compared
-// with the place the input's last scroll before it left, not with the place a frame earlier.
+// scroll made by the check itself in a frame (the scroll bar's steps) is sampled at once as well, and so is every read
+// of the scroll area's scrollTop, so that a zoom is compared with the place the scroll had when the viewer read it to
+// decide the zoom, not with the place a frame earlier.
 const startFrames = () => {
   const sc = document.querySelector('.ui-viewer-scroll');
   const f = (window.__f = { frames: [], z0: window.__rec.zoom.length, run: true });
+  let sampling = false;
   const tick = () => {
     if (!f.run) return;
     f.sample();
     requestAnimationFrame(tick);
   };
   f.sample = () => {
+    const was = sampling;
+    sampling = true; // its own reads of scrollTop are not sampled
     const kids = [...document.querySelectorAll('.page')], y = sc.scrollTop + sc.clientHeight * 0.3;
     let i = kids.findIndex((k) => k.offsetTop + k.offsetHeight > y);
     if (i < 0) i = kids.length - 1;
     const k = kids[i];
-    f.frames.push({ cur: window.__viewer.getCurrentPage(), w: kids[0]?.offsetWidth ?? 0, rl: i + 1, frac: k ? (y - k.offsetTop) / Math.max(1, k.offsetHeight) : 0,
+    // (inside the viewer's own update its handle can be detached for a moment: the current page is the last one seen)
+    f.frames.push({ cur: window.__viewer ? window.__viewer.getCurrentPage() : f.frames.at(-1)?.cur, w: kids[0]?.offsetWidth ?? 0, rl: i + 1, frac: k ? (y - k.offsetTop) / Math.max(1, k.offsetHeight) : 0,
       top: sc.scrollTop < 1, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1 });
+    sampling = was;
   };
   // the page that would be current with the scroll at y: the viewer's rule (the reading line, or at the end of the
   // range the bottom of the area less its padding), to stop the input just before a boundary
@@ -950,7 +955,18 @@ const startFrames = () => {
     const kids = [...document.querySelectorAll('.page')], i = kids.findIndex((k) => k.offsetTop + k.offsetHeight > line);
     return (i < 0 ? kids.length - 1 : i) + 1;
   };
-  sc.addEventListener('scroll', () => { if (f.run) f.sample(); });
+  // every read of the scroll area's scrollTop is sampled too (the viewer reads it when it decides a zoom): a browser may
+  // apply one wheel step as two or three scrolls over several frames, and the rest of a step can land after the last
+  // frame and before the zoom, without a scroll event before it
+  const top = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Object.defineProperty(sc, 'scrollTop', {
+    configurable: true,
+    get() {
+      if (f.run && !sampling) f.sample();
+      return top.get.call(this);
+    },
+    set(v) { top.set.call(this, v); },
+  });
   tick(); // the state before the input
 };
 const stopFrames = () => {
@@ -1315,8 +1331,11 @@ async function fitPageBoundary() {
   // current ('before'); a stop that misses its place is a problem of the row
   const wheelStop = async (P, dy, k, after) => {
     for (let i = 0; i < 400; i++) {
-      const s = await P.page.evaluate(([dy, k]) => {
-        const cur = window.__viewer.getCurrentPage(), next = window.__f.pageIf(document.querySelector('.ui-viewer-scroll').scrollTop + dy);
+      // decided once the scroll has not moved for two frames (a browser may apply a step over several frames)
+      const s = await P.page.evaluate(async ([dy, k]) => {
+        const sc = document.querySelector('.ui-viewer-scroll'), frame = () => new Promise((r) => requestAnimationFrame(r));
+        for (let i = 0, last = NaN, same = 0; i < 60 && same < 2; i++) { await frame(); same = sc.scrollTop === last ? same + 1 : 0; last = sc.scrollTop; }
+        const cur = window.__viewer.getCurrentPage(), next = window.__f.pageIf(sc.scrollTop + dy);
         return { now: dy > 0 ? cur >= k : cur <= k, next: dy > 0 ? next >= k : next <= k };
       }, [dy, k]);
       if (s.now) return after ? '' : `page ${k} became current before the stop`;
