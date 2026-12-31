@@ -986,7 +986,8 @@ const gapCases = async ([k, dir, d0, d1, ss, fits]) => {
       if (out.length) await middle();
       if (cur() !== from) { c.setup = `page ${cur()} current with the reading line in the middle of page ${from}`; out.push(c); continue; }
       const a = kids()[k - 1], b = kids()[k], p0 = rec.pages.length;
-      sc.scrollTop = (dir > 0 ? b.offsetTop : a.offsetTop + a.offsetHeight) - d - sc.clientHeight * 0.3;
+      // a whole scrollTop, rounded up (a browser may drop a fraction): the reading line d - 1 to d px from the edge
+      sc.scrollTop = Math.ceil((dir > 0 ? b.offsetTop : a.offsetTop + a.offsetHeight) - d - sc.clientHeight * 0.3);
       c.end = sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 2; // the viewer's rule at the end of the range
       c.was = Math.round(((dir > 0 ? b.offsetTop : a.offsetTop + a.offsetHeight) - sc.scrollTop - sc.clientHeight * 0.3) * 10) / 10; // d, unless the range ends first
       c.top = sc.scrollTop < 1;
