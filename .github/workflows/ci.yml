@@ -168,16 +168,15 @@ jobs:
   # The fit-page boundary check (scripts/sidebar-check.mjs): on documents with pages of several sizes, one zoom report
   # per change of the current page and the zoom never sending the current page back, at every boundary and for every
   # input; the rows are fixed, and on y7 the scroll bar's drag also starts from four offsets drawn from the run number
-  # and the try (printed in the log). 'fit-page' runs every row ten times, in three parts a try.
+  # (printed in the log). Every row once here, in three parts; ten tries and WebKit and Firefox in fit-page.yml.
   fit-page:
-    name: Viewer fit-page boundary, part ${{ matrix.part }} of 3, try ${{ matrix.try }} (Chromium)
+    name: Viewer fit-page boundary, part ${{ matrix.part }} of 3 (Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
         part: [1, 2, 3]
-        try: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
 
@@ -194,12 +193,12 @@ jobs:
         run: npx playwright-core install --with-deps chromium-headless-shell
 
       - name: Check this build
-        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/3 --boundary-seed $(( ${{ github.run_number }} * 100 + ${{ matrix.try }} )) --work node_modules/.tmp/fit-page
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/3 --boundary-seed $(( ${{ github.run_number }} * 100 )) --work node_modules/.tmp/fit-page
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fit-page-${{ matrix.part }}-${{ matrix.try }}
+          name: fit-page-${{ matrix.part }}
           path: |
             node_modules/.tmp/fit-page/log.txt
             node_modules/.tmp/fit-page/report.json
@@ -236,43 +235,6 @@ jobs:
         if: always()
         with:
           name: fit-page-controls-${{ matrix.part }}
-          path: |
-            node_modules/.tmp/fit-page/log.txt
-            node_modules/.tmp/fit-page/report.json
-          retention-days: 30
-
-  # The 'fit-page' rows of d3 and m5 in WebKit and Firefox, three tries each.
-  fit-page-browsers:
-    name: Viewer fit-page boundary, d3 and m5, part ${{ matrix.part }} of 3 (${{ matrix.browser }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [webkit, firefox]
-        part: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: npm
-
-      - run: npm ci
-
-      - run: npm run build:packages
-
-      - name: Install the browser
-        run: npx playwright-core install --with-deps ${{ matrix.browser }}
-
-      - name: Check this build
-        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-docs d3,m5 --boundary-rows "at fit-page" --boundary-tries 3 --boundary-part ${{ matrix.part }}/3 --work node_modules/.tmp/fit-page
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: fit-page-${{ matrix.browser }}-${{ matrix.part }}
           path: |
             node_modules/.tmp/fit-page/log.txt
             node_modules/.tmp/fit-page/report.json
