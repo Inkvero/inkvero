@@ -14,7 +14,7 @@
 //   --seed <n>           first seed of the sequences (default 1)
 //   --part <k>/<n>       run only the k-th of n equal parts of those sequences, each exactly as in the whole run
 //                        (for parallel jobs whose union is the whole run)
-//   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.3.0; fetched with npm pack)
+//   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.4.2; fetched with npm pack)
 //   --base-dist <dir>    use this dist/ folder as the released build instead of fetching it
 //   --no-compare         skip the comparison with the released build
 //   --target base        run the sequences on the released build instead (it must fail: its box does not show a
@@ -106,11 +106,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { defaultViewerLabels: L } = await import('../packages/pdf-viewer/src/labels.ts');
 const argv = process.argv.slice(2);
 const option = (name, fallback) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : fallback; };
+// The rounding margin, in px, on every edge comparison of a box or a page against the scroll area.
+const EDGE = 0.5;
 const SEQUENCES = Number(option('--sequences', 30));
 const SEED = Number(option('--seed', 1));
 const [PART, PARTS] = option('--part', '1/1').split('/').map(Number);
 const FROM = Math.floor(((PART - 1) * SEQUENCES) / PARTS), TO = Math.floor((PART * SEQUENCES) / PARTS);
-const baseVersion = option('--base', '0.3.0');
+const baseVersion = option('--base', '0.4.2');
 const compare = !argv.includes('--no-compare');
 const ONLY = option('--only', '') ? option('--only').split(',') : null;
 const wanted = (name) => !ONLY || ONLY.includes(name);
@@ -283,7 +285,7 @@ function checkView(P, m, before, now, stepOrHit, label) {
   if (stepOrHit && hitPage) {
     if (!now.on.length) bad.push(`view: no current highlight in the DOM (hit on page ${hitPage})`);
     for (const o of now.on) {
-      if (o.left < now.vis.left - 0.5 || o.right > now.vis.right + 0.5 || o.top < now.vis.top - 0.5 || o.bottom > now.vis.bottom + 0.5) {
+      if (o.left < now.vis.left - EDGE || o.right > now.vis.right + EDGE || o.top < now.vis.top - EDGE || o.bottom > now.vis.bottom + EDGE) {
         bad.push(`view: the current highlight ${JSON.stringify([o.left, o.top, o.right, o.bottom].map(Math.round))} is outside the visible area ${JSON.stringify(Object.values(now.vis).map(Math.round))}`);
       }
     }
@@ -688,7 +690,7 @@ async function pageShown(P, n, label) {
   const g = await evalIn(P, (n) => ({ a: window.__geo.area(), p: window.__geo.page(n), cur: window.__viewer.getCurrentPage(), scale: window.__viewer.getZoom().scale }), n);
   if (!g.p) return [`${label}: page ${n} is not in the DOM`];
   const top = g.p.top - g.a.top;
-  if (top >= -0.5 && top <= 40.5) return g.cur === n ? [] : [`${label}: page ${n} at the top (${Math.round(top)} px), but getCurrentPage() is ${g.cur}`];
+  if (top >= -EDGE && top <= 40 + EDGE) return g.cur === n ? [] : [`${label}: page ${n} at the top (${Math.round(top)} px), but getCurrentPage() is ${g.cur}`];
   if (top > 0 && top < g.a.h && g.a.scrollTop >= g.a.max - 1) return [];
   return [`${label}: page ${n}'s top edge is ${Math.round(top)} px below the scroll area's top, 0 to 40 wanted (current page ${g.cur}, scale ${+g.scale.toFixed(3)})`];
 }
@@ -699,8 +701,8 @@ async function placeShown(P, n, top, label) {
   if (!g.p) return [`${label}: page ${n} is not in the DOM`];
   const y = g.p.top + top * g.scale - g.a.top;
   const bad = [];
-  if (y < -0.5 || y > g.a.h + 0.5) {
-    if (!(g.a.scrollTop >= g.a.max - 1 && y > 0 && y < g.a.h)) bad.push(`${label}: the place (page ${n}, y ${top}) is ${Math.round(y)} px below the scroll area's top, outside 0 to ${g.a.h} (scale ${+g.scale.toFixed(3)})`);
+  if (y < -EDGE || y > g.a.h + EDGE) {
+    bad.push(`${label}: the place (page ${n}, y ${top}) is ${Math.round(y)} px below the scroll area's top, outside 0 to ${g.a.h} (scale ${+g.scale.toFixed(3)})`);
   } else if (g.cur !== n && g.a.scrollTop < g.a.max - 1) bad.push(`${label}: the place is in view, but getCurrentPage() is ${g.cur}, not ${n}`);
   return bad;
 }
@@ -737,8 +739,10 @@ const twoCalls = (P, calls, nextTask) => evalIn(P, ([calls, nextTask]) => new Pr
     else if (name === 'click') document.querySelectorAll(arg[0])[arg[1]].click();
     else if (name === 'place') { const a = window.__geo.area(); out.place = window.__geo.place(); out.end = a.scrollTop >= a.max - 1; }
   };
-  run(calls[0]);
-  const rest = () => { for (const c of calls.slice(1)) run(c); resolve(out); };
+  let i = 0;
+  while (calls[i]?.[0] === 'place') run(calls[i++]); // a place is read before the first change
+  run(calls[i++]);
+  const rest = () => { for (const c of calls.slice(i)) run(c); resolve(out); };
   if (nextTask) setTimeout(rest, 0); else rest();
 }), [calls, nextTask]);
 
@@ -940,12 +944,12 @@ async function targetShown(P, want, label) {
   if (want.hit) {
     const now = await view(P);
     if (!now.on.length) return [`${label}: no current highlight`];
-    return now.on.filter((o) => o.left < now.vis.left - 0.5 || o.right > now.vis.right + 0.5 || o.top < now.vis.top - 0.5 || o.bottom > now.vis.bottom + 0.5)
+    return now.on.filter((o) => o.left < now.vis.left - EDGE || o.right > now.vis.right + EDGE || o.top < now.vis.top - EDGE || o.bottom > now.vis.bottom + EDGE)
       .map((o) => `${label}: the current hit ${JSON.stringify([o.left, o.top, o.right, o.bottom].map(Math.round))} is outside the scroll area ${JSON.stringify(Object.values(now.vis).map(Math.round))}`);
   }
   const bad = want.top === undefined ? await pageShown(P, want.page, label) : await placeShown(P, want.page, want.top, label);
   const x = await evalIn(P, (n) => { const a = window.__geo.area(), p = document.querySelector(`.page[data-page-number="${n}"]`)?.getBoundingClientRect(); return p ? { left: p.left - a.left, w: a.right - a.left } : null; }, want.page);
-  if (x && (x.left < -0.5 || x.left >= x.w)) bad.push(`${label}: page ${want.page}'s left edge is ${Math.round(x.left)} px from the scroll area's left, outside 0 to ${Math.round(x.w)}`);
+  if (x && (x.left < -EDGE || x.left >= x.w)) bad.push(`${label}: page ${want.page}'s left edge is ${Math.round(x.left)} px from the scroll area's left, outside 0 to ${Math.round(x.w)}`);
   return bad;
 }
 /** The zoom reports since `from` (R4): at least one (the width change must change the zoom, or the case is not tested),
@@ -1331,12 +1335,21 @@ const ZOOM_PATHS = [
 // would also keep it for a later width change, where "scroll during resize" requires the reading place. These rows
 // fail on the released build as well; they are run and listed, not counted.
 const KNOWN_GAP = '(no change), then setZoom(';
+// A second known gap, by the same rule: two zoom changes in one moment forget the target as well, so a later zoom keeps
+// the reading place (the viewer's changeset names it). Like the older rows, they are expected to fail on the
+// released build, and are run and listed on the head, not counted.
+const KNOWN_GAP_TWO = ', setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width';
+const isGap = (id) => !id.startsWith('reading place') && (id.includes(KNOWN_GAP) || (id.endsWith(KNOWN_GAP_TWO) && (id.startsWith(JUMPS[0].id) || id.startsWith(JUMPS[4].id))));
+// two zooms in one task right after the jump (the second argument of `same` counts them), then one more zoom later
+const GAP_PATHS = [
+  ['setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 0.33], ['set', 4]], 2, all],
+];
 /** The jump's target in view: a page by Z1's rule, a place inside the area, a hit wholly inside the area. */
 async function jumpTargetShown(P, j) {
   if (j.want.hit) {
     const h = await evalIn(P, () => { const a = window.__geo.area(), e = document.querySelector('.search-hit.on'); if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - a.top, bottom: b.bottom - a.top, left: b.left - a.left, right: b.right - a.left, h: a.h, w: a.right - a.left }; });
     if (!h) return ['no current hit is drawn (its page is out of view)'];
-    return h.top >= -0.5 && h.bottom <= h.h + 0.5 && h.left >= -0.5 && h.right <= h.w + 0.5 ? [] : [`the hit is at ${Math.round(h.top)}..${Math.round(h.bottom)} px of ${h.h}`];
+    return h.top >= -EDGE && h.bottom <= h.h + EDGE && h.left >= -EDGE && h.right <= h.w + EDGE ? [] : [`the hit is at ${Math.round(h.top)}..${Math.round(h.bottom)} px of ${h.h}`];
   }
   return j.want.top !== undefined ? placeShown(P, j.want.page, j.want.top, '') : pageShown(P, j.want.page, '');
 }
@@ -1362,36 +1375,37 @@ async function jumpAndZoom(build, j, start, steps, same, between) {
   if (j.ready) await j.ready(P);
   let from = await evalIn(P, () => window.__rec.zoom.length);
   const z0 = await evalIn(P, () => window.__viewer.getZoom().scale);
-  const first = same ? steps[0] : null;
-  const r = await evalIn(P, ([act, z]) => {
+  const n = same === true ? 1 : same || 0; // the zoom steps made in the jump's own task
+  const firsts = steps.slice(0, n).map((x) => x[1]);
+  const r = await evalIn(P, ([act, zs]) => {
     const v = window.__viewer, s = document.querySelector('.ui-viewer-scroll');
     if (act[0] === 'goTo') v.goToPage(act[1]);
     else if (act[0] === 'previous') v.searchPrevious();
     else if (act[0] === 'search') { /* made and settled above */ }
     else document.querySelectorAll(act[1])[act[2]].click();
     const o = { end: s.scrollTop >= s.scrollHeight - s.clientHeight - 1, place: window.__geo.place() };
-    if (z !== null) v.setZoom(z);
+    for (const z of zs) v.setZoom(z);
     return o;
-  }, [j.act, first ? first[1] : null]);
+  }, [j.act, firsts]);
   await settle(P, { hit: !!j.want.hit }); await P.page.waitForTimeout(150);
-  r.sameChanged = same && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale);
+  r.sameChanged = n && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale) ? (n > 1 ? firsts.filter((z, i) => z !== (i ? firsts[i - 1] : z0)).length : 1) : 0;
   if (between) { r.place = await between(P); from = await evalIn(P, () => window.__rec.zoom.length); }
   const scales = [];
-  for (const s of steps.slice(same ? 1 : 0)) { const z0 = await evalIn(P, () => window.__viewer.getZoom().scale); await zoomStepBy(P, s); scales.push([z0, await evalIn(P, () => window.__viewer.getZoom().scale)]); }
+  for (const s of steps.slice(n)) { const z0 = await evalIn(P, () => window.__viewer.getZoom().scale); await zoomStepBy(P, s); scales.push([z0, await evalIn(P, () => window.__viewer.getZoom().scale)]); }
   await zoomQuiet(P);
   return { P, from, r, scales };
 }
 /** One onZoomChange per factor change (R4): the count, none repeating the one before, the last equal to getZoom(). */
 async function reportsPerChange(P, from, scales, sameChanged) {
-  const n = scales.filter(([a, b]) => a !== b).length + (sameChanged ? 1 : 0);
+  const n = scales.filter(([a, b]) => a !== b).length + (sameChanged ? Number(sameChanged) : 0);
   const z = await evalIn(P, (from) => window.__rec.zoom.slice(from), from);
   const bad = z.length === n ? [] : [`${z.length} onZoomChange call(s) for ${n} zoom change(s)`];
   return [...bad, ...(n ? (await zoomReports(P, from, '')).map((b) => b.replace(/^: /, '')) : [])];
 }
 async function zoomAfterJump(build) {
   const rows = [];
-  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail, gap: !id.startsWith('reading place') && id.includes(KNOWN_GAP) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
-  for (const j of JUMPS) for (const [zid, start, steps, same, mustFail] of ZOOM_PATHS) {
+  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail, gap: isGap(id) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
+  for (const [jumps, paths] of [[JUMPS, ZOOM_PATHS], [[JUMPS[0], JUMPS[4]], GAP_PATHS]]) for (const j of jumps) for (const [zid, start, steps, same, mustFail] of paths) {
     const id = `${j.id}, ${zid}`;
     if (!pickJump(id) || (j.extra && steps.some((s) => s[0] === 'button'))) continue; // the toolbar's zoom buttons are not drawn beside an open sidebar at this width
     let P;
@@ -1427,6 +1441,20 @@ async function zoomAfterJump(build) {
       P = x.P;
       row(id, [...(x.r.end ? ['the jump stopped at the end: the case is not tested'] : []), ...await placeKept(P, x.r.place, '')].map((b) => b.replace(/^: /, '')), false);
     } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
+  // fixed rows: the toolbar's Zoom in three times after a search (as Ctrl+= three times), and a search cleared between a
+  // page jump and the zoom (clearSearch() must not drop a page target)
+  for (const [id, j, steps, between, mustFail] of [
+    [`${JUMPS[4].id}, Zoom in three times, from fit-page`, JUMPS[4], times(3, ['button', L.zoomIn]), undefined, true],
+    ['goToPage(50), clearSearch(), then setZoom(4), from fit-page', JUMPS[0], [['set', 4]], async (P) => { await evalIn(P, () => window.__viewer.clearSearch()); await zoomQuiet(P); }, true],
+  ]) {
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-page', steps, false, between);
+      P = x.P;
+      row(id, [...await jumpTargetShown(P, j), ...await reportsPerChange(P, x.from, x.scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail); } finally { await P?.context.close(); }
   }
   // the reading place kept: a zoom call that changes nothing forgets the target; so does a new document
   for (const [id, j, act] of [
