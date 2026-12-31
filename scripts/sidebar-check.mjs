@@ -922,14 +922,19 @@ const stopFrames = () => {
  *  `extra`: the calls a sidebar or width change may add; `place`: the input moves the scroll only between frames (the
  *  wheel in steps, the scroll bar), so the reading place across a zoom can be compared frame to frame. */
 const placed = { compared: 0, end: 0, top: 0, gap: 0, moved: 0 }; // the zooms drawn in the place rows, by how judged
-function judgeBoundary(r, mode, sizes, dir, extra, place) {
+function judgeBoundary(r, mode, sizes, dir, extra, place, slow) {
   const bad = [];
   const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
-  // the fit-page zoom of each page, as the viewer computes it (the area less its padding)
-  const fit = sizes.map(([w, h]) => Math.min((r.w - 48) / w, (r.h - 40) / h).toFixed(4));
+  // the fit-page zoom of each page, as the viewer computes it (the area less its padding, within the zoom's limits)
+  const fitZ = sizes.map(([w, h]) => Math.min(4, Math.max(0.25, Math.min((r.w - 48) / w, (r.h - 40) / h))));
+  const fit = fitZ.map((z) => z.toFixed(4));
   const fitChanges = pages.filter((c, i) => i > 0 && fit[c - 1] !== fit[pages[i - 1] - 1]).length;
   const allowed = mode === 'fit-page' ? fitChanges + extra : mode === 'fit-width' ? extra : 0;
   if (r.calls.length > allowed) bad.push(`${r.calls.length} onZoomChange calls, at most ${allowed} wanted (current pages ${pages.join(',')})`);
+  // a slow walk: the zoom follows every change to a page of another fit, once
+  else if (slow && mode === 'fit-page' && r.calls.length !== allowed) bad.push(`${r.calls.length} onZoomChange calls, exactly ${allowed} wanted (current pages ${pages.join(',')})`);
+  const end = fitZ[pages.at(-1) - 1];
+  if (mode === 'fit-page' && Math.abs(r.zoom.scale / end - 1) > 0.001) bad.push(`getZoom ${r.zoom.scale.toFixed(4)} on page ${pages.at(-1)}, whose fit is ${end.toFixed(4)}`);
   if (r.late > 0) bad.push(`${r.late} onZoomChange call(s) after the input had stopped for 1 s`);
   const last = r.calls.at(-1);
   if (last && (last[0] !== r.zoom.zoom || last[1] !== r.zoom.scale)) bad.push(`getZoom ${JSON.stringify(r.zoom)}, last onZoomChange ${JSON.stringify(last)}`);
@@ -992,7 +997,7 @@ async function fitPageBoundary() {
       } finally { await P.context.close(); }
     }
     for (const doc of BOUNDARY_DOCS) {
-      const run = async (name, { dir = 0, extra = 0, params = '', fromEnd = false, start = 0, all = false, mustFail = false, place = false }, act) => {
+      const run = async (name, { dir = 0, extra = 0, params = '', fromEnd = false, start = 0, all = false, mustFail = false, place = false, slow = false }, act) => {
         if (onBase ? !mustFail : mode !== 'fit-page' && !all) return;
         const where = `${doc} at ${mode}, ${name}`;
         if (!rowWanted(where)) return;
@@ -1009,7 +1014,7 @@ async function fitPageBoundary() {
             await P.page.evaluate((y) => { document.querySelector('.ui-viewer-scroll').scrollTop = y; }, start);
             await P.page.waitForTimeout(1000);
           }
-          const sizes = sizesOf[doc] ?? await P.page.evaluate(() => [...document.querySelectorAll('.page')].map((e) => [e.offsetWidth, e.offsetHeight]));
+          const sizes = sizesOf[doc] ?? [P_A4, P_A4, L_A4]; // d3: its third page turned
           const box = await P.page.locator('.ui-viewer-scroll').boundingBox();
           await P.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await P.page.evaluate(startFrames);
@@ -1018,9 +1023,9 @@ async function fitPageBoundary() {
           await P.page.evaluate(() => { window.__f.lateFrom = window.__rec.zoom.length; });
           await P.page.waitForTimeout(3000);
           const r = await P.page.evaluate(stopFrames), was = { ...placed };
-          const found = judgeBoundary(r, mode, sizes, dir, extra, place);
+          const found = judgeBoundary(r, mode, sizes, dir, extra, place, slow);
           const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
-          writeFileSync(logFile, `  ${where}: ${r.calls.length} call(s), pages ${pages.join(',')}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}` : ''}${found.length ? ' FAIL' : ''}\n`, { flag: 'a' });
+          writeFileSync(logFile, `  ${where}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}` : ''}${found.length ? ' FAIL' : ''}\n`, { flag: 'a' });
           if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
           else bad.push(...found.map((b) => `${where}: ${b}`));
           bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
@@ -1028,9 +1033,9 @@ async function fitPageBoundary() {
         } finally { await P.context.close(); }
       };
       const n = sizesOf[doc]?.length ?? 3;
-      await run('a slow wheel scroll to the end', { dir: 1, all: true, mustFail: true, place: true }, (P) => wheelTo(P, 40, atEnd));
+      await run('a slow wheel scroll to the end', { dir: 1, all: true, mustFail: true, place: true, slow: true }, (P) => wheelTo(P, 40, atEnd));
       // back up from the end, the released build flips only at a boundary in the middle (x6, y7)
-      await run('a slow wheel scroll back up from the end', { dir: -1, fromEnd: true, mustFail: doc === 'x6' || doc === 'y7', place: true }, (P) => wheelTo(P, -40, atTop));
+      await run('a slow wheel scroll back up from the end', { dir: -1, fromEnd: true, mustFail: doc === 'x6' || doc === 'y7', place: true, slow: true }, (P) => wheelTo(P, -40, atTop));
       await run('the scroll bar set to the end', { all: true, mustFail: doc === 'd3' }, (P) => P.page.evaluate(() => { const s = document.querySelector('.ui-viewer-scroll'); s.scrollTop = s.scrollHeight; }));
       await run('the scroll bar dragged to the end (20 px a frame)', { dir: 1, place: true }, (P) => P.page.evaluate(drag));
       // from a few start offsets: the reading line meets each boundary at another place in the gap between the pages
