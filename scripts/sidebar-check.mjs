@@ -2032,9 +2032,12 @@ for (const [doc, frame] of [['end100'], ['end300'], ['end560'], ['end600'], ['en
     }
   }
 }
-// scrolls up from N whose restore rests 2 px short of the end in a scroll area of 1000 x 654 px (234 and 235 px; inside
-// the 2 px band, outside the 1 px of the end of the range), and 225 px, inside the window
-for (const s of [225, 234, 235]) er(`end300-B2-N-up-${s}`, 'end300', 'B2', { state: 'N', dir: 'up', s, limit: 1 });
+// a scroll up from N of 225 px, and the scroll up from N whose restore rests more than 1 and at most 2 px short of the
+// end (inside the 2 px band, outside the 1 px of the end of the range), found by trying 180 to 300 px: where it lies
+// depends on the browser and the platform's layout (a scroll a few px longer rests outside the band, where page n - 1 is
+// current by the reading line and the return to the end gives page n again, as everywhere above the end)
+er('end300-B2-N-up-edge', 'end300', 'B2', { state: 'N', dir: 'up', s: 'edge', limit: 1 });
+for (const s of [225]) er(`end300-B2-N-up-${s}`, 'end300', 'B2', { state: 'N', dir: 'up', s, limit: 1 });
 // B2-j: the same from page n - 1 made current by a jump from page 1 whose scroll ends within 2 px of the end: no zoom
 // call where the end view's reading line lies on page n - 1, at most one where it lies below it
 for (const [doc, kind, y, limit] of [['end100', 'hit', 700, 0], ['end300', 'hit', 700, 0], ['end600', 'hit', 700, 1], ['end595', 'hit', 612, 1], ['end595', 'bm', 600, 1]]) {
@@ -2086,7 +2089,7 @@ const MUST_FAIL_050 = [
   'end560-B2-N1-up-20', 'end560-B2-N1-up-40', 'end560-B2-N1-up-80', 'end560-B2-N1-up-160', 'end560-B2-N1-down-1',
   'end560-B2-N1-down-2', 'end560-B2-N1-down-3', 'end560-B2-N1-down-4', 'end560-B2-N1-down-5', 'end560-B2-N1-down-10',
   'end560-B2-N1-down-20', 'end560-B2-N1-down-40', 'end560-B2-N1-down-80', 'end560-B2-N1-down-160',
-  'end300-B2-N-up-225', 'end300-B2-N-up-234', 'end300-B2-N-up-235', 'end300-B3-N1-goToPage', 'end300-B3-N1-thumbnail', 'end300-B3-N1-ArrowRight',
+  'end300-B2-N-up-225', 'end300-B2-N-up-edge', 'end300-B3-N1-goToPage', 'end300-B3-N1-thumbnail', 'end300-B3-N1-ArrowRight',
   'end300-B3-N1-pagebox', 'end560-B3-N1-goToPage', 'end560-B3-N1-thumbnail', 'end560-B3-N1-ArrowRight',
   'end560-B3-N1-pagebox', 'end100-B5', 'end300-B5', 'end560-B5', 'end100-B9-up100', 'end100-B9-up200',
   'end100-B9-up100-End', 'end300-B9-up100', 'end300-B9-up200', 'end300-B9-up400', 'end300-B9-up100-End',
@@ -2113,7 +2116,7 @@ const MUST_FAIL_051 = [
   'end560-B2-N1-up-20', 'end560-B2-N1-up-40', 'end560-B2-N1-up-80', 'end560-B2-N1-up-160', 'end560-B2-N1-down-1',
   'end560-B2-N1-down-2', 'end560-B2-N1-down-3', 'end560-B2-N1-down-4', 'end560-B2-N1-down-5', 'end560-B2-N1-down-10',
   'end560-B2-N1-down-20', 'end560-B2-N1-down-40', 'end560-B2-N1-down-80', 'end560-B2-N1-down-160',
-  'end300-B2-N-up-225', 'end300-B2-N-up-234', 'end300-B2-N-up-235', 'end100-B2j-hit700-up-1', 'end100-B2j-hit700-up-2', 'end100-B2j-hit700-up-3',
+  'end300-B2-N-up-225', 'end300-B2-N-up-edge', 'end100-B2j-hit700-up-1', 'end100-B2j-hit700-up-2', 'end100-B2j-hit700-up-3',
   'end100-B2j-hit700-up-4', 'end100-B2j-hit700-up-5', 'end100-B2j-hit700-up-10', 'end100-B2j-hit700-up-20',
   'end100-B2j-hit700-up-40', 'end100-B2j-hit700-up-80', 'end100-B2j-hit700-up-160', 'end100-B2j-hit700-down-1',
   'end100-B2j-hit700-down-2', 'end100-B2j-hit700-down-3', 'end100-B2j-hit700-down-4', 'end100-B2j-hit700-down-5',
@@ -2208,9 +2211,26 @@ async function endPage(build, row) {
   v.by = async (dy) => { await ev((d) => window.__m.by(d), dy); await v.settle(); };
   // N: the scroll at the end with the last page current (from the top, so that no held page is left)
   v.toN = async () => {
-    await ev(() => window.__m.to(0)); await v.settle();
-    await ev(() => window.__m.to(1e9)); await v.settle();
-    return v.st();
+    let s;
+    for (let i = 0; i < 3; i++) { // (a browser may still be laying out the pages of a document just opened)
+      await ev(() => window.__m.to(0)); await v.settle();
+      await ev(() => window.__m.to(1e9)); await v.settle();
+      s = await v.st();
+      if (s.cur === s.n && s.band) break;
+    }
+    return s;
+  };
+  // the scroll up from N whose restore leaves page n - 1 current more than 1 and at most 2 px short of the end
+  v.edge = async () => {
+    if (v.edgeAt !== undefined) return v.edgeAt;
+    v.edgeAt = null;
+    for (let w = 180; w <= 300; w++) {
+      await v.toN(); await v.by(-w);
+      const x = await v.st(), rest = x.max - x.top;
+      if (x.cur === x.n - 1 && rest > 1 && rest <= 2) { v.edgeAt = w; break; }
+      if (rest > 2) break;
+    }
+    return v.edgeAt;
   };
   // N-1: the smallest of a few scrolls up from N that leaves page n - 1 current with the scroll within 2 px of the end
   v.toN1 = async () => {
@@ -2249,12 +2269,14 @@ async function endRun(build, row) {
   };
   let detail = '';
   if (row.test === 'B2' || row.test === 'B2j') {
+    const S = row.s === 'edge' ? await v.edge() : row.s;
+    if (S === null) return { bad: ['setup: no scroll up of 180 to 300 px from N rests more than 1 and at most 2 px short of the end'], detail };
     const s0 = await start(row.test === 'B2j' ? 'jump' : row.state);
     if (bad.length) return { bad, detail };
     const m = await v.mark(), inputs = [];
     let rest = null; // after the first input: how far short of the end the scroll rests
     for (let r = 0; r < 5; r++) {
-      for (const dy of row.dir === 'up' ? [-row.s, row.s] : [row.s, -row.s]) {
+      for (const dy of row.dir === 'up' ? [-S, S] : [S, -S]) {
         const mi = await v.mark(); await v.by(dy); inputs.push(await v.since(mi));
         if (rest === null) { const x = await v.st(); rest = Math.round((x.max - x.top) * 100) / 100; }
       }
@@ -2265,7 +2287,7 @@ async function endRun(build, row) {
     if (two) bad.push(`${two} input(s) with two or more zoom calls`);
     const aba = inputs.filter((x) => x.pages.some((p, i) => i >= 2 && p === x.pages[i - 2] && p !== x.pages[i - 1])).length;
     if (aba) bad.push(`${aba} input(s) with a page sequence A, B, A`);
-    detail = `from page ${s0.cur}: pages [${all.pages.join(',')}], ${all.zooms.length} zoom calls; end page ${e.cur}; after the first input ${rest} px short of the end`;
+    detail = `${row.s === 'edge' ? `s ${S}, ` : ''}from page ${s0.cur}: pages [${all.pages.join(',')}], ${all.zooms.length} zoom calls; end page ${e.cur}; after the first input ${rest} px short of the end`;
   } else if (row.test === 'B3') {
     const s0 = await start(row.from);
     if (bad.length) return { bad, detail };
