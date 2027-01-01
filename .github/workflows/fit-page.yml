@@ -49,7 +49,7 @@ jobs:
       - name: Check this build
         run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/6 --boundary-seed $(( ${{ github.run_number }} * 100 + ${{ matrix.try }} )) --work node_modules/.tmp/fit-page
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-${{ matrix.part }}-${{ matrix.try }}
@@ -85,7 +85,7 @@ jobs:
       - name: Check this build
         run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/7 --boundary-seed $(( ${{ github.run_number }} * 100 ))${{ matrix.browser == 'webkit' && ' --wheel-place-step' || '' }} --work node_modules/.tmp/fit-page
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-${{ matrix.browser }}-${{ matrix.part }}
@@ -123,7 +123,7 @@ jobs:
       - name: Check this build
         run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-sweep --boundary-part ${{ matrix.part }}/3 --work node_modules/.tmp/fit-page
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-gap-sweep-${{ matrix.browser }}-${{ matrix.part }}
@@ -161,7 +161,7 @@ jobs:
       - name: Check this build
         run: npm run check:sidebar -- --only "fit-page jump" --no-compare --browser ${{ matrix.browser }} --jump-rows "E595-hit600-P0|E595-hit600-N|E595-link600-|M595-hit630-P0|M595-hit630-L|M595-hit620-fit-width-sw1500" --work node_modules/.tmp/fit-page-jump
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-jump-${{ matrix.browser }}
@@ -199,7 +199,7 @@ jobs:
       - name: Check that the released build fails the named rows
         run: npm run check:sidebar -- --only "fit-page jump" --jump-on base --base ${{ matrix.base }} --browser ${{ matrix.browser }} --jump-tries 3 --jump-rows "E595-hit600-P0|E595-hit600-N|E595-link600-|M595-hit630-P0|M595-hit630-L|M595-hit620-fit-width-sw1500" --work node_modules/.tmp/fit-page-jump-base
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-jump-released-${{ matrix.browser }}-${{ matrix.base }}
