@@ -1,0 +1,11 @@
+[
+  { "docs": "d3,m5", "name": "every row", "rows": "at fit-page" },
+  { "docs": "x6", "name": "the wheel down to just before a page", "rows": "the wheel down to just before" },
+  { "docs": "x6", "name": "the wheel down to just after a page", "rows": "the wheel down to just after" },
+  { "docs": "x6", "name": "the wheel up and the slow walks", "rows": "the wheel up|slow wheel|the wheel to" },
+  { "docs": "x6", "name": "the other inputs", "rows": "the scroll bar|the gap|Page Down|End (an|thumbnail" },
+  { "docs": "y7", "name": "the wheel up", "rows": "the wheel up" },
+  { "docs": "y7", "name": "the wheel down to just after a page", "rows": "the wheel down to just after" },
+  { "docs": "y7", "name": "the wheel down to just before a page and the slow walks", "rows": "the wheel down to just before|slow wheel|the wheel to" },
+  { "docs": "y7", "name": "the other inputs", "rows": "the scroll bar|the gap|Page Down|End (an|thumbnail" }
+]
