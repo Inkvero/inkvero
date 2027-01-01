@@ -228,6 +228,7 @@ const EMPTY_SIG = await emptySigFieldPdf();
   for (const [name, what, want] of [
     ['modulus', 'an RSA key whose modulus is not the product of its primes', { kind: undefined, text: /Invalid RSA private key/ }],
     ['bigprime', 'an RSA key with a prime over 8192 bits', { kind: undefined, text: /Invalid RSA private key/ }],
+    ['zeroprime', 'an RSA key with a prime of 0 and the real modulus', { kind: undefined, text: /Invalid RSA private key/ }],
     // pinned as measured: forge 1.7 no longer reads this certificate, and the message for an unreadable certificate of an RSA key
     // ("a key type that cannot sign here yet (RSA)") is not the right one for this file
     ['extra', 'a certificate with an element after its signature', { kind: 'keytype', text: /cannot sign here yet/ }],

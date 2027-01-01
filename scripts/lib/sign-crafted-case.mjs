@@ -1,5 +1,5 @@
 // One crafted certificate file, run in its own process so that a file that blocks cannot block the caller:
-//   node scripts/lib/sign-crafted-case.mjs <modulus|bigprime|extra|zeroprime|n15|n1>
+//   node scripts/lib/sign-crafted-case.mjs <modulus|bigprime|extra|zeroprime|zeroprime_n0|smallprime|n15|n1>
 // Builds the file with node-forge, signs a one-page document with it through the editor's signing code and prints one JSON line:
 //   { case, result: 'refused' | 'signed', kind, message, ms }
 // Used by scripts/test-sign.mjs (which kills it after its own limit) and for measuring other node-forge versions.
@@ -66,11 +66,22 @@ const builders = {
     const key = forge.pki.setRsaPrivateKey(n, k.e, new BigInteger('65539'), p, q, new BigInteger('3'), new BigInteger('5'), new BigInteger('7'));
     return pack(key, certFor(forge.pki.setRsaPublicKey(n, k.e)));
   },
-  // a prime of 0 (n is then 0, the product of the primes)
-  zeroprime: () => {
+  // a prime of 0 with the modulus 0 (the product of the primes)
+  zeroprime_n0: () => {
     const z = new BigInteger('0'), n = z.multiply(k.q);
     const key = forge.pki.setRsaPrivateKey(n, k.e, new BigInteger('3'), z, k.q, new BigInteger('1'), new BigInteger('1'), new BigInteger('1'));
     return pack(key, certFor(forge.pki.setRsaPublicKey(n, k.e)));
+  },
+  // a prime of 0 with the real modulus and every other number of a real key
+  zeroprime: () => {
+    const key = forge.pki.setRsaPrivateKey(k.n, k.e, k.d, new BigInteger('0'), k.q, k.dP, k.dQ, k.qInv);
+    return pack(key, certFor(keys.publicKey));
+  },
+  // a small prime p = 3 and n = 3q, a valid product (measured only)
+  smallprime: () => {
+    const q = oddOfBits(1024, 5), p = new BigInteger('3');
+    const key = forge.pki.setRsaPrivateKey(p.multiply(q), k.e, k.d, p, q, new BigInteger('1'), k.dQ.mod(q), new BigInteger('1'));
+    return pack(key, certFor(forge.pki.setRsaPublicKey(p.multiply(q), k.e)));
   },
   // a very small modulus: n = 15 = 3 * 5, with exponents that match (e = 3, d = 3 modulo 8)
   n15: () => {
