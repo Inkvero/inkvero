@@ -127,6 +127,9 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   const pagesEl = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const mode = useRef<ViewerZoom>(initialZoom);
+  // The scrollTop that the zoom's own restore left after a change of the current page, or that a jump in 'fit-page'
+  // left: that scroll does not choose the current page again; the next one that moves does.
+  const kept = useRef(NaN);
   // The place to show once a zoom change is drawn: a fraction of a page's height or a `top` on it, and a hit's extent.
   const anchor = useRef<Place | null>(null);
   // The last explicit scroll target, with the scrollTop it left (or that the last zoom left). When a fit mode follows a
@@ -152,6 +155,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   // The zoom mode: kept in a ref for the handlers and as state so that a change is shown and reported.
   const setMode = (z: ViewerZoom) => {
     const m = typeof z === 'number' ? clampZoom(z) : z;
+    if (mode.current === 'fit-page' && m !== 'fit-page') kept.current = NaN; // a jump's held page ends with the mode
     mode.current = m;
     setZoomMode(m);
   };
@@ -184,6 +188,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       setMode(latest.current.initialZoom ?? 'fit-width');
       anchor.current = { index: Math.min(pdf.numPages, Math.max(1, latest.current.initialPage ?? 1)) - 1, frac: 0 };
       fit.current = -1;
+      kept.current = NaN;
       setCurrent(0);
       setStatus({ kind: 'ready', doc: { pdf, bytes, name, sizes } });
       const title = await documentTitle(pdf);
@@ -210,10 +215,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   }, [file, fileName, resolved, webAssembly]);
 
   // ---- scrolling: current page and which pages to render ----------------------------------------------------------
-  // The page fit-page was last fitted to (-1: none since the document was opened), and the scrollTop that the zoom's
-  // own restore left after a change of the current page: that scroll does not choose the current page again; the next
-  // one that moves does.
-  const fit = useRef(-1), kept = useRef(NaN);
+  // The page fit-page was last fitted to (-1: none since the document was opened).
+  const fit = useRef(-1);
   const track = useCallback(() => {
     const el = scroller.current, pages = pagesEl.current;
     if (!el || !pages || !pages.children.length) return;
@@ -223,6 +226,9 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     const a = firstBelow(kids, top - h), b = firstBelow(kids, top + 2 * h);
     setNear((r) => (r[0] === a && r[1] === b ? r : [a, b]));
   }, []);
+  // In 'fit-page' the page jumped to stays current until the next scroll that moves, wherever the reading line falls:
+  // choosing the page under the line would fit another page, whose fit moves the line back, without end.
+  const hold = (el: HTMLElement, i: number) => { if (mode.current === 'fit-page') { kept.current = el.scrollTop; setCurrent(i); } };
 
   // ---- zoom -----------------------------------------------------------------------------------------------------
   /** The zoom a mode stands for in the current scroll area. */
@@ -273,6 +279,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     // top when the line was in the gap above it), so that a scroll on the same way does not choose the page before
     el.scrollTop = a.top !== undefined ? p.offsetTop + a.top * zoom - 8 : a.end ? el.scrollHeight : p.offsetTop + (a.r ? Math.min(Math.max(a.frac * p.offsetHeight, 1), p.offsetHeight - 1) - a.r : a.frac * p.offsetHeight);
     if (a.r! >= 0) kept.current = el.scrollTop;
+    else if (target.current) hold(el, target.current.index);
     if (a.xs) showX(el, p, a.xs[0], a.xs[1], zoom);
     if (target.current) target.current.at = el.scrollTop; // nothing scrolled since the target: it stays
     track();
@@ -353,6 +360,8 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     // a zoom change not drawn yet would put back the place kept before this scroll: this place replaces it
     const t = (target.current = { index: i, frac: 0, top: top ?? 0, at: el.scrollTop });
     if (anchor.current) anchor.current = t;
+    kept.current = NaN;
+    hold(el, i);
     track();
     if (box) setFlash({ page: i, box });
   }, [doc, track]);
