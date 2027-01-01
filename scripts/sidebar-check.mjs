@@ -962,7 +962,7 @@ export function use(): number { viewer.current?.goToPage(2); viewer.current?.set
 // rest landing after the last frame), to the place in the first frame drawn at the new zoom.
 const startFrames = () => {
   const sc = document.querySelector('.ui-viewer-scroll');
-  const f = (window.__f = { frames: [], z0: window.__rec.zoom.length, run: true });
+  const f = (window.__f = { frames: [], writes: [], wheels: 0, z0: window.__rec.zoom.length, run: true });
   let sampling = false;
   const tick = () => {
     if (!f.run) return;
@@ -981,8 +981,10 @@ const startFrames = () => {
     if (i < 0) i = kids.length - 1;
     const k = kids[i];
     // (inside the viewer's own update its handle can be detached for a moment: the current page is the last one seen)
+    // st: the scroll; wheels: the wheel events so far; ot, oh, cy: the top and height of the page at the reading line and the
+    // line's distance below the top of the area (to place another scroll on that page)
     f.frames.push({ cur: window.__viewer ? window.__viewer.getCurrentPage() : f.frames.at(-1)?.cur, w: kids[0]?.offsetWidth ?? 0, rl: i + 1, frac: k ? (y - k.offsetTop) / Math.max(1, k.offsetHeight) : 0,
-      top: sc.scrollTop < 1, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1, kind, foreign });
+      top: sc.scrollTop < 1, end: sc.scrollTop >= sc.scrollHeight - sc.clientHeight - 1, kind, foreign, st: sc.scrollTop, wheels: f.wheels, ot: k ? k.offsetTop : 0, oh: k ? k.offsetHeight : 0, cy: sc.clientHeight * 0.3 });
     sampling = was;
   };
   // the page that would be current with the scroll at y: the viewer's rule (the reading line, or at the end of the
@@ -1006,14 +1008,29 @@ const startFrames = () => {
     set(v) {
       if (!f.own) foreign = true;
       top.set.call(this, v);
+      // a write the check did not make: where it is in the samples, the wheel events so far, and the scroll it left
+      if (!f.own && f.run) f.writes.push({ i: f.frames.length, v: top.get.call(this), wheels: f.wheels, how: 'set' });
     },
   });
+  // every other way to scroll the area (or something in it) is a write too, and is never taken for the user's own scroll
+  const hook = (name, applies) => {
+    const orig = Element.prototype[name];
+    Element.prototype[name] = function hooked(...args) {
+      const result = orig.apply(this, args);
+      if (f.run && !f.own && applies(this)) { foreign = true; f.writes.push({ i: f.frames.length, v: top.get.call(sc), wheels: f.wheels, how: name }); }
+      return result;
+    };
+  };
+  for (const name of ['scrollTo', 'scrollBy', 'scroll']) hook(name, (el) => el === sc || sc.contains(el));
+  hook('scrollIntoView', (el) => sc.contains(el));
+  // each wheel step, as the browser dispatches it
+  sc.addEventListener('wheel', () => { f.wheels++; }, { passive: true, capture: true });
   tick(); // the state before the input
 };
 const stopFrames = () => {
   const f = window.__f, sc = document.querySelector('.ui-viewer-scroll');
   f.run = false;
-  return { frames: f.frames, mark: f.mark, markSize: f.markSize, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
+  return { frames: f.frames, writes: f.writes, mark: f.mark, markSize: f.markSize, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
 };
 
 // In the page, the gap rows at the boundary after page k (see "fit-page boundary" above): for each d in d0 to d1 (null:
@@ -1074,10 +1091,85 @@ function judgeGap(cs, k, dir) {
   return bad;
 }
 
+/** The place clause of one case (the wheel rows and the scroll bar's): across each zoom in 'fit-page' the reading line
+ *  keeps its place on the page. Before: the last sample at the old zoom that is a frame, a step of the check, or a
+ *  read of the scroll that follows no write the check did not make. After: with `later` false the first frame at the new
+ *  zoom (the old sampling, kept to count beside the new one); with `later` true the first frame at which the scroll
+ *  has been still for 2 frames, or the last frame before the next wheel step, the next step of the check, a later
+ *  zoom or the end of the row. The exemptions (another current page, the end, the top, the gap) are always decided on
+ *  the first frame. A wheel step that the browser applies in parts (Linux WebKit: two or three) lets a part land after
+ *  the viewer's restore: P2, the native movement between the restore's write and the later frame, is taken out of the
+ *  place only when it belongs to the step in progress: it goes the way of the wheel, no wheel event and no other write
+ *  (the setter, scrollTo, scrollBy, scrollIntoView on the area) came between the restore and the later frame, and P1,
+ *  the part of the step that landed before the viewer read the scroll, plus P2 is at most one step (40 px) and 1. */
+function placeClause(r, sizes, dir, slow, where, later) {
+  const bad = [], count = { compared: 0, end: 0, top: 0, gap: 0, moved: 0 }, fs = r.frames, ws = r.writes ?? [];
+  let a = null, ia = -1;
+  for (let ib = 0; ib < fs.length; ib++) {
+    const b = fs[ib];
+    if (!(a && a.w && b.w && b.w !== a.w)) { if (b.kind !== 'r' || !b.foreign) { a = b; ia = ib; } continue; }
+    if (b.kind !== 'f') continue;
+    const was = a, wasIndex = ia;
+    a = b; ia = ib;
+    if (was.cur !== b.cur) { count.moved++; continue; }
+    if (was.end && !b.end) { if (!bad.length) bad.push(`across the zoom (page 1 ${was.w} to ${b.w} px wide) the scroll left the end of its range`); continue; }
+    // at an end of the range the end is kept; a reading line in the gap above a page has no place on it to keep
+    if (b.end || b.top || was.frac < 0) { count[b.end ? 'end' : b.top ? 'top' : 'gap']++; continue; }
+    count.compared++;
+    let after = b, native = 0;
+    if (later) {
+      // the later frame: still for 2 frames, or the last one before the next wheel step, the check's own step, a later zoom
+      let ic = ib, still = 0;
+      for (let j = ib + 1; j < fs.length; j++) {
+        const x = fs[j];
+        if (x.w !== b.w || x.wheels !== b.wheels || x.kind === 's') break;
+        if (x.kind !== 'f') continue;
+        still = x.st === fs[ic].st ? still + 1 : 0;
+        ic = j;
+        if (still >= 2) break;
+      }
+      after = fs[ic];
+      // the restore: the last write the check did not make before the first frame at the new zoom, after the sample before
+      const restore = ws.filter((w) => w.i <= ib && w.i > wasIndex).at(-1);
+      if (restore && restore.how === 'set') {
+        const between = ws.some((w) => w.i > ib && w.i <= ic); // any write after the first frame: nothing is taken out
+        const p2 = (after.st - restore.v) * dir;
+        if (p2 > 0) {
+          nativeStats.withNative++;
+          nativeStats.max = Math.max(nativeStats.max, p2);
+        }
+        nativeStats.zooms++;
+        // P1: what the step in progress had moved by the time the viewer read the scroll
+        let start = wasIndex;
+        while (start > 0 && fs[start].wheels >= restore.wheels) start--;
+        const p1 = (was.st - fs[start].st) * dir;
+        if (p2 > 0 && !between && b.wheels === restore.wheels && after.wheels === restore.wheels && dir && slow && p1 >= 0 && p1 + p2 <= 41) {
+          // the reading line's place at the restore, on the page it lies on at the later frame
+          const y = restore.v + after.cy;
+          if (y >= after.ot && y < after.ot + after.oh) { after = { ...after, rl: after.rl, frac: (y - after.ot) / Math.max(1, after.oh) }; native = p2; }
+        }
+      } else nativeStats.zooms++;
+    }
+    if (was.rl !== after.rl || Math.abs(was.frac - after.frac) >= 0.01) {
+      // the wheel rows (slow) only, with the option: one wheel step (40 px at the new zoom, as a fraction of the
+      // page's height there) the way the wheel goes, on the same page, is allowed and printed
+      const step = 40 / (sizes[b.rl - 1][1] * (b.w / sizes[0][0]));
+      if (WHEEL_PLACE_STEP && slow && was.rl === after.rl && (after.frac - was.frac) * dir > 0 && Math.abs(after.frac - was.frac) <= step) {
+        if (later) wheelStepAllowed.push(`${where}: across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${after.rl} at ${after.frac.toFixed(3)}, within one wheel step (${step.toFixed(3)})`);
+        continue;
+      }
+      if (!bad.length) bad.push(`across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${after.rl} at ${after.frac.toFixed(3)}${native ? ` (after ${native.toFixed(0)} px of the user's own scroll were taken out)` : ''}`);
+    }
+  }
+  return { bad, count };
+}
+
 /** The rules for one case. `sizes`: the pages' sizes; `dir`: 1 or -1 for input that goes one way, 0 for a jump;
  *  `extra`: the calls a sidebar or width change may add; `place`: the input moves the scroll only between frames (the
  *  wheel in steps, the scroll bar), so the reading place across a zoom can be compared frame to frame. */
 const placed = { compared: 0, end: 0, top: 0, gap: 0, moved: 0 }; // the zooms drawn in the place rows, by how judged
+const placedOld = { compared: 0, end: 0, top: 0, gap: 0, moved: 0 }; // the same, counted by the first frame alone (the old sampling, beside the new)
+const nativeStats = { zooms: 0, withNative: 0, max: 0, taken: 0 }; // P2, the user's own native scroll after a zoom's restore: zooms compared, with P2 > 0, the largest, taken out
 const wheelStepAllowed = []; // with --wheel-place-step: the places moved by at most one wheel step, by row
 const gapStats = { cases: 0, bad: 0 }; // the gap rows' cases and their problems
 function judgeBoundary(r, mode, sizes, dir, extra, place, slow, where) {
@@ -1112,31 +1204,16 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow, where) {
   if (after.length > 3) bad.push(`the current page changed ${after.length - 1} times after the sidebar or width change or the step back: ${after.slice(0, 16).join(',')}`);
   if (!dir && pages.length > 3) bad.push(`the current page changed ${pages.length - 1} times after one jump: ${pages.slice(0, 16).join(',')}`);
   if (mode === 'fit-page' && place) {
-    // before: the last sample at the old zoom that is a frame, a step of the check, or a read of the scroll that follows
-    // no write the check did not make; after: the first frame at the new zoom (reads in between are neither)
-    let a = null;
-    for (const b of r.frames) {
-      if (!(a && a.w && b.w && b.w !== a.w)) { if (b.kind !== 'r' || !b.foreign) a = b; continue; }
-      if (b.kind !== 'f') continue;
-      const was = a;
-      a = b;
-      if (was.cur !== b.cur) { placed.moved++; continue; }
-      if (was.end && !b.end) { bad.push(`across the zoom (page 1 ${was.w} to ${b.w} px wide) the scroll left the end of its range`); break; }
-      // at an end of the range the end is kept; a reading line in the gap above a page has no place on it to keep
-      if (b.end || b.top || was.frac < 0) { placed[b.end ? 'end' : b.top ? 'top' : 'gap']++; continue; }
-      placed.compared++;
-      if (was.rl !== b.rl || Math.abs(was.frac - b.frac) >= 0.01) {
-        // the wheel rows (slow) only, with the option: one wheel step (40 px at the new zoom, as a fraction of the
-        // page's height there) the way the wheel goes, on the same page, is allowed and printed
-        const step = 40 / (sizes[b.rl - 1][1] * (b.w / sizes[0][0]));
-        if (WHEEL_PLACE_STEP && slow && was.rl === b.rl && (b.frac - was.frac) * dir > 0 && Math.abs(b.frac - was.frac) <= step) {
-          wheelStepAllowed.push(`${where}: across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}, within one wheel step (${step.toFixed(3)})`);
-          continue;
-        }
-        bad.push(`across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${b.rl} at ${b.frac.toFixed(3)}`);
-        break;
-      }
+    const now = placeClause(r, sizes, dir, slow, where, true), before = placeClause(r, sizes, dir, slow, where, false);
+    bad.push(...now.bad);
+    for (const k of Object.keys(placed)) {
+      placed[k] += now.count[k];
+      placedOld[k] += before.count[k];
+      // the new sampling changes only which frame the place is read in: what it counts must be what the first frame gives
+      if (now.count[k] !== before.count[k]) bad.push(`the new sampling counted ${now.count[k]} zooms as "${k}", the first frame alone ${before.count[k]}`);
     }
+    // the old sampling would have failed this row and the new one did not: the native scroll after the restore was taken out
+    if (before.bad.length && !now.bad.length) { nativeStats.taken++; log(`  ${where}: the first frame alone would fail (${before.bad[0]}); with the user's own native scroll taken out it holds`); }
   }
   return bad;
 }
@@ -1513,11 +1590,11 @@ async function fitPageBoundary() {
             await P.page.waitForTimeout(1000);
             await P.page.evaluate(() => { window.__f.lateFrom = window.__rec.zoom.length; });
             await P.page.waitForTimeout(3000);
-            const r = await P.page.evaluate(stopFrames), was = { ...placed };
+            const r = await P.page.evaluate(stopFrames), was = { ...placed }, wasN = { ...nativeStats };
             const found = judgeBoundary(r, mode, ptOf[doc], dir, extra, place, slow, where);
             if (typeof miss === 'string' && miss) found.push(miss);
             const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
-            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}` : ''}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
+            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}, own native scroll after the restore on ${nativeStats.withNative - wasN.withNative} of ${nativeStats.zooms - wasN.zooms} zooms, largest ${nativeStats.max.toFixed(0)} px` : ''}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
             if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
             else bad.push(...found.map((b) => `${where}${t ? ` (try ${t + 1})` : ''}: ${b}`));
             bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
@@ -2051,7 +2128,7 @@ if (ONLY?.includes('fit-page boundary')) {
     verdict('fit-page boundary', ok, ok ? `the ${r.failedOnBase.length} of ${named} cases named as flipping on the released build fail there` : `on the released build ${r.failedOnBase.length} of ${named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else {
     if (WHEEL_PLACE_STEP) for (const w of wheelStepAllowed) log(`allowed (one wheel step): ${w}`);
-    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the gap rows: ${gapStats.cases} cases`);
+    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the user's own native scroll after a zoom's restore: ${nativeStats.withNative} of ${nativeStats.zooms} zooms, the largest ${nativeStats.max.toFixed(0)} px, taken out of ${nativeStats.taken} row(s); the gap rows: ${gapStats.cases} cases`);
   }
 }
 if (ONLY?.includes('fit-page jump')) {
