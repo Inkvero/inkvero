@@ -196,7 +196,7 @@ jobs:
       - name: Check this build
         run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/6 --boundary-seed $(( ${{ github.run_number }} * 100 )) --work node_modules/.tmp/fit-page
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-${{ matrix.part }}
@@ -232,7 +232,7 @@ jobs:
       - name: Check this build
         run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-rows "at fit-width|at 1," --boundary-part ${{ matrix.part }}/10 --boundary-seed $(( ${{ github.run_number }} * 100 )) --work node_modules/.tmp/fit-page
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-controls-${{ matrix.part }}
@@ -275,7 +275,7 @@ jobs:
       - name: Check that the released build fails the named rows
         run: npm run check:sidebar -- --only "fit-page boundary" --boundary-on base --base 0.4.2 --boundary-docs ${{ matrix.docs }} --boundary-rows "${{ matrix.rows }}" --work node_modules/.tmp/fit-page-base
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-released-${{ strategy.job-index }}
@@ -314,7 +314,7 @@ jobs:
       - name: Check this build
         run: npm run check:sidebar -- --only "fit-page jump" --base 0.5.0 --jump-part ${{ matrix.part }}/4 --work node_modules/.tmp/fit-page-jump
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-jump-${{ matrix.part }}
@@ -351,7 +351,7 @@ jobs:
       - name: Check that the released build fails the named rows
         run: npm run check:sidebar -- --only "fit-page jump" --jump-on base --base ${{ matrix.base }} --jump-tries 3 --work node_modules/.tmp/fit-page-jump-base
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: fit-page-jump-released-${{ matrix.base }}
@@ -402,7 +402,7 @@ jobs:
         if: always()
         run: node scripts/search-check.mjs --only sequences --sequences 20 --seed ${{ steps.seeds.outputs.fresh }} --base 0.4.2 --no-compare --work node_modules/.tmp/search-fresh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: search-sequences-${{ matrix.block }}
@@ -452,7 +452,7 @@ jobs:
         if: always()
         run: node scripts/sidebar-check.mjs --only sequences --sequences 20 --seed ${{ steps.seeds.outputs.fresh }} --base 0.4.2 --no-compare --work node_modules/.tmp/sidebar-fresh
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: sidebar-sequences-${{ matrix.block }}
