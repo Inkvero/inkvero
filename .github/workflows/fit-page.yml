@@ -7,6 +7,10 @@ name: Fit-page boundary
 # scripts or this file change, or when started by hand.
 on:
   workflow_dispatch:
+    inputs:
+      webkit_tries:
+        description: 'The tries of each WebKit part, as a JSON list; the proof run without the wheel allowance is [1,2,3,4,5,6,7,8,9,10]'
+        default: '[1]'
   pull_request:
     paths:
       - 'packages/pdf-viewer/src/**'
@@ -59,15 +63,29 @@ jobs:
             node_modules/.tmp/fit-page/report.json
           retention-days: 30
 
+  # The jobs of the WebKit and Firefox run: WebKit once per part, or as often as webkit_tries says, Firefox once.
+  browsers-plan:
+    name: Viewer fit-page boundary, the WebKit and Firefox jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.jobs.outputs.matrix }}
+    steps:
+      - id: jobs
+        env:
+          TRIES: ${{ inputs.webkit_tries || '[1]' }}
+        run: |
+          echo "matrix=$(jq -nc --argjson tries "$TRIES" '[range(1;8) as $part | ({browser: "firefox", part: $part, try: 1}), ($tries[] as $try | {browser: "webkit", part: $part, try: $try})]')" >> "$GITHUB_OUTPUT"
+
   browsers:
-    name: Viewer fit-page boundary, part ${{ matrix.part }} of 7 (${{ matrix.browser }})
+    name: Viewer fit-page boundary, part ${{ matrix.part }} of 7 (${{ matrix.browser }})${{ matrix.try > 1 && format(', try {0}', matrix.try) || '' }}
+    needs: browsers-plan
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        browser: [webkit, firefox]
-        part: [1, 2, 3, 4, 5, 6, 7]
+        include: ${{ fromJSON(needs.browsers-plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -84,12 +102,12 @@ jobs:
         run: npx playwright-core install --with-deps ${{ matrix.browser }}
 
       - name: Check this build
-        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/7 --boundary-seed $(( ${{ github.run_number }} * 100 ))${{ matrix.browser == 'webkit' && ' --wheel-place-step' || '' }} --work node_modules/.tmp/fit-page
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/7 --boundary-seed $(( ${{ (github.event_name == 'workflow_dispatch' && inputs.webkit_tries != '[1]') && '2027010100' || format('{0}00', github.run_number) }} + ${{ matrix.try }} )) --work node_modules/.tmp/fit-page
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: fit-page-${{ matrix.browser }}-${{ matrix.part }}
+          name: fit-page-${{ matrix.browser }}-${{ matrix.part }}${{ matrix.try > 1 && format('-try-{0}', matrix.try) || '' }}
           path: |
             node_modules/.tmp/fit-page/log.txt
             node_modules/.tmp/fit-page/report.json
