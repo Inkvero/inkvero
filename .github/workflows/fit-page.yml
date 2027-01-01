@@ -102,7 +102,7 @@ jobs:
         run: npx playwright-core install --with-deps ${{ matrix.browser }}
 
       - name: Check this build
-        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/7 --boundary-seed $(( ${{ (github.event_name == 'workflow_dispatch' && inputs.webkit_tries != '[1]') && '2027010100' || format('{0}00', github.run_number) }} + ${{ matrix.try }} )) --work node_modules/.tmp/fit-page
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --browser ${{ matrix.browser }} --boundary-rows "at fit-page" --boundary-part ${{ matrix.part }}/7 ${{ matrix.browser == 'webkit' && '--wheel-place-step ' || '' }}--boundary-seed $(( ${{ (github.event_name == 'workflow_dispatch' && inputs.webkit_tries != '[1]') && '2027010100' || format('{0}00', github.run_number) }} + ${{ matrix.try }} )) --work node_modules/.tmp/fit-page
 
       - uses: actions/upload-artifact@v4
         if: always()
