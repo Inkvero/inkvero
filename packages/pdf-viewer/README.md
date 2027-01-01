@@ -100,7 +100,7 @@ viewer.current?.getCurrentPage(); viewer.current?.getPageCount();
 | `getZoom()` | `{ zoom, scale }` | The zoom mode as set and the factor pages are drawn at, as shown. |
 | `print()` | `Promise<void>` | Print the original file. |
 | `download()` | | Save the original file. |
-| `getCurrentPage()` | `number` | The page shown now (1-based; 0 while nothing is open). |
+| `getCurrentPage()` | `number` | The page shown now (1-based; 0 while nothing is open): the page under the reading line, about a third down the view; in `"fit-page"`, after a jump, the page jumped to until the reader scrolls. |
 | `getPageCount()` | `number` | |
 
 ### Your own search field

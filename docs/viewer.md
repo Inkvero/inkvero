@@ -54,6 +54,11 @@ For zoom controls, `getZoom()` gives the mode and the factor pages are drawn at,
 called once per change, whatever caused it (the toolbar, `setZoom`, the keys, Ctrl/⌘ + wheel, or a fit mode following
 the viewer's size). See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
 
+The current page (`onPageChange`, `getCurrentPage()`) is the page under the reading line, about a third down the view.
+In `"fit-page"` a jump (a search match, a bookmark, a link, `goToPage`, a thumbnail, the page number field or the arrow
+keys) makes the page jumped to current and fits it, also when the place is low on its page, and that page stays current
+until the reader scrolls; the first scroll of 1 px or more goes back to the reading line.
+
 For a sidebar button of your own, `getSidebar()` and `setSidebar()` on the handle drive the sidebar, and `onSidebarChange` reports every change; or hold the state in your own code with the controlled `sidebarState` prop. The rules, and two full examples, are in the package README section [Your own sidebar button](../packages/pdf-viewer/README.md#your-own-sidebar-button).
 
 ## Texts and languages
