@@ -1062,7 +1062,7 @@ const startFrames = () => {
 const stopFrames = () => {
   const f = window.__f, sc = document.querySelector('.ui-viewer-scroll');
   f.run = false;
-  return { frames: f.frames, writes: f.writes, mark: f.mark, markSize: f.markSize, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
+  return { frames: f.frames, writes: f.writes, mark: f.mark, mark2: f.mark2, markSize: f.markSize, calls: window.__rec.zoom.slice(f.z0), late: window.__rec.zoom.length - f.lateFrom, zoom: window.__viewer.getZoom(), w: sc.clientWidth, h: sc.clientHeight };
 };
 
 // In the page, the gap rows at the boundary after page k (see "fit-page boundary" above): for each d in d0 to d1 (null:
@@ -1202,6 +1202,36 @@ function placeClause(r, sizes, dir, slow, where, later) {
   return { bad, count };
 }
 
+// The rule for the pages after a sidebar or width change or a step back (from frame `mark`), in addition to the cap of
+// at most 3 pages after it. A sidebar change (or a jump, then the sidebar): at most one change of the current page, and no
+// return to a page left after the mark. A width change (the width 760 px from `mark`, 1000 px again from `mark2`): in
+// each part at most one change and no return, the page at the end the page at the mark, so a return across the second mark
+// is only "the page at 760 px, then back to the page before the mark". A step back up after a wheel step down: at most one
+// change, to the page before, no return. MARK_RULE_ENFORCING false: the rule is computed and printed, and fails nothing.
+const MARK_RULE_ENFORCING = false;
+const markStats = { judged: 0, wouldFail: 0 };
+let markLog = ''; // the pages after the marks of the row just judged, for its line in the log
+function markRule(r, extra, dir) {
+  if (r.mark === undefined) return { text: '', bad: '' };
+  const fs = r.frames, pagesOf = (a) => a.map((x) => x.cur).filter((c, i, l) => i === 0 || c !== l[i - 1]);
+  const from = Math.max(0, r.mark - 1); // the page at the mark: the last frame before it
+  const returned = (list) => list.some((c, i) => list.indexOf(c) !== i);
+  const at = fs[from]?.cur;
+  if (extra === 2 && r.mark2 !== undefined) {
+    const p1 = pagesOf(fs.slice(from, r.mark2)), p2 = pagesOf(fs.slice(Math.max(0, r.mark2 - 1))), text = `, pages after the mark ${p1.join(',')}, after the second mark ${p2.join(',')}`;
+    let bad = '';
+    if (p1.length > 2 || returned(p1)) bad = `at the width 760 px the current page changed ${p1.length - 1} times after the mark (${p1.slice(0, 16).join(',')}), one change and no return wanted`;
+    else if (p2.length > 2 || returned(p2)) bad = `at the width 1000 px again the current page changed ${p2.length - 1} times (${p2.slice(0, 16).join(',')}), one change and no return wanted`;
+    else if (p2.at(-1) !== at) bad = `the current page ${p2.at(-1)} at the end, the page at the mark was ${at} (${p1.join(',')} then ${p2.join(',')})`;
+    return { text, bad };
+  }
+  const p = pagesOf(fs.slice(from)), text = `, pages after the mark ${p.join(',')}`;
+  let bad = '';
+  if (p.length > 2 || returned(p)) bad = `the current page changed ${p.length - 1} times after the ${extra === 1 ? 'sidebar change' : 'step back'} (${p.slice(0, 16).join(',')}), one change and no return wanted`;
+  else if (extra === 0 && p.length === 2 && p[1] !== p[0] - dir) bad = `the step back went from page ${p[0]} to page ${p[1]}, page ${p[0] - dir} wanted`;
+  return { text, bad };
+}
+
 /** The rules for one case. `sizes`: the pages' sizes; `dir`: 1 or -1 for input that goes one way, 0 for a jump;
  *  `extra`: the calls a sidebar or width change may add; `place`: the input moves the scroll only between frames (the
  *  wheel in steps, the scroll bar), so the reading place across a zoom can be compared frame to frame. */
@@ -1240,6 +1270,14 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow, where) {
   const way = r.mark === undefined ? pages : upTo(r.frames.slice(0, r.mark + 1)), after = r.mark === undefined ? [] : upTo(r.frames.slice(r.mark));
   if (dir && !way.every((c, i) => i === 0 || (dir > 0 ? c > way[i - 1] : c < way[i - 1]))) bad.push(`the current page went back: ${way.slice(0, 16).join(',')}`);
   if (after.length > 3) bad.push(`the current page changed ${after.length - 1} times after the sidebar or width change or the step back: ${after.slice(0, 16).join(',')}`);
+  // the pages after each mark are printed in the row's line; the rule below is in addition to the cap above
+  const mark = markRule(r, extra, dir);
+  markLog = mark.text;
+  if (mark.bad) {
+    markStats.judged++;
+    if (MARK_RULE_ENFORCING) bad.push(mark.bad);
+    else { markStats.wouldFail++; log(`  ${where}: would fail the rule after the mark (report only): ${mark.bad}`); }
+  } else if (mark.text) markStats.judged++;
   if (!dir && pages.length > 3) bad.push(`the current page changed ${pages.length - 1} times after one jump: ${pages.slice(0, 16).join(',')}`);
   if (mode === 'fit-page' && place) {
     const now = placeClause(r, sizes, dir, slow, where, true), before = placeClause(r, sizes, dir, slow, where, false);
@@ -1578,7 +1616,7 @@ async function fitPageBoundary() {
   const widths = async (P) => {
     await P.page.evaluate(() => { const sc = document.querySelector('.ui-viewer-scroll'); window.__f.mark = window.__f.frames.length; window.__f.markSize = [sc.clientWidth, sc.clientHeight]; window.__width(760); });
     await P.page.waitForTimeout(500);
-    await P.page.evaluate(() => window.__width(1000));
+    await P.page.evaluate(() => { window.__f.mark2 = window.__f.frames.length; window.__width(1000); }); // the second mark: the width set back
   };
   const turn = () => (index++ % B_PARTS) === B_PART - 1; // this part's share of the rows
   for (const mode of onBase ? ['fit-page'] : ['fit-page', 'fit-width', 1]) {
@@ -1635,7 +1673,7 @@ async function fitPageBoundary() {
             const found = judgeBoundary(r, mode, ptOf[doc], dir, extra, place, slow, where);
             if (typeof miss === 'string' && miss) found.push(miss);
             const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
-            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}, own native scroll after the restore on ${nativeStats.withNative - wasN.withNative} of ${nativeStats.zooms - wasN.zooms} zooms, largest ${nativeStats.max.toFixed(0)} px` : ''}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
+            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}, own native scroll after the restore on ${nativeStats.withNative - wasN.withNative} of ${nativeStats.zooms - wasN.zooms} zooms, largest ${nativeStats.max.toFixed(0)} px` : ''}${markLog}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
             if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
             else bad.push(...found.map((b) => `${where}${t ? ` (try ${t + 1})` : ''}: ${b}`));
             bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
@@ -2575,7 +2613,7 @@ if (ONLY?.includes('fit-page boundary')) {
     verdict('fit-page boundary', ok, ok ? `the ${r.failedOnBase.length} of ${named} cases named as flipping on the released build fail there` : `on the released build ${r.failedOnBase.length} of ${named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else {
     if (WHEEL_PLACE_STEP) for (const w of wheelStepAllowed) log(`allowed (one wheel step): ${w}`);
-    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the user's own native scroll after a zoom's restore: ${nativeStats.withNative} of ${nativeStats.zooms} zooms, the largest ${nativeStats.max.toFixed(0)} px, taken out of ${nativeStats.taken} row(s); the gap rows: ${gapStats.cases} cases`);
+    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the pages after a mark: ${markStats.judged} rows judged by the rule, ${markStats.wouldFail} would fail it${MARK_RULE_ENFORCING ? '' : ' (report only)'}; the user's own native scroll after a zoom's restore: ${nativeStats.withNative} of ${nativeStats.zooms} zooms, the largest ${nativeStats.max.toFixed(0)} px, taken out of ${nativeStats.taken} row(s); the gap rows: ${gapStats.cases} cases`);
   }
 }
 if (ONLY?.includes('fit-page jump')) {
