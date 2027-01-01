@@ -59,6 +59,11 @@ jobs:
       - name: Bundle check
         run: npm run check:bundle
 
+      # The released-build jobs of the fit-page check (below) hold every named row exactly once.
+      - name: Partition of the released-build jobs
+        if: matrix.node == 26
+        run: node scripts/sidebar-check.mjs --boundary-partition scripts/boundary-released-jobs.json
+
   # Opens the built viewer and editor in real browsers on a page served with a strict content security policy:
   # with the prop that turns WebAssembly off, no violation and no attempt to use it; without it, the documents
   # that need it show an attempt; the same pixels as without the policy (scripts/csp-check.mjs).
@@ -241,22 +246,31 @@ jobs:
             node_modules/.tmp/fit-page/report.json
           retention-days: 30
 
-  # The released build 0.4.2 fails every row named as failing there (the count is asserted), in six jobs by document
-  # and input.
+  # The released build 0.4.2 fails every row named as failing there (the count is asserted), in nine jobs by document
+  # and input. The jobs are listed in scripts/boundary-released-jobs.json; the Node 26 job checks that together they hold
+  # every named row exactly once. Each job stays under 25 minutes: a job over 22 minutes is split once more by page
+  # number in its row text ("page 2|page 3").
+  fit-page-released-plan:
+    name: Viewer fit-page boundary on the released build, the jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.jobs.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: jobs
+        run: echo "jobs=$(jq -c . scripts/boundary-released-jobs.json)" >> "$GITHUB_OUTPUT"
+
   fit-page-released:
     name: Viewer fit-page boundary on the released build, ${{ matrix.docs }}, ${{ matrix.name }} (Chromium)
+    needs: fit-page-released-plan
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { docs: 'd3,m5', name: 'every row', rows: 'at fit-page' }
-          - { docs: 'x6', name: 'the wheel', rows: 'wheel' }
-          - { docs: 'x6', name: 'the other inputs', rows: 'the scroll bar|the gap|Page Down|End (an|thumbnail' }
-          - { docs: 'y7', name: 'the wheel up', rows: 'the wheel up' }
-          - { docs: 'y7', name: 'the wheel down', rows: 'the wheel down|slow wheel|the wheel to' }
-          - { docs: 'y7', name: 'the other inputs', rows: 'the scroll bar|the gap|Page Down|End (an|thumbnail' }
+        include: ${{ fromJSON(needs.fit-page-released-plan.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v7
 

@@ -23,6 +23,10 @@
 //   --boundary-tries <n> fit-page boundary: run each row n times, each in a fresh browser context (default 1)
 //   --boundary-part <k>/<n>  fit-page boundary: run only every n-th row, from the k-th (for parallel jobs)
 //   --boundary-seed <n>  fit-page boundary: four more start offsets of the scroll bar's drag on y7, drawn from this seed
+//   --boundary-list      print the names of the rows named as failing on the released build that --boundary-docs and
+//                        --boundary-rows select, and their count; opens no browser
+//   --boundary-partition <file>  check that the released-build jobs in the file (a list of { docs, name, rows }, as in
+//                        scripts/boundary-released-jobs.json) hold every named row exactly once; opens no browser
 //   --boundary-sweep     fit-page boundary: run only the gap sweep (every boundary of d3, m5, x6 and y7, both ways,
 //                        every reading line in the gap and short scrolls on), with --boundary-part for parallel jobs
 //   --jump-rows <t>      fit-page jump: run only the rows whose name contains one of these texts, separated by |
@@ -1369,6 +1373,33 @@ const MUST_FAIL = [
   'y7 at fit-page, End (an animated scroll through the pages), then the sidebar button',
   'y7 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
 ];
+// The names of MUST_FAIL that a run with these documents and rows asks for (the same test the verdict uses).
+const namedOn = (docs, rows) => MUST_FAIL.filter((w) => docs.includes(w.slice(0, 2)) && (!rows || rows.some((t) => w.includes(t))));
+// --boundary-list: print those names for --boundary-docs and --boundary-rows, and their count; no browser.
+if (argv.includes('--boundary-list')) {
+  const names = namedOn(BOUNDARY_DOCS, BOUNDARY_ROWS);
+  for (const w of names) console.log(w);
+  console.log(`${names.length} names`);
+  process.exit(0);
+}
+// --boundary-partition <file>: the file is a list of { docs, name, rows }, the released-build jobs of ci.yml. Their names
+// together must be every name of MUST_FAIL, each in exactly one job; no browser. A name that falls out of every job, or
+// is in two, fails the run.
+if (argv.includes('--boundary-partition')) {
+  const jobs = JSON.parse(readFileSync(path.resolve(option('--boundary-partition')), 'utf8'));
+  const count = new Map(MUST_FAIL.map((w) => [w, 0]));
+  jobs.forEach((j, i) => {
+    const names = namedOn(j.docs.split(','), j.rows.split('|'));
+    console.log(`job ${i + 1}: ${j.docs}, ${j.name}: ${names.length} names`);
+    for (const w of names) count.set(w, count.get(w) + 1);
+  });
+  const lost = [...count].filter(([, c]) => c === 0).map(([w]) => w), twice = [...count].filter(([, c]) => c > 1).map(([w]) => w);
+  for (const w of lost) console.log(`in no job: ${w}`);
+  for (const w of twice) console.log(`in more than one job: ${w}`);
+  const ok = !lost.length && !twice.length && new Set(MUST_FAIL).size === MUST_FAIL.length;
+  console.log(`${ok ? 'PASS' : 'FAIL'}  the ${jobs.length} jobs hold ${MUST_FAIL.length - lost.length} of ${MUST_FAIL.length} names, ${twice.length} in more than one job, ${lost.length} in none`);
+  process.exit(ok ? 0 : 1);
+}
 const placedText = () => `${placed.compared} compared${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} allowed within one wheel step)` : ''}, not compared: ${placed.end} at the end of the range (the end kept), ${placed.top} at its top, ${placed.gap} with the reading line between two pages, ${placed.moved} with the current page changed in the same frame`;
 /** Fixed cases at the boundaries between pages of different sizes (see "fit-page boundary" above). */
 async function fitPageBoundary() {
@@ -1461,6 +1492,7 @@ async function fitPageBoundary() {
         if (BOUNDARY_SWEEP || !rowWanted(where) || (onBase && !MUST_FAIL.includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
+          const rowStart = Date.now();
           const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=${params || 'false'}`);
           try {
             await settle(P, 500);
@@ -1485,7 +1517,7 @@ async function fitPageBoundary() {
             const found = judgeBoundary(r, mode, ptOf[doc], dir, extra, place, slow, where);
             if (typeof miss === 'string' && miss) found.push(miss);
             const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
-            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}` : ''}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}\n`, { flag: 'a' });
+            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}` : ''}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
             if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
             else bad.push(...found.map((b) => `${where}${t ? ` (try ${t + 1})` : ''}: ${b}`));
             bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
@@ -1504,6 +1536,7 @@ async function fitPageBoundary() {
         if (!rowWanted(where) || (onBase && !MUST_FAIL.includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
+          const rowStart = Date.now();
           const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=false`);
           try {
             await settle(P, 500);
@@ -1515,7 +1548,7 @@ async function fitPageBoundary() {
             const found = judgeGap(cs, k, dir);
             writeFileSync(path.join(work, `gap-${doc}-${dir > 0 ? 'down' : 'up'}-${dir > 0 ? k + 1 : k}${t ? `-${t + 1}` : ''}.json`), JSON.stringify(cs));
             const ends = cs.filter((c) => c.end).length;
-            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${cs.length} cases (gap ${cs[0]?.gap} px${ends ? `, ${ends} with the scroll at the end of its range` : ''}), ${new Set(found.map((b) => b.split(':')[0])).size} with a problem${found.length ? `: ${found.slice(0, 6).join('; ')}` : ''}\n`, { flag: 'a' });
+            writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${cs.length} cases (gap ${cs[0]?.gap} px${ends ? `, ${ends} with the scroll at the end of its range` : ''}), ${new Set(found.map((b) => b.split(':')[0])).size} with a problem${found.length ? `: ${found.slice(0, 6).join('; ')}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
             if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
             else bad.push(...found.map((b) => `${where}${t ? ` (try ${t + 1})` : ''}: ${b}`));
             bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
