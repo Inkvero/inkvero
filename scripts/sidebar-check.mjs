@@ -25,6 +25,11 @@
 //   --boundary-seed <n>  fit-page boundary: four more start offsets of the scroll bar's drag on y7, drawn from this seed
 //   --boundary-sweep     fit-page boundary: run only the gap sweep (every boundary of d3, m5, x6 and y7, both ways,
 //                        every reading line in the gap and short scrolls on), with --boundary-part for parallel jobs
+//   --jump-rows <t>      fit-page jump: run only the rows whose name contains one of these texts, separated by |
+//   --jump-tries <n>     fit-page jump: run each row n times, each in a fresh browser context (default 1)
+//   --jump-part <k>/<n>  fit-page jump: run only every n-th row, from the k-th (for parallel jobs)
+//   --jump-on base       fit-page jump: run the rows named as failing on the released build --base on it, and pass
+//                        when every one of them fails there in every try
 //   --browser <name>     chromium (default), webkit or firefox
 //   --work <dir>         working folder (default node_modules/.tmp/sidebar-check); the report is report.json in it
 //
@@ -106,6 +111,22 @@
 //             zoom 1 no call but the width's in 'fit-width'.
 //             --boundary-on base runs the rows named as flipping on the released build on it, and passes when every
 //             one of them fails there. --boundary-docs d3,x6 runs fewer documents.
+//   fit-page jump  Run only when named in --only. Documents whose page after the target's page fits larger (three A4
+//             pages, then a page 842 pt wide and 300, 400, 500 or 595 pt high, the target on page 3; A4, A4, A4
+//             landscape, A4, A4, the target on page 2), a scroll area of 1000 x 654 px unless named. A search hit, a
+//             bookmark (the bookmarks open, the frame widened by them), a link or goToPage to a place low on the
+//             target's page, where the reading line lies on the next page, from page 1 and from the next page current
+//             at its fit; the same jump in 'fit-width' or at zoom 1 or 0.5, then setZoom('fit-page') in the same task
+//             or 1.5 s later. From the action (the setZoom call when later) until 5 s with no input: onPageChange
+//             exactly once to the target's page (none when it is already current), no other page; onZoomChange none
+//             from page 1 and once from the next page or after a switch (twice from zoom 0.5), the last one the
+//             target's page's fit (a switch in the task of the jump from zoom 0.5, where the jump makes the next page
+//             current first: exactly the next page, then the target's page); no call later than 1.5 s after the action; at the end that page current at its fit
+//             and the target inside the scroll area. Then: a scroll of 1 px and wiggles of 1 to 5 px give one change to
+//             the next page and one zoom call; a change of the viewer's height keeps the page and makes one zoom call;
+//             after the search is cleared (clearSearch(), Escape, an edit in the box) the height change makes at most
+//             one page change, to the next page, and two zoom calls. In 'fit-width' and at zoom 0.5 a hit gives the
+//             released build's pages, zoom calls and scroll (these rows need the released build).
 import { chromium, firefox, webkit } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -1623,8 +1644,319 @@ async function fitPageBoundary() {
   return { bad, cases, failedOnBase, passedOnBase };
 }
 
+// ---- fit-page jump ------------------------------------------------------------------------------------------------
+// In 'fit-page', a jump (a search hit, a bookmark, a link, goToPage) makes the page jumped to current, fits it and
+// keeps it current until the reader scrolls, also when the place jumped to is low on its page, where the reading line
+// lies on the next page. Documents: three A4 portrait pages and a last page 842 pt wide and 300, 400, 500 or 595 pt
+// high (E300 to E595; the target on page 3), and A4, A4, A4 landscape, A4, A4 (M595; the target on page 2). On the
+// target's page one word "y<NNN>q" per target y (baseline, pt from the page top; a search hit lands at the top of its
+// text box, 10.8 pt above), one bookmark per y (to y exactly), and on page 1 one link to the document's link y.
+const JUMP_DOCS = {
+  E300: { sizes: [P_A4, P_A4, P_A4, [841.89, 300]], k: 3, link: 500 },
+  E400: { sizes: [P_A4, P_A4, P_A4, [841.89, 400]], k: 3, link: 500 },
+  E500: { sizes: [P_A4, P_A4, P_A4, [841.89, 500]], k: 3, link: 500 },
+  E595: { sizes: [P_A4, P_A4, P_A4, L_A4], k: 3, link: 600 },
+  M595: { sizes: [P_A4, P_A4, L_A4, P_A4, P_A4], k: 2, link: 630 },
+};
+// Rows. start: 'P0' (page 1 current, 'fit-page'), 'N' (the scroll at the end, the last page current), 'L' (page 3's
+// top, page 3 current), or the mode before a switch to 'fit-page' ('fit-width', 1, 0.5). sw: the switch, 'same' (in
+// the task of the jump) or ms after the jump. frame: the host frame (1000 x 700 gives a scroll area of 1000 x 654);
+// a bookmark row opens the bookmarks and widens the frame by the sidebar, except with narrow. after: what follows the
+// settled jump. judge: 'rule' (the rule below) or 'released' (the released build's numbers).
+const jumpRows = [];
+const jr = (doc, kind, y, start, more = {}) => {
+  const frame = more.frame ? `@${more.frame.join('x')}` : '';
+  const tail = more.sw !== undefined ? `-sw${more.sw}` : '';
+  const what = kind === 'page' ? `page${JUMP_DOCS[doc].k}` : `${kind}${y}`;
+  const id = `${doc}${frame}-${what}-${start}${tail}${more.suffix ?? ''}`;
+  if (jumpRows.some((r) => r.id === id)) throw new Error(`fit-page jump: row ${id} twice`);
+  jumpRows.push({ id, doc, kind, y, start, judge: 'rule', ...more });
+};
+const back = (doc) => (doc === 'M595' ? 'L' : 'N');
+// blocking rows: inside the band, from both starts
+for (const [doc, kind, ys] of [['E300', 'hit', [315, 500, 600, 610]], ['E300', 'bm', [500, 600]], ['E300', 'link', [500]],
+  ['E595', 'hit', [596, 600, 630, 670]], ['E595', 'bm', [600]], ['E595', 'link', [600]],
+  ['M595', 'hit', [596, 630, 668]], ['M595', 'bm', [586, 600, 630, 656]], ['M595', 'link', [630]]]) {
+  for (const y of ys) for (const start of ['P0', back(doc)]) jr(doc, kind, y, start, { group: 'band' });
+}
+// the switch rows: 'fit-page' set after the jump, a moment later (S1, S3 with a bookmark) or in the same task (S2)
+for (const doc of ['M595', 'E595']) for (const [kind, y] of [['hit', 620], ['hit', 630], ['bm', 620]]) {
+  for (const start of ['fit-width', 1, 0.5]) for (const sw of [1500, 'same']) jr(doc, kind, y, start, { sw, group: 'switch' });
+}
+// edge rows, just outside the band
+for (const [doc, kind, ys] of [['M595', 'hit', [594, 670]], ['M595', 'bm', [582, 662]], ['E595', 'hit', [594, 675]], ['E300', 'hit', [310, 615]]]) {
+  for (const y of ys) for (const start of ['P0', back(doc)]) jr(doc, kind, y, start, { group: 'edge' });
+}
+// rows above the band, where the reading line lies on the next page: the page jumped to is current
+for (const [doc, ys, more] of [['E300', [700, 800]], ['E595', [700, 800]], ['M595', [680, 700]], ['E595', [400, 600, 800], { frame: [420, 780] }]]) {
+  for (const y of ys) for (const start of ['P0', back(doc)]) jr(doc, 'hit', y, start, { group: 'above', ...more });
+}
+jr('E300', 'bm', 500, 'P0', { narrow: true, suffix: '-sidebar-800', group: 'above' });
+// the first scroll after a held jump: one change of page, one zoom call, then nothing
+jr('E595', 'hit', 600, 'P0', { after: '1px', suffix: '-then-1px', group: 'after' });
+jr('M595', 'hit', 630, 'P0', { after: '1px', suffix: '-then-1px', group: 'after' });
+// the viewer's height changed while the page is held; the search cleared first
+jr('M595', 'hit', 630, 'P0', { after: 'height', suffix: '-then-height', group: 'after' });
+for (const how of ['api', 'escape', 'edit']) jr('M595', 'hit', 630, 'P0', { after: `clear-${how}`, suffix: `-then-clear-${how}-height`, group: 'after' });
+// wider rows, the same rule
+for (const doc of ['E400', 'E500']) for (const y of [300, 500, 600, 700, 800]) for (const start of ['P0', 'N']) jr(doc, 'hit', y, start, { group: 'wider' });
+for (const doc of ['E300', 'E595']) for (const start of ['P0', 'N']) jr(doc, 'page', 0, start, { group: 'wider' });
+for (const y of [595, 600, 670, 700]) for (const start of ['P0', 'N']) jr('E595', 'hit', y, start, { frame: [1280, 720], group: 'wider' });
+// the same jumps at zoom 0.5 with no switch: the released build's pages and zoom calls (at 0.5 the reading line of a
+// place low on the target's page lies on the next page, which becomes current)
+for (const doc of ['M595', 'E595']) for (const [kind, y] of [['hit', 620], ['hit', 630], ['bm', 620]]) if (doc !== 'M595' || kind !== 'hit' || y !== 630) jr(doc, kind, y, 0.5, { judge: 'released', group: 'other modes' });
+// (M595's hit at y 630 at zoom 0.5 is among the rows in other modes below)
+// calm rows, below the band
+jr('E300', 'hit', 300, 'P0', { group: 'calm' });
+jr('E300', 'bm', 300, 'P0', { group: 'calm' });
+// other modes: the released build's numbers
+for (const [doc, y, start] of [['M595', 800, 'fit-width'], ['M595', 630, 0.5], ['E300', 500, 'fit-width'], ['E300', 500, 0.5]]) {
+  jr(doc, 'hit', y, start, { judge: 'released', group: 'other modes' });
+}
+// A switch in the task of the jump from zoom 0.5, where more than one page is shown: the jump at 0.5 makes the page
+// under the reading line current (the next page, as in every mode but 'fit-page'), which is reported before the
+// switch brings the host to the target's page. For these rows, and only these, the pages are exactly [k + 1, k].
+const ALLOW_S2_NEXT = [
+  'M595-hit620-0.5-swsame', 'M595-hit630-0.5-swsame', 'M595-bm620-0.5-swsame',
+  'E595-hit620-0.5-swsame', 'E595-hit630-0.5-swsame', 'E595-bm620-0.5-swsame',
+];
+// The rows that fail on each released build (the rule above, 3 tries of 3), by name: --jump-on base runs these on
+// --base and passes when every one fails in every try.
+const MUST_FAIL_366 = {
+  '0.4.2': [
+    'E300-hit315-P0', 'E300-hit315-N', 'E300-hit500-P0', 'E300-hit500-N', 'E300-hit600-P0', 'E300-hit600-N',
+    'E300-hit610-P0', 'E300-hit610-N', 'E300-bm500-P0', 'E300-bm500-N', 'E300-bm600-P0', 'E300-bm600-N',
+    'E300-link500-P0', 'E300-link500-N', 'E595-hit596-P0', 'E595-hit596-N', 'E595-hit600-P0', 'E595-hit600-N',
+    'E595-hit630-P0', 'E595-hit630-N', 'E595-hit670-P0', 'E595-hit670-N', 'E595-bm600-P0', 'E595-bm600-N', 'E595-link600-P0', 'E595-link600-N',
+    'M595-hit596-P0', 'M595-hit596-L', 'M595-hit630-P0', 'M595-hit630-L', 'M595-hit668-P0', 'M595-hit668-L',
+    'M595-bm586-P0', 'M595-bm586-L', 'M595-bm600-P0', 'M595-bm600-L', 'M595-bm630-P0', 'M595-bm630-L',
+    'M595-bm656-P0', 'M595-bm656-L', 'M595-link630-P0', 'M595-link630-L', 'M595-hit620-fit-width-sw1500',
+    'M595-hit620-fit-width-swsame', 'M595-hit620-1-sw1500', 'M595-hit620-1-swsame', 'M595-hit620-0.5-sw1500',
+    'M595-hit620-0.5-swsame', 'M595-hit630-fit-width-sw1500', 'M595-hit630-fit-width-swsame', 'M595-hit630-1-sw1500',
+    'M595-hit630-1-swsame', 'M595-hit630-0.5-sw1500', 'M595-hit630-0.5-swsame', 'M595-bm620-fit-width-sw1500',
+    'M595-bm620-fit-width-swsame', 'M595-bm620-1-sw1500', 'M595-bm620-1-swsame', 'M595-bm620-0.5-sw1500',
+    'M595-bm620-0.5-swsame', 'E595-hit620-fit-width-sw1500', 'E595-hit620-fit-width-swsame', 'E595-hit620-1-sw1500',
+    'E595-hit620-1-swsame', 'E595-hit630-fit-width-sw1500', 'E595-hit630-fit-width-swsame', 'E595-hit630-1-sw1500',
+    'E595-hit630-1-swsame', 'E595-bm620-fit-width-sw1500', 'E595-bm620-fit-width-swsame', 'E595-bm620-1-sw1500',
+    'E595-bm620-1-swsame',
+  ],
+  '0.5.0': [
+    'E300-hit315-P0', 'E300-hit315-N', 'E300-hit500-P0', 'E300-hit500-N', 'E300-hit600-P0', 'E300-hit600-N',
+    'E300-hit610-P0', 'E300-hit610-N', 'E300-bm500-P0', 'E300-bm500-N', 'E300-bm600-P0', 'E300-bm600-N',
+    'E300-link500-P0', 'E300-link500-N', 'E595-hit596-P0', 'E595-hit596-N', 'E595-hit600-P0', 'E595-hit600-N',
+    'E595-hit630-P0', 'E595-hit630-N', 'E595-hit670-P0', 'E595-hit670-N', 'E595-bm600-P0', 'E595-bm600-N', 'E595-link600-P0', 'E595-link600-N',
+    'M595-hit596-P0', 'M595-hit596-L', 'M595-hit630-P0', 'M595-hit630-L', 'M595-hit668-P0', 'M595-hit668-L',
+    'M595-bm586-P0', 'M595-bm586-L', 'M595-bm600-P0', 'M595-bm600-L', 'M595-bm630-P0', 'M595-bm630-L',
+    'M595-bm656-P0', 'M595-bm656-L', 'M595-link630-P0', 'M595-link630-L', 'M595-hit620-fit-width-sw1500',
+    'M595-hit620-fit-width-swsame', 'M595-hit620-1-sw1500', 'M595-hit620-1-swsame', 'M595-hit620-0.5-sw1500',
+    'M595-hit620-0.5-swsame', 'M595-hit630-fit-width-sw1500', 'M595-hit630-fit-width-swsame', 'M595-hit630-1-sw1500',
+    'M595-hit630-1-swsame', 'M595-hit630-0.5-sw1500', 'M595-hit630-0.5-swsame', 'M595-bm620-fit-width-sw1500',
+    'M595-bm620-fit-width-swsame', 'M595-bm620-1-sw1500', 'M595-bm620-1-swsame', 'M595-bm620-0.5-sw1500',
+    'M595-bm620-0.5-swsame', 'E595-hit620-fit-width-sw1500', 'E595-hit620-fit-width-swsame', 'E595-hit620-1-sw1500',
+    'E595-hit620-1-swsame', 'E595-hit620-0.5-sw1500', 'E595-hit620-0.5-swsame', 'E595-hit630-fit-width-sw1500',
+    'E595-hit630-fit-width-swsame', 'E595-hit630-1-sw1500', 'E595-hit630-1-swsame', 'E595-hit630-0.5-sw1500',
+    'E595-hit630-0.5-swsame', 'E595-bm620-fit-width-sw1500', 'E595-bm620-fit-width-swsame', 'E595-bm620-1-sw1500',
+    'E595-bm620-1-swsame', 'E595-bm620-0.5-sw1500', 'E595-bm620-0.5-swsame',
+  ],
+};
+
+const JUMP_ROWS = option('--jump-rows', '') ? option('--jump-rows').split('|') : null;
+const JUMP_TRIES = Number(option('--jump-tries', 1));
+const JUMP_ON = option('--jump-on', 'head');
+const [J_PART, J_PARTS] = option('--jump-part', '1/1').split('/').map(Number);
+const fitOf = ([w, h], cw, ch) => Math.min(4, Math.max(0.25, Math.min((cw - 48) / w, (ch - 40) / h)));
+
+async function writeJumpDocuments() {
+  const ys = {};
+  for (const r of jumpRows) if (r.kind !== 'page') (ys[r.doc] ??= new Set()).add(r.y);
+  for (const [name, d] of Object.entries(JUMP_DOCS)) {
+    const { PDFDocument, PDFName, PDFNull, PDFNumber, PDFString, StandardFonts } = pdflib;
+    const list = [...(ys[name] ?? [])].sort((a, b) => a - b);
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const pages = d.sizes.map((s) => doc.addPage(s));
+    const tp = pages[d.k - 1], top = tp.getHeight();
+    list.forEach((y, i) => tp.drawText(`y${y}q`, { x: 40 + (i % 8) * 66, y: top - y, size: 12, font }));
+    pages.forEach((p, i) => { if (i !== d.k - 1) p.drawText(`Page ${i + 1}`, { x: 60, y: p.getHeight() - 160, size: 12, font }); });
+    pages[0].drawText(`link to page ${d.k} y ${d.link}`, { x: 60, y: 841.89 - 80, size: 14, font });
+    const ctx = doc.context;
+    const link = ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [50, 841.89 - 100, 300, 841.89 - 60], Border: [0, 0, 0],
+      Dest: [tp.ref, PDFName.of('XYZ'), PDFNull, PDFNumber.of(top - d.link), PDFNull] }));
+    pages[0].node.set(PDFName.of('Annots'), ctx.obj([link]));
+    const outlines = ctx.nextRef(), items = list.map(() => ctx.nextRef());
+    list.forEach((y, i) => ctx.assign(items[i], ctx.obj({ Title: PDFString.of(`y${y}q`), Parent: outlines,
+      Dest: [tp.ref, PDFName.of('XYZ'), PDFNull, PDFNumber.of(top - y), PDFNull],
+      ...(i > 0 ? { Prev: items[i - 1] } : {}), ...(i < items.length - 1 ? { Next: items[i + 1] } : {}) })));
+    if (list.length) {
+      ctx.assign(outlines, ctx.obj({ Type: 'Outlines', First: items[0], Last: items.at(-1), Count: items.length }));
+      doc.catalog.set(PDFName.of('Outlines'), outlines);
+    }
+    writeFileSync(path.join(work, 'docs', `${name}.pdf`), await doc.save({ useObjectStreams: false }));
+  }
+}
+
+/** One row on one build: what the host saw, with times in ms from the action. */
+async function jumpRun(build, row) {
+  const d = JUMP_DOCS[row.doc], [FW, FH] = row.frame ?? [1000, 700];
+  const bm = row.kind === 'bm';
+  const P = await open(build, `file=${row.doc}&toolbar=all&sidebar=${bm ? 'bookmarks' : 'false'}`);
+  try {
+    const { page } = P;
+    let extra = 0;
+    if (bm) {
+      await page.waitForFunction(() => document.querySelectorAll('.ui-sidebar .ui-outline-item').length >= 2, null, { timeout: 30000 });
+      if (!row.narrow) extra = await page.evaluate(() => document.querySelector('.ui-sidebar').getBoundingClientRect().width);
+    }
+    const frame = (w, h) => page.evaluate(([w, h]) => { const f = document.getElementById('frame'); f.style.width = `${w}px`; f.style.height = `${h}px`; }, [w, h]);
+    await frame(FW + extra, FH);
+    await page.waitForTimeout(500);
+    await page.evaluate((z) => window.__viewer.setZoom(z), typeof row.start === 'number' || row.start === 'fit-width' ? row.start : 'fit-page');
+    await page.waitForTimeout(1500);
+    if (row.kind === 'link') await page.waitForSelector('.ui-viewer-scroll a.link', { timeout: 10000 });
+    if (row.start === 'N' || row.start === 'L') {
+      await page.evaluate((s) => { const sc = document.querySelector('.ui-viewer-scroll'); sc.scrollTop = s === 'N' ? sc.scrollHeight : sc.querySelector('.ui-pages').children[2].offsetTop; }, row.start);
+      await page.waitForTimeout(2000);
+    }
+    const startPage = await page.evaluate(() => {
+      const r = window.__rec, T = (window.__T = { t0: performance.now(), z0: r.zoom.length, p0: r.pages.length, zt: [], pt: [] });
+      const oz = r.zoom.push.bind(r.zoom), op = r.pages.push.bind(r.pages);
+      r.zoom.push = (x) => { T.zt.push(performance.now() - T.t0); return oz(x); };
+      r.pages.push = (x) => { T.pt.push(performance.now() - T.t0); return op(x); };
+      return window.__viewer.getCurrentPage();
+    });
+    const sw = await page.evaluate(async (row) => {
+      const T = window.__T, v = window.__viewer;
+      let ts = null;
+      const doSwitch = () => { ts = performance.now() - T.t0; v.setZoom('fit-page'); };
+      const word = `y${row.y}q`;
+      if (row.kind === 'hit') { const p = v.search(word); if (row.sw === 'same') await p.then(doSwitch); else await p; }
+      else {
+        if (row.kind === 'link') document.querySelector('.ui-viewer-scroll a.link').click();
+        else if (row.kind === 'bm') [...document.querySelectorAll('.ui-sidebar .ui-outline-item')].find((e) => e.textContent.trim() === word).click();
+        else v.goToPage(row.k);
+        if (row.sw === 'same') doSwitch();
+      }
+      if (typeof row.sw === 'number') { await new Promise((r) => setTimeout(r, row.sw)); doSwitch(); }
+      return ts;
+    }, { ...row, k: d.k });
+    const mark = () => page.evaluate(() => performance.now() - window.__T.t0);
+    let c1 = null;
+    if (row.after) {
+      await page.waitForTimeout(2000);
+      if (row.after === '1px') {
+        c1 = await mark();
+        const by = (px) => page.evaluate((px) => { document.querySelector('.ui-viewer-scroll').scrollTop += px; }, px);
+        await by(-1);
+        await page.waitForTimeout(1500);
+        for (let s = 1; s <= 5; s++) { await by(-s); await page.waitForTimeout(500); await by(s); await page.waitForTimeout(500); }
+      } else {
+        if (row.after.startsWith('clear-')) {
+          if (row.after === 'clear-api') await page.evaluate(() => window.__viewer.clearSearch());
+          else { await page.locator('.ui-search input').focus(); await page.keyboard.press(row.after === 'clear-escape' ? 'Escape' : 'x'); }
+          await page.waitForTimeout(300);
+        }
+        c1 = await mark();
+        await frame(FW + extra, FH - 54);
+      }
+    }
+    await page.waitForTimeout(5000);
+    const res = await page.evaluate(([k, y, kind]) => {
+      const r = window.__rec, T = window.__T, sc = document.querySelector('.ui-viewer-scroll');
+      const v = window.__viewer, z = v.getZoom().scale, sr = sc.getBoundingClientRect();
+      let box = null;
+      if (kind === 'hit') { const e = sc.querySelector('.search-hit.on'); if (e) { const b = e.getBoundingClientRect(); box = [b.top - sr.top, b.bottom - sr.top]; } }
+      else { const p = sc.querySelector('.ui-pages').children[k - 1].getBoundingClientRect(); box = [p.top - sr.top + y * z, p.top - sr.top + (y + 12) * z]; }
+      return {
+        zooms: r.zoom.slice(T.z0).map(([, s], i) => ({ t: T.zt[i], s: +s })),
+        pages: r.pages.slice(T.p0).map((n, i) => ({ t: T.pt[i], n })),
+        cur: v.getCurrentPage(), zoom: z, top: sc.scrollTop, cw: sc.clientWidth, ch: sc.clientHeight, box,
+      };
+    }, [d.k, row.kind === 'page' ? 0 : row.y, row.kind]);
+    return { ...res, startPage, sw, c1, errors: P.errors };
+  } finally {
+    await P.context.close();
+  }
+}
+
+/** The rule: the problems of one run ([] when it passes). */
+function judgeJump(row, r) {
+  const d = JUMP_DOCS[row.doc], k = d.k, bad = [];
+  const c0 = typeof row.sw === 'number' ? r.sw : 0, end1 = r.c1 ?? Infinity;
+  const inJump = (x) => x.t >= c0 && x.t < end1;
+  const pageAtCount = typeof row.sw === 'number' ? (r.pages.filter((x) => x.t < c0).at(-1)?.n ?? r.startPage) : r.startPage;
+  const pages = r.pages.filter(inJump).map((x) => x.n), zooms = r.zooms.filter(inJump);
+  // the fit of page k in the area the jump was judged in (after a height change the area is smaller)
+  const ch1 = row.after === 'height' || row.after?.startsWith('clear-') ? r.ch + 54 : r.ch;
+  const fitK = fitOf(d.sizes[k - 1], r.cw, ch1);
+  const wantZ = typeof row.sw === 'number' || row.sw === 'same' ? (row.start === 0.5 ? 2 : 1) : row.start === 'P0' ? 0 : 1;
+  const want = ALLOW_S2_NEXT.includes(row.id) ? [k + 1, k] : pageAtCount === k ? [] : [k];
+  if (pages.join(',') !== want.join(',')) bad.push(`pages [${pages.join(',')}] from page ${pageAtCount}, not [${want.join(',')}]`);
+  if (zooms.length !== wantZ || (wantZ && Math.abs(zooms.at(-1).s - fitK) > 0.001)) bad.push(`${zooms.length} zoom calls (${[...new Set(zooms.map((x) => x.s.toFixed(4)))].join(', ')}), not ${wantZ}${wantZ ? ` ending at ${fitK.toFixed(4)}` : ''}`);
+  const last = Math.max(-1, ...r.pages.filter(inJump).map((x) => x.t), ...zooms.map((x) => x.t));
+  if (last > c0 + 1500) bad.push(`not settled: a call ${Math.round(last - c0)} ms after the action`);
+  const rest = r.c1 === null ? [] : [r.pages.filter((x) => x.t >= r.c1), r.zooms.filter((x) => x.t >= r.c1)];
+  if (!row.after) {
+    if (r.cur !== k || Math.abs(r.zoom - fitK) > 0.001) bad.push(`at the end page ${r.cur} at ${r.zoom.toFixed(4)}, not page ${k} at ${fitK.toFixed(4)}`);
+    if (!r.box || r.box[0] < 0 || r.box[1] > r.ch) bad.push(`the target at ${r.box ? r.box.map(Math.round).join('..') : 'none'}, not inside 0..${r.ch}`);
+  } else if (row.after === '1px') {
+    const [p, z] = rest, fitN = fitOf(d.sizes[k], r.cw, r.ch);
+    if (p.length !== 1 || p[0].n !== k + 1) bad.push(`after the scroll pages [${p.map((x) => x.n).join(',')}], not [${k + 1}]`);
+    if (z.length !== 1 || Math.abs(z[0].s - fitN) > 0.001) bad.push(`after the scroll ${z.length} zoom calls (${z.map((x) => x.s.toFixed(4)).join(', ')}), not one at ${fitN.toFixed(4)}`);
+  } else {
+    const [p, z] = rest, fit2 = fitOf(d.sizes[k - 1], r.cw, r.ch);
+    const lastRest = Math.max(-1, ...p.map((x) => x.t), ...z.map((x) => x.t));
+    if (lastRest > r.c1 + 1500) bad.push(`not settled after the height change: a call ${Math.round(lastRest - r.c1)} ms after it`);
+    if (row.after === 'height') {
+      if (p.length) bad.push(`after the height change pages [${p.map((x) => x.n).join(',')}], not none`);
+      if (z.length !== 1 || Math.abs(z[0].s - fit2) > 0.001) bad.push(`after the height change ${z.length} zoom calls, not one at ${fit2.toFixed(4)}`);
+      if (r.cur !== k) bad.push(`at the end page ${r.cur}, not ${k}`);
+      if (!r.box || r.box[0] < 0 || r.box[1] > r.ch) bad.push(`the target at ${r.box ? r.box.map(Math.round).join('..') : 'none'}, not inside 0..${r.ch}`);
+    } else {
+      if (p.length > 1 || (p.length && p[0].n !== k + 1)) bad.push(`after the search was cleared and the height changed, pages [${p.map((x) => x.n).join(',')}], not at most one change to ${k + 1}`);
+      if (z.length > 2) bad.push(`after the search was cleared and the height changed, ${z.length} zoom calls, not at most 2`);
+    }
+  }
+  if (r.errors.length) bad.push(`page errors: ${r.errors.join(' | ').slice(0, 200)}`);
+  const before = typeof row.sw === 'number' ? `, before the switch pages [${r.pages.filter((x) => x.t < c0).map((x) => x.n).join(',')}]` : '';
+  r.detail = `from page ${pageAtCount}: pages [${pages.join(',')}], ${zooms.length} zoom calls${before}; end page ${r.cur} at ${r.zoom.toFixed(4)}`;
+  return bad;
+}
+
+/** Fixed rows of a jump in 'fit-page' (see "fit-page jump" above). */
+for (const [v, ids] of Object.entries(MUST_FAIL_366)) {
+  const unknown = ids.filter((id) => !jumpRows.some((r) => r.id === id));
+  if (unknown.length) throw new Error(`fit-page jump: rows named as failing on ${v} do not exist: ${unknown.join(', ')}`);
+}
+
+async function fitPageJump() {
+  const onBase = JUMP_ON === 'base', named = MUST_FAIL_366[baseVersion] ?? [];
+  const rows = jumpRows.filter((r, i) => i % J_PARTS === J_PART - 1 && (!JUMP_ROWS || JUMP_ROWS.some((t) => r.id.includes(t)))
+    && (onBase ? named.includes(r.id) : r.judge === 'rule' || sites.base));
+  const bad = [], failedOnBase = [], passedOnBase = [], brokenOnBase = [], groups = {};
+  for (const row of rows) {
+    for (let t = 1; t <= JUMP_TRIES; t++) {
+      const where = `${row.id}${JUMP_TRIES > 1 ? ` (try ${t})` : ''}`;
+      let problems, detail = '';
+      try {
+        if (row.judge === 'released' && !onBase) {
+          const [h, b] = [await jumpRun('head', row), await jumpRun('base', row)];
+          const seq = (r) => `pages [${r.pages.map((x) => x.n).join(',')}], ${r.zooms.length} zoom calls`;
+          problems = seq(h) !== seq(b) || Math.abs(h.top - b.top) > 1 ? [`${seq(h)}, scroll ${h.top}; the released build ${seq(b)}, scroll ${b.top}`] : [];
+          detail = `from page ${h.startPage}: ${seq(h)}, scroll ${h.top}; the released build from page ${b.startPage}: ${seq(b)}, scroll ${b.top}`;
+        } else { const r = await jumpRun(onBase ? 'base' : 'head', row); problems = judgeJump(row, r); detail = r.detail; }
+      } catch (e) { problems = [`error: ${String(e).split('\n')[0]}`]; }
+      groups[row.group] = (groups[row.group] ?? 0) + 1;
+      const broken = problems.some((x) => x.startsWith('error:') || x.startsWith('page errors:'));
+      if (onBase) (broken ? brokenOnBase : problems.length ? failedOnBase : passedOnBase).push(where);
+      else if (problems.length) bad.push(`${where}: ${problems.join('; ')}`);
+      log(`  ${problems.length ? (onBase ? 'fails (as named)' : 'FAIL') : (onBase ? 'PASSES (named as failing)' : 'ok')}  ${where}${problems.length ? `: ${problems.join('; ')}` : ''}${detail ? ` [${detail}]` : ''}`);
+    }
+  }
+  return { bad, failedOnBase, passedOnBase, brokenOnBase, groups, named: named.filter((id) => rows.some((r) => r.id === id)).length * JUMP_TRIES, cases: rows.length * JUMP_TRIES };
+}
+
 // ---- run ----------------------------------------------------------------------------------------------------------
-const baseDistDir = compare || BOUNDARY_ON === 'base' ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
+const baseDistDir = compare || BOUNDARY_ON === 'base' || JUMP_ON === 'base' ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
 const sites = { head: await hostSite(work, 'head', headDist) };
 if (baseDistDir) sites.base = await hostSite(work, 'base', baseDistDir);
 const { server, port: p } = await startServer(work, sites);
@@ -1687,6 +2019,18 @@ if (ONLY?.includes('fit-page boundary')) {
   } else {
     if (WHEEL_PLACE_STEP) for (const w of wheelStepAllowed) log(`allowed (one wheel step): ${w}`);
     verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the gap rows: ${gapStats.cases} cases`);
+  }
+}
+if (ONLY?.includes('fit-page jump')) {
+  await writeJumpDocuments();
+  const r = await fitPageJump();
+  const counts = Object.entries(r.groups).map(([g, n]) => `${n} ${g}`).join(', ');
+  if (JUMP_ON === 'base') {
+    const ok = r.passedOnBase.length === 0 && r.brokenOnBase.length === 0 && r.failedOnBase.length > 0 && r.failedOnBase.length === r.named;
+    verdict('fit-page jump', ok, ok ? `the ${r.failedOnBase.length} of ${r.named} cases named as failing on ${baseVersion} fail there` : `on ${baseVersion} ${r.failedOnBase.length} of ${r.named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.brokenOnBase.length ? `; these ended in an error, not a failure of the rule: ${r.brokenOnBase.join('; ')}` : ''}`);
+  } else {
+    const skipped = sites.base ? '' : '; the rows in other modes need the released build and were not run (--no-compare)';
+    verdict('fit-page jump', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases (${counts}): the page jumped to current at once and kept, its fit, no other page reported, settled${skipped}`);
   }
 }
 writeFileSync(path.join(work, 'report.json'), JSON.stringify({ ...report, failures }, null, 1));

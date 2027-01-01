@@ -132,3 +132,78 @@ jobs:
             node_modules/.tmp/fit-page/report.json
             node_modules/.tmp/fit-page/gap-*.json
           retention-days: 30
+
+  # The fit-page jump rows in WebKit and Firefox: a search match and a link low on page 3 before a landscape last page,
+  # a search match low on page 2 before a landscape page, and 'fit-page' set after the jump.
+  jump-browsers:
+    name: Viewer fit-page jump (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps ${{ matrix.browser }}
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page jump" --no-compare --browser ${{ matrix.browser }} --jump-rows "E595-hit600-P0|E595-hit600-N|E595-link600-|M595-hit630-P0|M595-hit630-L|M595-hit620-fit-width-sw1500" --work node_modules/.tmp/fit-page-jump
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-jump-${{ matrix.browser }}
+          path: |
+            node_modules/.tmp/fit-page-jump/log.txt
+            node_modules/.tmp/fit-page-jump/report.json
+          retention-days: 30
+
+  # The same rows on the released builds: each fails every row named as failing there, in three tries (the count is
+  # asserted).
+  jump-browsers-released:
+    name: Viewer fit-page jump on the released build ${{ matrix.base }} (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [webkit, firefox]
+        base: ['0.4.2', '0.5.0']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps ${{ matrix.browser }}
+
+      - name: Check that the released build fails the named rows
+        run: npm run check:sidebar -- --only "fit-page jump" --jump-on base --base ${{ matrix.base }} --browser ${{ matrix.browser }} --jump-tries 3 --jump-rows "E595-hit600-P0|E595-hit600-N|E595-link600-|M595-hit630-P0|M595-hit630-L|M595-hit620-fit-width-sw1500" --work node_modules/.tmp/fit-page-jump-base
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-jump-released-${{ matrix.browser }}-${{ matrix.base }}
+          path: |
+            node_modules/.tmp/fit-page-jump-base/log.txt
+            node_modules/.tmp/fit-page-jump-base/report.json
+          retention-days: 30

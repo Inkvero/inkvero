@@ -284,6 +284,82 @@ jobs:
             node_modules/.tmp/fit-page-base/report.json
           retention-days: 30
 
+  # The fit-page jump check (scripts/sidebar-check.mjs): in 'fit-page', a search match, bookmark, link or page jump to
+  # a place low on its page, where the reading line lies on the next page, makes the page jumped to current once, fits
+  # it and keeps it until a scroll; also with 'fit-page' set after the jump, after a scroll of 1 px, a height change
+  # and a cleared search. Every row once, in four parts; the rows in other modes against the released build 0.5.0.
+  fit-page-jump:
+    name: Viewer fit-page jump, part ${{ matrix.part }} of 4 (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page jump" --base 0.5.0 --jump-part ${{ matrix.part }}/4 --work node_modules/.tmp/fit-page-jump
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-jump-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page-jump/log.txt
+            node_modules/.tmp/fit-page-jump/report.json
+          retention-days: 30
+
+  # The released builds 0.4.2 and 0.5.0 fail every fit-page jump row named as failing there, in three tries each (the
+  # count is asserted).
+  fit-page-jump-released:
+    name: Viewer fit-page jump on the released build ${{ matrix.base }} (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ['0.4.2', '0.5.0']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check that the released build fails the named rows
+        run: npm run check:sidebar -- --only "fit-page jump" --jump-on base --base ${{ matrix.base }} --jump-tries 3 --work node_modules/.tmp/fit-page-jump-base
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-jump-released-${{ matrix.base }}
+          path: |
+            node_modules/.tmp/fit-page-jump-base/log.txt
+            node_modules/.tmp/fit-page-jump-base/report.json
+          retention-days: 30
+
   # The random sequences of the search and sidebar checks at full length: 200 of each, in four parallel blocks of 50
   # consecutive seeds whose union is fixed (search from 20261230, sidebar from 80711), so every run checks the same
   # 200; and in each block 20 more from seeds that change with every run. The log names every seed.
