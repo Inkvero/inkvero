@@ -16,6 +16,7 @@
 //                        (for parallel jobs whose union is the whole run)
 //   --base <version>     the released @inkvero/pdf-viewer to compare with (default 0.3.0; fetched with npm pack)
 //   --base-dist <dir>    use this dist/ folder as the released build instead of fetching it
+//   --head-dist <dir>    use this dist/ folder as this build instead of packages/pdf-viewer/dist
 //   --no-compare         skip the comparison with the released build
 //   --only <names>       run only these checks (comma-separated names as below)
 //   --boundary-rows <t>  fit-page boundary: run only the rows whose description contains one of these texts, separated
@@ -23,6 +24,8 @@
 //   --boundary-tries <n> fit-page boundary: run each row n times, each in a fresh browser context (default 1)
 //   --boundary-part <k>/<n>  fit-page boundary: run only every n-th row, from the k-th (for parallel jobs)
 //   --boundary-seed <n>  fit-page boundary: four more start offsets of the scroll bar's drag on y7, drawn from this seed
+//   --window-tries <n>   fit-page search window: the fixed case (d3 at 'fit-page', search('zigzag'), the sidebar button 120 ms
+//                        later) n times (default 10); --window-on base: it must fail on the released build --base
 //   --boundary-list      print the names of the rows named as failing on the released build that --boundary-docs and
 //                        --boundary-rows select, and their count; opens no browser
 //   --boundary-partition <file>  check that the released-build jobs in the file (a list of { docs, name, rows }, as in
@@ -197,7 +200,7 @@ const logFile = path.join(work, 'log.txt');
 writeFileSync(logFile, '');
 const log = (...a) => { const s = a.join(' '); console.log(s); writeFileSync(logFile, s + '\n', { flag: 'a' }); };
 
-const headDist = path.join(root, 'packages/pdf-viewer/dist');
+const headDist = option('--head-dist') ? path.resolve(option('--head-dist')) : path.join(root, 'packages/pdf-viewer/dist');
 if (!existsSync(path.join(headDist, 'index.js'))) { console.error('packages/pdf-viewer/dist is missing: run npm run build:packages'); process.exit(2); }
 const DOCS = { d3: searchLayout(3, 31), d50: searchLayout(50, 32), d500: searchLayout(500, 33) };
 mkdirSync(path.join(work, 'docs'), { recursive: true });
@@ -380,7 +383,57 @@ const BAD_STATES = [{ open: 'yes', view: 'comments' }, { open: true, view: 'page
 const lbl = (x) => (x === ABSENT ? 'absent' : x === undefined ? 'undefined' : JSON.stringify(x));
 
 // what the sequences exercised (so that a zero is not a zero from a check never made)
-const stats = { events: 0, held: 0, calls: 0, focusMoved: 0, zoomChecks: 0, zoomChanged: 0, hitChecks: 0, hostButton: 0, fitSearchSettled: 0 };
+const stats = { events: 0, held: 0, calls: 0, focusMoved: 0, zoomChecks: 0, zoomChanged: 0, hitChecks: 0, hostButton: 0, fitSearchSettled: 0, windowJudged: 0, windowChanges: [0, 0, 0, 0] };
+// ---- the window of a sidebar change during a search in 'fit-page' ----------------------------------------------------
+// From before the search to after the reports stop: every frame (the current page and the scroll area's size) and, at each
+// onZoomChange call, the page and the size at that moment. The rule, every part of which must hold, besides "at most 2
+// calls" and "getZoom() the last call" (which stay): (a) each call's scale is the fit of the current page at the area's size at
+// the call; (b) no call repeats the one before; (c) once the calls stop, getZoom() is the fit of the current page at the
+// final size; (d) the calls are as many as the changes of "the fit of the current page at the current size" over all the
+// samples (frames and call snapshots, by time); (e) the current page does not return to a page it left, unless the area's
+// size changed since (a page's place in a new size is a new place).
+const windowSampler = () => {
+  const sc = document.querySelector('.ui-viewer-scroll'), t0 = performance.now();
+  const W = (window.__w = { frames: [], calls: [], run: true });
+  const snap = () => ({ t: performance.now() - t0, cur: window.__viewer.getCurrentPage(), w: sc.clientWidth, h: sc.clientHeight });
+  const z = window.__rec.zoom, push = z.push;
+  z.push = function (c) { W.calls.push({ ...snap(), call: c }); return push.call(this, c); };
+  const tick = () => { if (!W.run) return; W.frames.push(snap()); requestAnimationFrame(tick); };
+  tick();
+};
+const windowStop = () => {
+  const W = window.__w, sc = document.querySelector('.ui-viewer-scroll');
+  W.run = false;
+  delete window.__rec.zoom.push;
+  return { frames: W.frames, calls: W.calls, zoom: window.__viewer.getZoom(), cur: window.__viewer.getCurrentPage(), w: sc.clientWidth, h: sc.clientHeight };
+};
+// the search documents all have their third page turned
+const searchFit = (cur, w, h) => { const [pw, ph] = cur === 3 ? L_A4 : P_A4; return Math.min(4, Math.max(0.25, Math.min((w - 48) / pw, (h - 40) / ph))); };
+function judgeWindow(W) {
+  const bad = [], fit = (s) => +searchFit(s.cur, s.w, s.h).toFixed(4);
+  W.calls.forEach((c, i) => {
+    if (Math.abs(c.call[1] - searchFit(c.cur, c.w, c.h)) > 1e-4) bad.push(`call ${i + 1} reported ${c.call[1].toFixed(4)}, the fit of page ${c.cur} at ${Math.round(c.w)} x ${Math.round(c.h)} px is ${searchFit(c.cur, c.w, c.h).toFixed(4)} (a)`);
+    if (i && c.call[0] === W.calls[i - 1].call[0] && c.call[1] === W.calls[i - 1].call[1]) bad.push(`call ${i + 1} repeats call ${i} (${c.call[0]}, ${c.call[1].toFixed(4)}) (b)`);
+  });
+  const end = searchFit(W.cur, W.w, W.h);
+  if (Math.abs(W.zoom.scale - end) > 1e-4) bad.push(`getZoom() ${W.zoom.scale.toFixed(4)} once the calls stopped, the fit of page ${W.cur} at ${Math.round(W.w)} x ${Math.round(W.h)} px is ${end.toFixed(4)} (c)`);
+  const samples = [...W.frames, ...W.calls].sort((a, b) => a.t - b.t);
+  let changes = 0, prev = null;
+  for (const x of samples) { const f = fit(x); if (prev !== null && f !== prev) changes++; prev = f; }
+  if (changes !== W.calls.length) bad.push(`${W.calls.length} calls for ${changes} changes of the current page's fit (d)`);
+  const left = new Map();
+  let last = null;
+  for (const x of samples) {
+    const size = `${x.w}x${x.h}`;
+    if (last && x.cur !== last.cur) {
+      if (left.get(x.cur) === size) { bad.push(`the current page went back to page ${x.cur} without a change of size (e)`); break; }
+      left.set(last.cur, `${last.w}x${last.h}`);
+    }
+    last = x;
+  }
+  return { bad, changes };
+}
+const countWindow = (changes) => { stats.windowJudged++; stats.windowChanges[Math.min(changes, 3)]++; };
 async function sequence(seed, ctlStart) {
   const r = rng(seed);
   const pick = (a) => a[Math.floor(r() * a.length)];
@@ -513,6 +566,7 @@ async function sequence(seed, ctlStart) {
         if (doc === 'd500') await settle(P);
         const after = await view(P); // the zoom after the document change, before the search
         Object.assign(before, { zoom: after.zoom, lastZoom: after.lastZoom, zoomCalls: after.zoomCalls });
+        if (before.zoom?.zoom === 'fit-page') await P.page.evaluate(windowSampler);
         const running = await P.page.evaluate(([x, delay]) => new Promise((res) => {
           const v = window.__viewer;
           v.search('zigzag');
@@ -555,6 +609,9 @@ async function sequence(seed, ctlStart) {
           n = n2;
           if (Date.now() - t0 > 15000) { problems.push(`${where}: zoom: still changing 15 s after the search`); break; }
         }
+        const window_ = await P.page.evaluate(windowStop), judged = judgeWindow(window_);
+        problems.push(...judged.bad.map((b) => `${where}: zoom: ${b}`));
+        countWindow(judged.changes);
         const settled = await view(P);
         problems.push(...checkZoom(settled, settled, [], false, where));
         if (settled.zoomCalls - before.zoomCalls > 2) problems.push(`${where}: zoom: ${settled.zoomCalls - before.zoomCalls} onZoomChange calls after a sidebar change during a search, at most 2 wanted`);
@@ -2548,8 +2605,47 @@ async function fitPageEnd() {
   return { bad, failedOnBase, passedOnBase, brokenOnBase, tests, named: rows.length * END_TRIES, cases: rows.length * END_TRIES };
 }
 
+/** The fixed case of INK-355's window: d3 at 'fit-page', search('zigzag'), the sidebar button 120 ms later, through the
+ *  same sampler and rule as the sequences' event, n times on `build`. */
+async function windowCase(build, tries) {
+  const results = [];
+  for (let t = 1; t <= tries; t++) {
+    const P = await open(build, 'file=d3&toolbar=all&sidebar=false');
+    let bad = [];
+    try {
+      await settle(P, 500);
+      await P.page.evaluate(() => window.__viewer.setZoom('fit-page'));
+      await settle(P, 800);
+      const z0 = await P.page.evaluate(() => window.__rec.zoom.length);
+      await P.page.evaluate(windowSampler);
+      // the toolbar's button, not setSidebar(): the same case runs on the released builds that have no such method
+      await P.page.evaluate(() => window.__viewer.search('zigzag'));
+      await P.page.waitForTimeout(120);
+      await P.page.click(`.ui-topbar button[aria-label="${L.sidebar}"]`);
+      let n = z0;
+      const t0 = Date.now();
+      for (;;) {
+        await P.page.waitForTimeout(1000);
+        const n2 = await P.page.evaluate(() => window.__rec.zoom.length);
+        if (n2 === n) break;
+        n = n2;
+        if (Date.now() - t0 > 15000) { bad.push('still changing 15 s after the search'); break; }
+      }
+      const W = await P.page.evaluate(windowStop), judged = judgeWindow(W);
+      bad = [...bad, ...judged.bad];
+      if (W.calls.length > 2) bad.push(`${W.calls.length} onZoomChange calls, at most 2 wanted`);
+      if (W.calls.length && (W.calls.at(-1).call[1] !== W.zoom.scale)) bad.push(`getZoom() ${W.zoom.scale}, the last call ${W.calls.at(-1).call[1]}`);
+      countWindow(judged.changes);
+      bad.push(...P.errors.map((e) => `page error ${e}`));
+      log(`  d3 at fit-page, search('zigzag'), the sidebar button 120 ms later (try ${t}): ${W.calls.length} call(s), ${judged.changes} change(s) of the fit, pages ${[...new Set(W.frames.map((f) => f.cur))].join(',')}${bad.length ? `: ${bad.join('; ')}` : ''}`);
+    } catch (e) { bad.push(`error: ${String(e).split('\n')[0]}`); log(`  try ${t}: ${bad.at(-1)}`); } finally { await P.context.close(); }
+    results.push(bad);
+  }
+  return results;
+}
+
 // ---- run ----------------------------------------------------------------------------------------------------------
-const baseDistDir = compare || BOUNDARY_ON === 'base' || JUMP_ON === 'base' || END_ON === 'base' ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
+const baseDistDir = compare || BOUNDARY_ON === 'base' || JUMP_ON === 'base' || END_ON === 'base' || option('--window-on') === 'base' ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
 const sites = { head: await hostSite(work, 'head', headDist) };
 if (baseDistDir) sites.base = await hostSite(work, 'base', baseDistDir);
 const { server, port: p } = await startServer(work, sites);
@@ -2577,7 +2673,7 @@ for (let i = FROM; i < (wanted('sequences') ? TO : 0); i++) {
 if (wanted('sequences')) {
 log(`exercised: ${JSON.stringify(stats)}`);
 report.stats = stats;
-verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${TO - FROM} sequences (${Math.floor(TO / 2) - Math.floor(FROM / 2)} with the host holding the state): state, calls, button, tabs and pane as the model; focus kept or moved as named; the host page never scrolled; zoom reported once per change; the hit in view after a sidebar change during a search`);
+verdict('sequences', failures.length === 0, failures.length ? `${failures.length} sequence(s) failed (first: ${failures[0][0]})` : `${TO - FROM} sequences (${Math.floor(TO / 2) - Math.floor(FROM / 2)} with the host holding the state): state, calls, button, tabs and pane as the model; focus kept or moved as named; the host page never scrolled; zoom reported once per change; the hit in view after a sidebar change during a search${stats.windowJudged ? `; ${stats.windowJudged} sidebar changes during a search in 'fit-page' judged by the window rule (by changes of the fit: 0 ${stats.windowChanges[0]}, 1 ${stats.windowChanges[1]}, 2 ${stats.windowChanges[2]}, more ${stats.windowChanges[3]})` : ''}`);
 }
 if (wanted('focus')) {
   const f = await focusMoves();
@@ -2590,6 +2686,13 @@ if (wanted('zoom with the sidebar')) {
 if (wanted('resize with the sidebar')) {
   const r = await resizeWithSidebar();
   verdict('resize with the sidebar', r.bad.length === 0, r.bad.length ? `${r.bad.length} problem(s): ${r.bad.slice(0, 8).join('; ')}` : `${r.cases} cases: the sidebar opened or closed by setSidebar() (the viewer or the host holding the state) or by the host's sidebarState, at fit-width and fit-page, with goToPage(40), goToPage(50), a search step to the hit on page 50, a click on thumbnail 50 or on the bookmark to a low place on page 50 in the same task: the page, place or hit in view, both ways, once the resize zoom is drawn, the zoom reported once per change (${r.late} bookmark clicks after the zoom: the outline loads asynchronously)`);
+}
+if (ONLY?.includes('fit-page search window')) {
+  const on = option('--window-on', 'head'), tries = Number(option('--window-tries', 10));
+  const r = await windowCase(on === 'base' ? 'base' : 'head', tries);
+  const failing = r.filter((b) => b.length).length;
+  if (on === 'base') verdict('fit-page search window', failing === tries && r.every((b) => !b.some((x) => x.startsWith('error:'))), `the case fails on the released build ${baseVersion} in ${failing} of ${tries} tries (all ${tries} wanted)`);
+  else verdict('fit-page search window', failing === 0, failing ? `${failing} of ${tries} tries failed: ${r.find((b) => b.length).slice(0, 4).join('; ')}` : `${tries} of ${tries} tries: two reports or fewer, each the fit of the current page at the area's size, as many as the changes of that fit, the page never back without a change of size, getZoom() the last report and the current page's fit`);
 }
 if (wanted('sidebar during search')) {
   const d = await sidebarDuringSearch();
