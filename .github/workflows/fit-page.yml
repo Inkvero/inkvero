@@ -2,8 +2,9 @@ name: Fit-page boundary
 
 # The longer runs of the fit-page boundary check (scripts/sidebar-check.mjs; one try of it runs in ci.yml): every
 # 'fit-page' row ten times in Chromium, and once in WebKit and in Firefox; and the gap sweep (every boundary, every
-# place of the reading line in the gap, short scrolls on after the zoom) in Chromium and WebKit. Only when the viewer,
-# the scripts or this file change, or when started by hand.
+# place of the reading line in the gap, short scrolls on after the zoom) in Chromium and WebKit, and at the boundary
+# before a low last page in Chromium; and the fit-page end check's small scrolls in WebKit. Only when the viewer, the
+# scripts or this file change, or when started by hand.
 on:
   workflow_dispatch:
   pull_request:
@@ -131,6 +132,78 @@ jobs:
             node_modules/.tmp/fit-page/log.txt
             node_modules/.tmp/fit-page/report.json
             node_modules/.tmp/fit-page/gap-*.json
+          retention-days: 30
+
+  # The same sweep at the boundary before a low last page where the reading line can reach the gap (a strip 560 or
+  # 600 pt high; on lower strips the reading line at the end still lies on the page before), and on three landscape
+  # pages before a portrait one: every place of the reading line in the gap, both ways, in Chromium.
+  end-gap-sweep:
+    name: Viewer fit-page gap sweep at a low last page (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-sweep --boundary-docs s560,s600,ll4 --work node_modules/.tmp/fit-page
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-end-gap-sweep
+          path: |
+            node_modules/.tmp/fit-page/log.txt
+            node_modules/.tmp/fit-page/report.json
+            node_modules/.tmp/fit-page/gap-*.json
+          retention-days: 30
+
+  # The small scrolls at the end of documents with a low last page (scripts/sidebar-check.mjs, "fit-page end") in
+  # WebKit, which drops the fraction of scrollTop: the rows scroll by whole pixels.
+  end-webkit:
+    name: Viewer fit-page end, small scrolls, part ${{ matrix.part }} of 2 (webkit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps webkit
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page end" --no-compare --browser webkit --end-rows "-B2-" --end-part ${{ matrix.part }}/2 --work node_modules/.tmp/fit-page-end
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-end-webkit-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page-end/log.txt
+            node_modules/.tmp/fit-page-end/report.json
           retention-days: 30
 
   # The fit-page jump rows in WebKit and Firefox: a search match and a link low on page 3 before a landscape last page,

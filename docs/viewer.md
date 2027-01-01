@@ -61,6 +61,13 @@ until the reader scrolls (or, once the search is cleared or the zoom is set agai
 zoom mode can report a page in between before the page jumped to, so treat each `onPageChange` call as "the current page
 is now N" rather than counting or logging the calls.
 
+At the end of a document whose last page is low (a strip), the last page becomes current when the scroll reaches the
+end. In `"fit-page"`, when a scroll up from there makes the page before it current and that page's zoom leaves the
+scroll at the very end, that page stays current while the reading line lies on it. The last page is then in view but not
+current, until a scroll moves the reading line off that page (back at the end, the last page is current again) or a jump
+goes to the last page (`goToPage`, a thumbnail, the page number field, the arrow keys). In the other zoom modes the last
+page is current whenever the scroll is at the end.
+
 For a sidebar button of your own, `getSidebar()` and `setSidebar()` on the handle drive the sidebar, and `onSidebarChange` reports every change; or hold the state in your own code with the controlled `sidebarState` prop. The rules, and two full examples, are in the package README section [Your own sidebar button](../packages/pdf-viewer/README.md#your-own-sidebar-button).
 
 ## Texts and languages

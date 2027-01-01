@@ -30,6 +30,13 @@
 //   --jump-part <k>/<n>  fit-page jump: run only every n-th row, from the k-th (for parallel jobs)
 //   --jump-on base       fit-page jump: run the rows named as failing on the released build --base on it, and pass
 //                        when every one of them fails there in every try
+//   --end-rows <t>       fit-page end: run only the rows whose name contains one of these texts, separated by |
+//   --end-tries <n>      fit-page end: run each row n times (default 1)
+//   --end-part <k>/<n>   fit-page end: run only the k-th of n runs of rows, in their order, cut at about equal time
+//   --end-on base        fit-page end: run the rows named as failing on the released build --base on it, and pass
+//                        when every one of them fails there in every try
+//   --all-on-base        with --end-on base or --boundary-on base: run every row asked for on the released build and
+//                        print which fail, judging none by name (to find the rows to name)
 //   --browser <name>     chromium (default), webkit or firefox
 //   --work <dir>         working folder (default node_modules/.tmp/sidebar-check); the report is report.json in it
 //
@@ -127,6 +134,24 @@
 //             after the search is cleared (clearSearch(), Escape, an edit in the box) the height change makes at most
 //             one page change, to the next page, and two zoom calls. In 'fit-width' and at zoom 0.5 a hit gives the
 //             released build's pages, zoom calls and scroll (these rows need the released build).
+//   fit-page end  Run only when named in --only. Documents whose last page is low (three A4 pages and a page 842 pt
+//             wide and 100, 300, 560 or 600 pt high; two A4 pages and two such pages 300 pt high), and controls (three
+//             A4 landscape pages and an A4 page; the 300 pt document in a frame of 420 x 780), a scroll area of
+//             1000 x 654 px unless named. N: the scroll at the end, the last page current; N-1: the page before it
+//             current with the scroll within 2 px of the end, after a scroll up from N. From N and N-1, s px up and
+//             back, and down and back up, five times, s 1 to 5, 10, 20, 40, 80, 160 (and 200 from N where N-1 exists):
+//             at most one zoom call over the five from N, none from N-1, no input with two zoom calls or a page
+//             sequence A, B, A. The same from page n - 1 made current by a search hit or bookmark whose scroll ends
+//             within 2 px of the end: none where the end view's reading line lies on page n - 1, at most one where it
+//             lies below. From N-1, goToPage(n), thumbnail n, ArrowRight and the page number field, and from N
+//             goToPage(n - 1): that page current, one zoom call to its fit. From N, 1 px up every two frames for twice
+//             the area's height: the pages in order, one zoom call per change to a page of another fit. From N-1 (or a
+//             hit's hold), 100, 200 or 400 px up with the reading line still on page n - 1, then back to the end or
+//             End: page n - 1 current, no call. From N-1, setZoom('fit-width'), 0.5 or 4, a wiggle, 100 px up and to
+//             the end: page n current; then setZoom('fit-page'): one zoom call to page n's fit (from 0.5, as on the
+//             released builds: at most two, the page under the reading line current at its fit, a wiggle then quiet).
+//             The arrival at the end, the sidebar and width rows there and the gap sweep on these documents are rows of
+//             the fit-page boundary check (--boundary-docs s100,s300,s560,s600,ss4,ll4).
 import { chromium, firefox, webkit } from 'playwright-core';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -183,6 +208,13 @@ const MIXED = {
   y7: [[419.53, 595.28], P_A4, [612, 792], [841.89, 1190.55], [595.28, 100], P_A4, L_A4],
   l5: [P_A4, P_A4, L_A4, P_A4, P_A4], // these two are only opened at a page: l5 at its landscape page,
   e3: [L_A4, L_A4, P_A4], // e3 at its last page, taller than the scroll area at page 1's fit
+  // a low last page (a strip 842 pt wide), and a portrait page after landscape ones (see "fit-page end")
+  s100: [P_A4, P_A4, P_A4, [841.89, 100]],
+  s300: [P_A4, P_A4, P_A4, [841.89, 300]],
+  s560: [P_A4, P_A4, P_A4, [841.89, 560]],
+  s600: [P_A4, P_A4, P_A4, [841.89, 600]],
+  ss4: [P_A4, P_A4, [841.89, 300], [841.89, 300]],
+  ll4: [L_A4, L_A4, L_A4, P_A4],
 };
 const linesOn = (h) => Math.max(1, Math.floor((h - 56) / 24) + 1); // lines at y = h - 40 - 24 l, above y 16
 for (const [name, sizes] of Object.entries(MIXED)) {
@@ -1030,7 +1062,13 @@ const gapCases = async ([k, dir, d0, d1, ss, fits]) => {
     }
   };
   const from = dir > 0 ? k : k + 1, to = dir > 0 ? k + 1 : k, out = [];
-  const middle = async () => { const p = kids()[from - 1]; sc.scrollTop = p.offsetTop + p.offsetHeight / 2 - sc.clientHeight * 0.3; await still(); };
+  // (when that leaves another page current, once more from the top: a page held at the end of the range stays current
+  // when the scroll comes back there with the reading line on it)
+  const middle = async () => {
+    const p = kids()[from - 1], y = () => p.offsetTop + p.offsetHeight / 2 - sc.clientHeight * 0.3;
+    sc.scrollTop = y(); await still();
+    if (cur() !== from) { sc.scrollTop = 0; await still(); sc.scrollTop = y(); await still(); }
+  };
   await middle();
   const a = kids()[k - 1], gap = kids()[k].offsetTop - a.offsetTop - a.offsetHeight;
   for (let d = d0; d <= (d1 ?? gap); d++) {
@@ -1369,6 +1407,9 @@ const MUST_FAIL = [
   'y7 at fit-page, End (an animated scroll through the pages), then the sidebar button',
   'y7 at fit-page, End (an animated scroll through the pages), then the container 760 and 1000 px wide',
 ];
+// the rows named as flipping on the released build --base: MUST_FAIL on 0.4.2; on 0.5.0 and 0.5.1 the boundary rows
+// named in MUST_FAIL_050 and MUST_FAIL_051 (see "fit-page end")
+const boundaryNamed = () => (baseVersion === '0.4.2' ? MUST_FAIL : (MUST_FAIL_BY[baseVersion] ?? []).filter((w) => w.includes(' at fit-page, ')));
 const placedText = () => `${placed.compared} compared${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} allowed within one wheel step)` : ''}, not compared: ${placed.end} at the end of the range (the end kept), ${placed.top} at its top, ${placed.gap} with the reading line between two pages, ${placed.moved} with the current page changed in the same frame`;
 /** Fixed cases at the boundaries between pages of different sizes (see "fit-page boundary" above). */
 async function fitPageBoundary() {
@@ -1458,7 +1499,7 @@ async function fitPageBoundary() {
     for (const doc of BOUNDARY_DOCS) {
       const run = async (name, { dir = 0, extra = 0, params = '', fromEnd = false, start = 0, place = false, slow = false }, act) => {
         const where = `${doc} at ${mode}, ${name}`;
-        if (BOUNDARY_SWEEP || !rowWanted(where) || (onBase && !MUST_FAIL.includes(where))) return;
+        if (BOUNDARY_SWEEP || !rowWanted(where) || (onBase && !ALL_ON_BASE && !boundaryNamed().includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
           const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=${params || 'false'}`);
@@ -1501,7 +1542,7 @@ async function fitPageBoundary() {
       // the gap rows (in 'fit-page' only): the fixed ones, or with --boundary-sweep the sweep
       const gapRow = async (k, dir, sweep) => {
         const where = `${doc} at fit-page, the gap ${sweep ? 'sweep' : 'rows'} ${dir > 0 ? `down to page ${k + 1}` : `up to page ${k}`}`;
-        if (!rowWanted(where) || (onBase && !MUST_FAIL.includes(where))) return;
+        if (!rowWanted(where) || (onBase && !ALL_ON_BASE && !boundaryNamed().includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
           const P = await open(BOUNDARY_ON, `file=${doc}&toolbar=all&sidebar=false`);
@@ -1955,8 +1996,387 @@ async function fitPageJump() {
   return { bad, failedOnBase, passedOnBase, brokenOnBase, groups, named: named.filter((id) => rows.some((r) => r.id === id)).length * JUMP_TRIES, cases: rows.length * JUMP_TRIES };
 }
 
+// ---- fit-page end -------------------------------------------------------------------------------------------------
+// In 'fit-page', at the end of a document whose last page is low (a strip, drawn larger at its own fit than the page
+// before it): no scroll near the end flips page and zoom. Documents: three A4 portrait pages and a last page 842 pt
+// wide and 100, 300, 560 or 600 pt high (end100 to end600), two A4 pages and two strips 300 pt high (endss), three A4
+// landscape pages and an A4 portrait page (endll), and three A4 portrait pages and an A4 landscape page (end595). On
+// page n - 1 one word "y<NNN>q" per target y (baseline, pt from the page top) and one bookmark per y (to y exactly).
+// States: N, the scroll at the end with the last page current; N-1, the page before it current with the scroll within
+// 2 px of the end, reached by a scroll up from N that changes the current page (its zoom's restore is clamped there).
+const END_DOCS = {
+  end100: { sizes: [P_A4, P_A4, P_A4, [841.89, 100]], ys: [700] },
+  end300: { sizes: [P_A4, P_A4, P_A4, [841.89, 300]], ys: [500, 700] },
+  end560: { sizes: [P_A4, P_A4, P_A4, [841.89, 560]], ys: [] },
+  end600: { sizes: [P_A4, P_A4, P_A4, [841.89, 600]], ys: [700] },
+  endss: { sizes: [P_A4, P_A4, [841.89, 300], [841.89, 300]], ys: [] },
+  endll: { sizes: [L_A4, L_A4, L_A4, P_A4], ys: [] },
+  end595: { sizes: [P_A4, P_A4, P_A4, L_A4], ys: [600, 612] },
+};
+// the documents where a scroll up from N reaches N-1 (page n - 1 fits smaller than page n, and page n drawn at page
+// n - 1's fit is lower than 0.7 of the scroll area less 36 px)
+const END_HELD = ['end100', 'end300', 'end560'];
+const endRows = [];
+const er = (id, doc, test, more = {}) => {
+  if (endRows.some((r) => r.id === id)) throw new Error(`fit-page end: row ${id} twice`);
+  endRows.push({ id, doc, test, frame: [1000, 700], ...more });
+};
+const SMALL = [1, 2, 3, 4, 5, 10, 20, 40, 80, 160];
+// B2: from N and N-1, s px up and back ('up') or down and back up ('down'), five times: at most one zoom call over the
+// sequence from N, none from N-1; no input with two zoom calls or a page sequence A, B, A (B1)
+for (const [doc, frame] of [['end100'], ['end300'], ['end560'], ['end600'], ['endss'], ['endll'], ['end300', [420, 780]]]) {
+  const tag = frame ? `${doc}@${frame.join('x')}` : doc, held = END_HELD.includes(doc) && !frame;
+  for (const state of held ? ['N', 'N1'] : ['N']) {
+    for (const dir of ['up', 'down']) {
+      for (const s of [...SMALL, ...(state === 'N' && held ? [200] : [])]) er(`${tag}-B2-${state}-${dir}-${s}`, doc, 'B2', { state, dir, s, limit: state === 'N' ? 1 : 0, ...(frame ? { frame } : {}) });
+    }
+  }
+}
+// scrolls up from N whose restore rests 2 px short of the end in a scroll area of 1000 x 654 px (234 and 235 px; inside
+// the 2 px band, outside the 1 px of the end of the range), and 225 px, inside the window
+for (const s of [225, 234, 235]) er(`end300-B2-N-up-${s}`, 'end300', 'B2', { state: 'N', dir: 'up', s, limit: 1 });
+// B2-j: the same from page n - 1 made current by a jump from page 1 whose scroll ends within 2 px of the end: no zoom
+// call where the end view's reading line lies on page n - 1, at most one where it lies below it
+for (const [doc, kind, y, limit] of [['end100', 'hit', 700, 0], ['end300', 'hit', 700, 0], ['end600', 'hit', 700, 1], ['end595', 'hit', 612, 1], ['end595', 'bm', 600, 1]]) {
+  for (const dir of ['up', 'down']) for (const s of SMALL) er(`${doc}-B2j-${kind}${y}-${dir}-${s}`, doc, 'B2j', { kind, y, dir, s, limit });
+}
+// B3: jumps at the end: from N-1 to page n, from N to page n - 1 (the thumbnails open, the frame widened by them)
+for (const doc of ['end300', 'end560']) {
+  for (const how of ['goToPage', 'thumbnail', 'ArrowRight', 'page box']) er(`${doc}-B3-N1-${how.replace(' ', '')}`, doc, 'B3', { from: 'N1', how, side: 'thumbnails' });
+  er(`${doc}-B3-N-goToPage`, doc, 'B3', { from: 'N', how: 'goToPage', side: 'thumbnails' });
+}
+// B5: from N, 1 px up every two frames for twice the area's height
+for (const doc of ['end100', 'end300', 'end560', 'end600', 'endss', 'endll']) er(`${doc}-B5`, doc, 'B5');
+// B9: from N-1, a scroll up that keeps the reading line on page n - 1, then back to the end or End
+for (const [doc, ups] of [['end100', [100, 200]], ['end300', [100, 200, 400]]]) {
+  for (const up of ups) er(`${doc}-B9-up${up}`, doc, 'B9', { up });
+  er(`${doc}-B9-up100-End`, doc, 'B9', { up: 100, key: 'End' });
+}
+// B9-j: the same from page n - 1 held by a search hit at y 500
+for (const up of [100, 200, 400]) er(`end300-B9j-hit500-up${up}`, 'end300', 'B9', { up, kind: 'hit', y: 500 });
+er('end300-B9j-hit500-up100-End', 'end300', 'B9', { up: 100, key: 'End', kind: 'hit', y: 500 });
+// B10: from N-1, another mode, a wiggle, a scroll up and to the end: page n current; then 'fit-page': one zoom call to
+// page n's fit. From zoom 0.5 (known behaviour, as on the released builds): the switch keeps the reading place, so the
+// scroll leaves the end: at most two zoom calls, the page under the reading line current at its fit, and then a 3 px
+// wiggle makes no call
+for (const doc of ['end100', 'end300']) for (const z of ['fit-width', 0.5, 4]) er(`${doc}-B10-${z}`, doc, 'B10', { z });
+
+// The rows that fail on each released build (3 tries of 3), by name: --end-on base runs these on --base and passes
+// when every one fails in every try. Rows of the fit-page boundary check on the strip documents are named here too.
+// On 0.5.0 the jump's rows (B2-j, B9-j) do not settle, so they are named on 0.5.1 only.
+const MUST_FAIL_050 = [
+  's560 at fit-page, the gap sweep up to page 3',
+  'end100-B2-N-up-3', 'end100-B2-N-up-4', 'end100-B2-N-up-5', 'end100-B2-N-up-10', 'end100-B2-N-up-20',
+  'end100-B2-N-up-40', 'end100-B2-N-up-80', 'end100-B2-N-up-160', 'end100-B2-N-up-200', 'end100-B2-N-down-3',
+  'end100-B2-N-down-4', 'end100-B2-N-down-5', 'end100-B2-N-down-10', 'end100-B2-N-down-20', 'end100-B2-N-down-40',
+  'end100-B2-N-down-80', 'end100-B2-N-down-160', 'end100-B2-N-down-200', 'end100-B2-N1-up-1', 'end100-B2-N1-up-2',
+  'end100-B2-N1-up-3', 'end100-B2-N1-up-4', 'end100-B2-N1-up-5', 'end100-B2-N1-up-10', 'end100-B2-N1-up-20',
+  'end100-B2-N1-up-40', 'end100-B2-N1-up-80', 'end100-B2-N1-up-160', 'end100-B2-N1-down-1', 'end100-B2-N1-down-2',
+  'end100-B2-N1-down-3', 'end100-B2-N1-down-4', 'end100-B2-N1-down-5', 'end100-B2-N1-down-10', 'end100-B2-N1-down-20',
+  'end100-B2-N1-down-40', 'end100-B2-N1-down-80', 'end100-B2-N1-down-160', 'end300-B2-N-up-3', 'end300-B2-N-up-4',
+  'end300-B2-N-up-5', 'end300-B2-N-up-10', 'end300-B2-N-up-20', 'end300-B2-N-up-40', 'end300-B2-N-up-80',
+  'end300-B2-N-up-160', 'end300-B2-N-up-200', 'end300-B2-N-down-3', 'end300-B2-N-down-4', 'end300-B2-N-down-5',
+  'end300-B2-N-down-10', 'end300-B2-N-down-20', 'end300-B2-N-down-40', 'end300-B2-N-down-80', 'end300-B2-N-down-160',
+  'end300-B2-N-down-200', 'end300-B2-N1-up-1', 'end300-B2-N1-up-2', 'end300-B2-N1-up-3', 'end300-B2-N1-up-4',
+  'end300-B2-N1-up-5', 'end300-B2-N1-up-10', 'end300-B2-N1-up-20', 'end300-B2-N1-up-40', 'end300-B2-N1-up-80',
+  'end300-B2-N1-up-160', 'end300-B2-N1-down-1', 'end300-B2-N1-down-2', 'end300-B2-N1-down-3', 'end300-B2-N1-down-4',
+  'end300-B2-N1-down-5', 'end300-B2-N1-down-10', 'end300-B2-N1-down-20', 'end300-B2-N1-down-40',
+  'end300-B2-N1-down-80', 'end300-B2-N1-down-160', 'end560-B2-N-up-200', 'end560-B2-N-down-200', 'end560-B2-N1-up-1',
+  'end560-B2-N1-up-2', 'end560-B2-N1-up-3', 'end560-B2-N1-up-4', 'end560-B2-N1-up-5', 'end560-B2-N1-up-10',
+  'end560-B2-N1-up-20', 'end560-B2-N1-up-40', 'end560-B2-N1-up-80', 'end560-B2-N1-up-160', 'end560-B2-N1-down-1',
+  'end560-B2-N1-down-2', 'end560-B2-N1-down-3', 'end560-B2-N1-down-4', 'end560-B2-N1-down-5', 'end560-B2-N1-down-10',
+  'end560-B2-N1-down-20', 'end560-B2-N1-down-40', 'end560-B2-N1-down-80', 'end560-B2-N1-down-160',
+  'end300-B2-N-up-225', 'end300-B2-N-up-234', 'end300-B2-N-up-235', 'end300-B3-N1-goToPage', 'end300-B3-N1-thumbnail', 'end300-B3-N1-ArrowRight',
+  'end300-B3-N1-pagebox', 'end560-B3-N1-goToPage', 'end560-B3-N1-thumbnail', 'end560-B3-N1-ArrowRight',
+  'end560-B3-N1-pagebox', 'end100-B5', 'end300-B5', 'end560-B5', 'end100-B9-up100', 'end100-B9-up200',
+  'end100-B9-up100-End', 'end300-B9-up100', 'end300-B9-up200', 'end300-B9-up400', 'end300-B9-up100-End',
+];
+const MUST_FAIL_051 = [
+  's560 at fit-page, the gap sweep up to page 3',
+  'end100-B2-N-up-3', 'end100-B2-N-up-4', 'end100-B2-N-up-5', 'end100-B2-N-up-10', 'end100-B2-N-up-20',
+  'end100-B2-N-up-40', 'end100-B2-N-up-80', 'end100-B2-N-up-160', 'end100-B2-N-up-200', 'end100-B2-N-down-3',
+  'end100-B2-N-down-4', 'end100-B2-N-down-5', 'end100-B2-N-down-10', 'end100-B2-N-down-20', 'end100-B2-N-down-40',
+  'end100-B2-N-down-80', 'end100-B2-N-down-160', 'end100-B2-N-down-200', 'end100-B2-N1-up-1', 'end100-B2-N1-up-2',
+  'end100-B2-N1-up-3', 'end100-B2-N1-up-4', 'end100-B2-N1-up-5', 'end100-B2-N1-up-10', 'end100-B2-N1-up-20',
+  'end100-B2-N1-up-40', 'end100-B2-N1-up-80', 'end100-B2-N1-up-160', 'end100-B2-N1-down-1', 'end100-B2-N1-down-2',
+  'end100-B2-N1-down-3', 'end100-B2-N1-down-4', 'end100-B2-N1-down-5', 'end100-B2-N1-down-10', 'end100-B2-N1-down-20',
+  'end100-B2-N1-down-40', 'end100-B2-N1-down-80', 'end100-B2-N1-down-160', 'end300-B2-N-up-3', 'end300-B2-N-up-4',
+  'end300-B2-N-up-5', 'end300-B2-N-up-10', 'end300-B2-N-up-20', 'end300-B2-N-up-40', 'end300-B2-N-up-80',
+  'end300-B2-N-up-160', 'end300-B2-N-up-200', 'end300-B2-N-down-3', 'end300-B2-N-down-4', 'end300-B2-N-down-5',
+  'end300-B2-N-down-10', 'end300-B2-N-down-20', 'end300-B2-N-down-40', 'end300-B2-N-down-80', 'end300-B2-N-down-160',
+  'end300-B2-N-down-200', 'end300-B2-N1-up-1', 'end300-B2-N1-up-2', 'end300-B2-N1-up-3', 'end300-B2-N1-up-4',
+  'end300-B2-N1-up-5', 'end300-B2-N1-up-10', 'end300-B2-N1-up-20', 'end300-B2-N1-up-40', 'end300-B2-N1-up-80',
+  'end300-B2-N1-up-160', 'end300-B2-N1-down-1', 'end300-B2-N1-down-2', 'end300-B2-N1-down-3', 'end300-B2-N1-down-4',
+  'end300-B2-N1-down-5', 'end300-B2-N1-down-10', 'end300-B2-N1-down-20', 'end300-B2-N1-down-40',
+  'end300-B2-N1-down-80', 'end300-B2-N1-down-160', 'end560-B2-N-up-200', 'end560-B2-N-down-200', 'end560-B2-N1-up-1',
+  'end560-B2-N1-up-2', 'end560-B2-N1-up-3', 'end560-B2-N1-up-4', 'end560-B2-N1-up-5', 'end560-B2-N1-up-10',
+  'end560-B2-N1-up-20', 'end560-B2-N1-up-40', 'end560-B2-N1-up-80', 'end560-B2-N1-up-160', 'end560-B2-N1-down-1',
+  'end560-B2-N1-down-2', 'end560-B2-N1-down-3', 'end560-B2-N1-down-4', 'end560-B2-N1-down-5', 'end560-B2-N1-down-10',
+  'end560-B2-N1-down-20', 'end560-B2-N1-down-40', 'end560-B2-N1-down-80', 'end560-B2-N1-down-160',
+  'end300-B2-N-up-225', 'end300-B2-N-up-234', 'end300-B2-N-up-235', 'end100-B2j-hit700-up-1', 'end100-B2j-hit700-up-2', 'end100-B2j-hit700-up-3',
+  'end100-B2j-hit700-up-4', 'end100-B2j-hit700-up-5', 'end100-B2j-hit700-up-10', 'end100-B2j-hit700-up-20',
+  'end100-B2j-hit700-up-40', 'end100-B2j-hit700-up-80', 'end100-B2j-hit700-up-160', 'end100-B2j-hit700-down-1',
+  'end100-B2j-hit700-down-2', 'end100-B2j-hit700-down-3', 'end100-B2j-hit700-down-4', 'end100-B2j-hit700-down-5',
+  'end100-B2j-hit700-down-10', 'end100-B2j-hit700-down-20', 'end100-B2j-hit700-down-40', 'end100-B2j-hit700-down-80',
+  'end100-B2j-hit700-down-160', 'end300-B2j-hit700-up-1', 'end300-B2j-hit700-up-2', 'end300-B2j-hit700-up-3',
+  'end300-B2j-hit700-up-4', 'end300-B2j-hit700-up-5', 'end300-B2j-hit700-up-10', 'end300-B2j-hit700-up-20',
+  'end300-B2j-hit700-up-40', 'end300-B2j-hit700-up-80', 'end300-B2j-hit700-up-160', 'end300-B2j-hit700-down-1',
+  'end300-B2j-hit700-down-2', 'end300-B2j-hit700-down-3', 'end300-B2j-hit700-down-4', 'end300-B2j-hit700-down-5',
+  'end300-B2j-hit700-down-10', 'end300-B2j-hit700-down-20', 'end300-B2j-hit700-down-40', 'end300-B2j-hit700-down-80',
+  'end300-B2j-hit700-down-160', 'end100-B5', 'end300-B5', 'end560-B5', 'end100-B9-up100', 'end100-B9-up200',
+  'end100-B9-up100-End', 'end300-B9-up100', 'end300-B9-up200', 'end300-B9-up400', 'end300-B9-up100-End',
+  'end300-B9j-hit500-up100', 'end300-B9j-hit500-up200', 'end300-B9j-hit500-up400', 'end300-B9j-hit500-up100-End',
+];
+const MUST_FAIL_BY = { '0.5.0': MUST_FAIL_050, '0.5.1': MUST_FAIL_051 };
+
+const END_ROWS = option('--end-rows', '') ? option('--end-rows').split('|') : null;
+const END_TRIES = Number(option('--end-tries', 1));
+const END_ON = option('--end-on', 'head');
+const ALL_ON_BASE = argv.includes('--all-on-base');
+const [E_PART, E_PARTS] = option('--end-part', '1/1').split('/').map(Number);
+
+async function writeEndDocuments() {
+  const { PDFDocument, PDFName, PDFString, PDFNull, PDFNumber, StandardFonts } = pdflib;
+  for (const [name, d] of Object.entries(END_DOCS)) {
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const pages = d.sizes.map((s) => doc.addPage(s)), k = pages.length - 2, tp = pages[k], top = tp.getHeight();
+    pages.forEach((p, i) => p.drawText(`Page ${i + 1}`, { x: 60, y: p.getHeight() - 30, size: 12, font }));
+    d.ys.forEach((y, i) => tp.drawText(`y${y}q`, { x: 120 + i * 80, y: top - y, size: 12, font }));
+    if (d.ys.length) {
+      const ctx = doc.context, outlines = ctx.nextRef(), items = d.ys.map(() => ctx.nextRef());
+      d.ys.forEach((y, i) => ctx.assign(items[i], ctx.obj({ Title: PDFString.of(`y${y}q`), Parent: outlines,
+        Dest: [tp.ref, PDFName.of('XYZ'), PDFNull, PDFNumber.of(top - y), PDFNull],
+        ...(i > 0 ? { Prev: items[i - 1] } : {}), ...(i < items.length - 1 ? { Next: items[i + 1] } : {}) })));
+      ctx.assign(outlines, ctx.obj({ Type: 'Outlines', First: items[0], Last: items.at(-1), Count: items.length }));
+      doc.catalog.set(PDFName.of('Outlines'), outlines);
+    }
+    writeFileSync(path.join(work, 'docs', `${name}.pdf`), await doc.save({ useObjectStreams: false }));
+  }
+}
+
+// In the page: the state, waiting until nothing moves, and whole-pixel scrolls.
+const END_HELPERS = () => {
+  const sc = () => document.querySelector('.ui-viewer-scroll');
+  const kids = () => document.querySelector('.ui-pages').children;
+  const lineAt = (y) => { const k = kids(); for (let i = 0; i < k.length; i++) if (k[i].offsetTop + k[i].offsetHeight > y) return i + 1; return k.length; };
+  window.__m = {
+    st() {
+      const el = sc();
+      return { cur: window.__viewer.getCurrentPage(), zoom: window.__viewer.getZoom().scale, top: el.scrollTop, max: el.scrollHeight - el.clientHeight,
+        h: el.clientHeight, w: el.clientWidth, n: kids().length, line: lineAt(el.scrollTop + el.clientHeight * 0.3), band: el.scrollTop + el.clientHeight >= el.scrollHeight - 2 };
+    },
+    // until the zoom calls, the page calls, the scroll and the current page have not changed for `quiet` ms (at most 6 s)
+    async settle(quiet = 350) {
+      const key = () => { const el = sc(), r = window.__rec; return `${r.zoom.length}/${r.pages.length}/${el.scrollTop}/${el.scrollHeight}/${window.__viewer.getCurrentPage()}`; };
+      const t0 = performance.now();
+      let k = key(), since = performance.now();
+      while (performance.now() - t0 < 6000) {
+        await new Promise((r) => setTimeout(r, 30));
+        const k2 = key();
+        if (k2 !== k) { k = k2; since = performance.now(); } else if (performance.now() - since >= quiet) return true;
+      }
+      return false;
+    },
+    mark() { return { z: window.__rec.zoom.length, p: window.__rec.pages.length }; },
+    since(m) { return { zooms: window.__rec.zoom.slice(m.z).map((x) => +x[1]), pages: window.__rec.pages.slice(m.p) }; },
+    by(dy) { sc().scrollTop = Math.round(sc().scrollTop + dy); },
+    to(y) { sc().scrollTop = y; },
+    frames(n) { return new Promise((r) => { const f = () => (--n <= 0 ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); }); },
+  };
+};
+
+let endOpen = null; // the page of the last row, kept for the next row on the same build, document, frame and sidebar
+async function endPage(build, row) {
+  const side = row.kind === 'bm' ? 'bookmarks' : row.side ?? 'false', key = `${build} ${row.doc} ${row.frame} ${side}`;
+  if (endOpen?.key === key) return endOpen;
+  if (endOpen) await endOpen.context.close();
+  endOpen = null;
+  const P = await open(build, `file=${row.doc}&toolbar=all&sidebar=${side}`);
+  const { page } = P;
+  let extra = 0;
+  if (side === 'bookmarks') await page.waitForFunction(() => document.querySelectorAll('.ui-sidebar .ui-outline-item').length >= 1, null, { timeout: 30000 });
+  if (side !== 'false') extra = await page.evaluate(() => document.querySelector('.ui-sidebar').getBoundingClientRect().width);
+  await page.evaluate(([w, h]) => { const f = document.getElementById('frame'); f.style.width = `${w}px`; f.style.height = `${h}px`; }, [row.frame[0] + extra, row.frame[1]]);
+  await page.evaluate(END_HELPERS);
+  const ev = (f, a) => page.evaluate(f, a);
+  const v = { ...P, key, ev, w1: undefined };
+  v.st = () => ev(() => window.__m.st());
+  v.settle = (q) => ev((q) => window.__m.settle(q), q);
+  v.mark = () => ev(() => window.__m.mark());
+  v.since = (m) => ev((m) => window.__m.since(m), m);
+  v.by = async (dy) => { await ev((d) => window.__m.by(d), dy); await v.settle(); };
+  // N: the scroll at the end with the last page current (from the top, so that no held page is left)
+  v.toN = async () => {
+    await ev(() => window.__m.to(0)); await v.settle();
+    await ev(() => window.__m.to(1e9)); await v.settle();
+    return v.st();
+  };
+  // N-1: the smallest of a few scrolls up from N that leaves page n - 1 current with the scroll within 2 px of the end
+  v.toN1 = async () => {
+    for (const w of v.w1 === undefined ? [3, 5, 8, 12, 20, 30, 40, 60, 80, 100, 120, 160, 200, 240] : v.w1 === null ? [] : [v.w1]) {
+      await v.toN(); await v.by(-w);
+      const s = await v.st();
+      if (s.cur === s.n - 1 && s.band) { v.w1 = w; return s; }
+    }
+    v.w1 = null;
+    return v.st();
+  };
+  // the jump of a B2-j or B9-j row, from page 1
+  v.jump = async (row) => {
+    await ev(() => { window.__viewer.clearSearch?.(); window.__m.to(0); }); await v.settle();
+    const word = `y${row.y}q`;
+    if (row.kind === 'hit') await ev((w) => window.__viewer.search(w), word);
+    else await ev((w) => [...document.querySelectorAll('.ui-sidebar .ui-outline-item')].find((e) => e.textContent.trim() === w).click(), word);
+    await v.settle(500);
+    return v.st();
+  };
+  endOpen = v;
+  return v;
+}
+
+/** One row on one build: its problems ([] when it passes; a problem of the setup starts with "setup:") and a detail. */
+async function endRun(build, row) {
+  const v = await endPage(build, row), d = END_DOCS[row.doc];
+  await v.ev(() => { window.__viewer.clearSearch?.(); window.__viewer.setZoom('fit-page'); });
+  await v.settle(500);
+  const bad = [], fitOf = (k, s) => Math.min(4, Math.max(0.25, Math.min((s.w - 48) / d.sizes[k - 1][0], (s.h - 40) / d.sizes[k - 1][1])));
+  const start = async (what) => {
+    const s = what === 'N' ? await v.toN() : what === 'N1' ? await v.toN1() : await v.jump(row);
+    const want = what === 'N' ? s.n : s.n - 1;
+    if (s.cur !== want || !s.band) bad.push(`setup: page ${s.cur} current with the scroll ${s.max - s.top} px short of the end, not ${what === 'N' ? 'N' : what === 'N1' ? 'N-1' : `page ${want} held by the jump`} (page ${want} current within 2 px of the end)`);
+    return s;
+  };
+  let detail = '';
+  if (row.test === 'B2' || row.test === 'B2j') {
+    const s0 = await start(row.test === 'B2j' ? 'jump' : row.state);
+    if (bad.length) return { bad, detail };
+    const m = await v.mark(), inputs = [];
+    let rest = null; // after the first input: how far short of the end the scroll rests
+    for (let r = 0; r < 5; r++) {
+      for (const dy of row.dir === 'up' ? [-row.s, row.s] : [row.s, -row.s]) {
+        const mi = await v.mark(); await v.by(dy); inputs.push(await v.since(mi));
+        if (rest === null) { const x = await v.st(); rest = Math.round((x.max - x.top) * 100) / 100; }
+      }
+    }
+    const all = await v.since(m), e = await v.st();
+    if (all.zooms.length > row.limit) bad.push(`${all.zooms.length} zoom calls over the sequence, at most ${row.limit}`);
+    const two = inputs.filter((x) => x.zooms.length > 1).length;
+    if (two) bad.push(`${two} input(s) with two or more zoom calls`);
+    const aba = inputs.filter((x) => x.pages.some((p, i) => i >= 2 && p === x.pages[i - 2] && p !== x.pages[i - 1])).length;
+    if (aba) bad.push(`${aba} input(s) with a page sequence A, B, A`);
+    detail = `from page ${s0.cur}: pages [${all.pages.join(',')}], ${all.zooms.length} zoom calls; end page ${e.cur}; after the first input ${rest} px short of the end`;
+  } else if (row.test === 'B3') {
+    const s0 = await start(row.from);
+    if (bad.length) return { bad, detail };
+    const k = row.from === 'N1' ? s0.n : s0.n - 1, m = await v.mark();
+    if (row.how === 'goToPage') await v.ev((k) => window.__viewer.goToPage(k), k);
+    else if (row.how === 'thumbnail') await v.page.locator('.ui-sidebar .ui-thumb-body').nth(k - 1).click();
+    else if (row.how === 'ArrowRight') { await v.page.focus('.ui-viewer-scroll'); await v.page.keyboard.press('ArrowRight'); }
+    else { await v.page.click('.ui-pagenum'); await v.page.keyboard.type(String(k)); await v.page.keyboard.press('Enter'); }
+    await v.settle(500);
+    const got = await v.since(m), e = await v.st(), fit = fitOf(k, e);
+    if (e.cur !== k) bad.push(`page ${e.cur} current, not ${k}`);
+    if (got.pages.join(',') !== String(k)) bad.push(`pages [${got.pages.join(',')}], not [${k}]`);
+    if (got.zooms.length !== 1 || Math.abs(got.zooms[0] / fit - 1) > 0.001) bad.push(`${got.zooms.length} zoom calls [${got.zooms.map((z) => z.toFixed(4)).join(',')}], not one to ${fit.toFixed(4)}`);
+    detail = `from page ${s0.cur}: pages [${got.pages.join(',')}], zoom calls [${got.zooms.map((z) => z.toFixed(4)).join(',')}]; end page ${e.cur}`;
+  } else if (row.test === 'B5') {
+    const s0 = await start('N');
+    if (bad.length) return { bad, detail };
+    const m = await v.mark();
+    await v.ev(async (steps) => { for (let i = 0; i < steps; i++) { window.__m.by(-1); await window.__m.frames(2); } }, 2 * s0.h);
+    await v.settle();
+    const got = await v.since(m), e = await v.st(), seq = [s0.n, ...got.pages];
+    const f = (k) => fitOf(k, e).toFixed(4), want = seq.filter((k, i) => i > 0 && f(k) !== f(seq[i - 1])).length;
+    if (!got.pages.length || !seq.every((k, i) => i === 0 || k < seq[i - 1])) bad.push(`pages [${got.pages.join(',')}], not n - 1, n - 2, ... in order`);
+    if (got.zooms.length !== want) bad.push(`${got.zooms.length} zoom calls, ${want} wanted (one per change to a page of another fit)`);
+    if (e.cur !== e.line) bad.push(`at the end of the walk page ${e.cur} current, the reading line on page ${e.line}`);
+    detail = `pages [${got.pages.join(',')}], ${got.zooms.length} zoom calls; at the end page ${e.cur}, the reading line on page ${e.line}`;
+  } else if (row.test === 'B9') {
+    const s0 = await start(row.kind ? 'jump' : 'N1');
+    if (bad.length) return { bad, detail };
+    const m = await v.mark();
+    await v.by(-row.up);
+    const mid = await v.st();
+    if (mid.line !== s0.n - 1) bad.push(`setup: ${row.up} px up puts the reading line on page ${mid.line}, not ${s0.n - 1}`);
+    if (row.key) { await v.page.focus('.ui-viewer-scroll'); await v.page.keyboard.press(row.key); await v.settle(600); }
+    else { await v.ev(() => window.__m.to(1e9)); await v.settle(); }
+    const got = await v.since(m), e = await v.st();
+    if (e.cur !== s0.n - 1) bad.push(`page ${e.cur} current at the end, not ${s0.n - 1}`);
+    if (got.zooms.length) bad.push(`${got.zooms.length} zoom calls, not none`);
+    if (got.pages.length) bad.push(`pages [${got.pages.join(',')}], not none`);
+    detail = `from page ${s0.cur}, the line on page ${mid.line} at the highest point: pages [${got.pages.join(',')}], ${got.zooms.length} zoom calls; end page ${e.cur}${e.band ? ' in the end band' : ''}`;
+  } else if (row.test === 'B10') {
+    const s0 = await start('N1');
+    if (bad.length) return { bad, detail };
+    const m = await v.mark();
+    await v.ev((z) => window.__viewer.setZoom(z), row.z);
+    await v.settle(500);
+    await v.by(-3); await v.by(3); await v.by(-100);
+    await v.ev(() => window.__m.to(1e9)); await v.settle();
+    const e = await v.st(), got = await v.since(m);
+    if (e.cur !== s0.n) bad.push(`page ${e.cur} current after the scroll to the end, not ${s0.n}`);
+    const m2 = await v.mark();
+    await v.ev(() => window.__viewer.setZoom('fit-page'));
+    await v.settle(500);
+    const back = await v.since(m2), e2 = await v.st(), fit = fitOf(s0.n, e2);
+    let wig = '';
+    if (row.z !== 0.5) {
+      if (back.zooms.length !== 1 || Math.abs(back.zooms[0] / fit - 1) > 0.001) bad.push(`then 'fit-page': ${back.zooms.length} zoom calls [${back.zooms.map((z) => z.toFixed(4)).join(',')}], not one to ${fit.toFixed(4)}`);
+      if (e2.cur !== s0.n) bad.push(`then 'fit-page': page ${e2.cur} current, not ${s0.n}`);
+    } else {
+      // known behaviour, the same on the released builds: from zoom 0.5 the switch to 'fit-page' keeps the reading
+      // place, the scroll leaves the end, and the page under the reading line becomes current at its fit
+      const fitRest = fitOf(e2.line, e2);
+      if (back.zooms.length > 2) bad.push(`then 'fit-page': ${back.zooms.length} zoom calls, at most 2`);
+      if (e2.cur !== e2.line) bad.push(`then 'fit-page': page ${e2.cur} current, the reading line on page ${e2.line}`);
+      if (Math.abs(e2.zoom / fitRest - 1) > 0.001) bad.push(`then 'fit-page': zoom ${e2.zoom.toFixed(4)}, not page ${e2.line}'s fit ${fitRest.toFixed(4)}`);
+      const m3 = await v.mark();
+      await v.by(-3); await v.by(3);
+      const w = await v.since(m3);
+      if (w.zooms.length || w.pages.length) bad.push(`then a 3 px wiggle: pages [${w.pages.join(',')}], ${w.zooms.length} zoom calls, not none`);
+      wig = `; then a 3 px wiggle: pages [${w.pages.join(',')}], ${w.zooms.length} zoom calls`;
+    }
+    detail = `at the end page ${e.cur} (pages [${got.pages.join(',')}]); then 'fit-page': zoom calls [${back.zooms.map((z) => z.toFixed(4)).join(',')}], page ${e2.cur}${wig}`;
+  }
+  return { bad, detail };
+}
+
+for (const [v, ids] of Object.entries(MUST_FAIL_BY)) {
+  const unknown = ids.filter((id) => !endRows.some((r) => r.id === id) && !id.includes(' at fit-page, '));
+  if (unknown.length) throw new Error(`fit-page end: rows named as failing on ${v} do not exist: ${unknown.join(', ')}`);
+}
+
+async function fitPageEnd() {
+  const onBase = END_ON === 'base', named = MUST_FAIL_BY[baseVersion] ?? [];
+  // the parts: runs of rows in their order (rows on one document share a page), cut at about equal estimated time
+  const COST = { B2: 6, B2j: 9, B3: 6, B5: 20, B9: 6, B10: 10 };
+  const picked = endRows.filter((r) => (!END_ROWS || END_ROWS.some((t) => r.id.includes(t))) && (!onBase || ALL_ON_BASE || named.includes(r.id)));
+  const total = picked.reduce((a, r) => a + COST[r.test], 0);
+  let acc = 0;
+  const rows = picked.filter((r) => { const mid = acc + COST[r.test] / 2; acc += COST[r.test]; return Math.min(E_PARTS - 1, Math.floor((mid / total) * E_PARTS)) === E_PART - 1; });
+  const bad = [], failedOnBase = [], passedOnBase = [], brokenOnBase = [], tests = {};
+  log(`fit-page end: ${rows.length} rows${E_PARTS > 1 ? ` (part ${E_PART} of ${E_PARTS})` : ''}, ${END_TRIES} tries, on ${onBase ? `the released build ${baseVersion}` : 'this build'}`);
+  for (const row of rows) {
+    for (let t = 1; t <= END_TRIES; t++) {
+      const where = `${row.id}${END_TRIES > 1 ? ` (try ${t})` : ''}`;
+      let problems, detail = '';
+      try { ({ bad: problems, detail } = await endRun(onBase ? 'base' : 'head', row)); }
+      catch (e) { problems = [`setup: error ${String(e).split('\n')[0]}`]; if (endOpen) { await endOpen.context.close().catch(() => {}); endOpen = null; } }
+      if (endOpen?.errors.length) { problems.push(`setup: page errors ${endOpen.errors.join(' | ').slice(0, 200)}`); endOpen.errors.length = 0; }
+      tests[row.test] = (tests[row.test] ?? 0) + 1;
+      const broken = problems.some((x) => x.startsWith('setup:'));
+      if (onBase) (broken ? brokenOnBase : problems.length ? failedOnBase : passedOnBase).push(where);
+      else if (problems.length) bad.push(`${where}: ${problems.join('; ')}`);
+      log(`  ${problems.length ? (onBase && !broken ? 'fails (as named)' : 'FAIL') : (onBase ? 'PASSES (named as failing)' : 'ok')}  ${where}${problems.length ? `: ${problems.join('; ')}` : ''}${detail ? ` [${detail}]` : ''}`);
+    }
+  }
+  if (endOpen) { await endOpen.context.close(); endOpen = null; }
+  return { bad, failedOnBase, passedOnBase, brokenOnBase, tests, named: rows.length * END_TRIES, cases: rows.length * END_TRIES };
+}
+
 // ---- run ----------------------------------------------------------------------------------------------------------
-const baseDistDir = compare || BOUNDARY_ON === 'base' || JUMP_ON === 'base' ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
+const baseDistDir = compare || BOUNDARY_ON === 'base' || JUMP_ON === 'base' || END_ON === 'base' ? (option('--base-dist') ? path.resolve(option('--base-dist')) : releasedDist(work, baseVersion)) : null;
 const sites = { head: await hostSite(work, 'head', headDist) };
 if (baseDistDir) sites.base = await hostSite(work, 'base', baseDistDir);
 const { server, port: p } = await startServer(work, sites);
@@ -2011,9 +2431,11 @@ if (compare && wanted('compare')) {
 }
 if (ONLY?.includes('fit-page boundary')) {
   const r = await fitPageBoundary();
-  if (BOUNDARY_ON === 'base') {
+  if (BOUNDARY_ON === 'base' && ALL_ON_BASE) {
+    verdict('fit-page boundary', r.bad.length === 0, `on ${baseVersion} (every row asked for, not judged by name): ${r.failedOnBase.length} of ${r.cases} cases fail: ${r.failedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
+  } else if (BOUNDARY_ON === 'base') {
     // every named row of the documents and rows asked for, in every try (with --boundary-part, the rows of this part)
-    const named = MUST_FAIL.filter((w) => BOUNDARY_DOCS.includes(w.slice(0, 2)) && rowWanted(w)).length * BOUNDARY_TRIES;
+    const named = boundaryNamed().filter((w) => BOUNDARY_DOCS.includes(w.split(' at ')[0]) && rowWanted(w)).length * BOUNDARY_TRIES;
     const ok = r.passedOnBase.length === 0 && r.failedOnBase.length > 0 && (B_PARTS > 1 || r.failedOnBase.length === named) && r.bad.length === 0;
     verdict('fit-page boundary', ok, ok ? `the ${r.failedOnBase.length} of ${named} cases named as flipping on the released build fail there` : `on the released build ${r.failedOnBase.length} of ${named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else {
@@ -2031,6 +2453,19 @@ if (ONLY?.includes('fit-page jump')) {
   } else {
     const skipped = sites.base ? '' : '; the rows in other modes need the released build and were not run (--no-compare)';
     verdict('fit-page jump', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases (${counts}): the page jumped to current at once and kept, its fit, no other page reported, settled${skipped}`);
+  }
+}
+if (ONLY?.includes('fit-page end')) {
+  await writeEndDocuments();
+  const r = await fitPageEnd();
+  const counts = Object.entries(r.tests).map(([g, n]) => `${n} ${g}`).join(', ');
+  if (END_ON === 'base' && ALL_ON_BASE) {
+    verdict('fit-page end', r.brokenOnBase.length === 0, `on ${baseVersion} (every row, not judged by name): ${r.failedOnBase.length} of ${r.cases} cases fail: ${r.failedOnBase.join(', ') || 'none'}${r.brokenOnBase.length ? `; these ended in a problem of the setup: ${r.brokenOnBase.join(', ')}` : ''}`);
+  } else if (END_ON === 'base') {
+    const ok = r.passedOnBase.length === 0 && r.brokenOnBase.length === 0 && r.failedOnBase.length > 0 && r.failedOnBase.length === r.named;
+    verdict('fit-page end', ok, ok ? `the ${r.failedOnBase.length} of ${r.named} cases named as failing on ${baseVersion} fail there` : `on ${baseVersion} ${r.failedOnBase.length} of ${r.named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.brokenOnBase.length ? `; these ended in a problem of the setup, not a failure of the rule: ${r.brokenOnBase.join('; ')}` : ''}`);
+  } else {
+    verdict('fit-page end', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases (${counts}): at the end of documents with a low last page, no flip of page and zoom, page n - 1 kept while the reading line lies on it, jumps made, the walk up in order, the hold ended by another mode`);
   }
 }
 writeFileSync(path.join(work, 'report.json'), JSON.stringify({ ...report, failures }, null, 1));
