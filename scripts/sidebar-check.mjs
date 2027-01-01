@@ -2168,12 +2168,13 @@ function judgeJump(row, r) {
   return bad;
 }
 
-/** Fixed rows of a jump in 'fit-page' (see "fit-page jump" above). */
+// every row named as failing on a released build must exist
 for (const [v, ids] of Object.entries(MUST_FAIL_366)) {
   const unknown = ids.filter((id) => !jumpRows.some((r) => r.id === id));
   if (unknown.length) throw new Error(`fit-page jump: rows named as failing on ${v} do not exist: ${unknown.join(', ')}`);
 }
 
+/** Fixed rows of a jump in 'fit-page' (see "fit-page jump" above). */
 async function fitPageJump() {
   const onBase = JUMP_ON === 'base', named = MUST_FAIL_366[baseVersion] ?? [];
   const rows = jumpRows.filter((r, i) => i % J_PARTS === J_PART - 1 && (!JUMP_ROWS || JUMP_ROWS.some((t) => r.id.includes(t)))
@@ -2195,7 +2196,7 @@ async function fitPageJump() {
       const broken = problems.some((x) => x.startsWith('error:') || x.startsWith('page errors:'));
       if (onBase) (broken ? brokenOnBase : problems.length ? failedOnBase : passedOnBase).push(where);
       else if (problems.length) bad.push(`${where}: ${problems.join('; ')}`);
-      log(`  ${problems.length ? (onBase ? 'fails (as named)' : 'FAIL') : (onBase ? 'PASSES (named as failing)' : 'ok')}  ${where}${problems.length ? `: ${problems.join('; ')}` : ''}${detail ? ` [${detail}]` : ''}`);
+      log(`  ${problems.length ? (onBase ? (broken ? 'BROKEN (an error, not a failure)' : 'fails (as named)') : 'FAIL') : (onBase ? 'PASSES (named as failing)' : 'ok')}  ${where}${problems.length ? `: ${problems.join('; ')}` : ''}${detail ? ` [${detail}]` : ''}`);
     }
   }
   return { bad, failedOnBase, passedOnBase, brokenOnBase, groups, named: named.filter((id) => rows.some((r) => r.id === id)).length * JUMP_TRIES, cases: rows.length * JUMP_TRIES };
@@ -2702,8 +2703,11 @@ if (compare && wanted('compare')) {
   const c = await compareWithBase();
   verdict('compare', c.bad.length === 0, c.bad.length ? `${c.bad.length} difference(s):\n    ${c.bad.slice(0, 20).join('\n    ')}` : `${c.rows} rows (every sidebar value with three toolbars, and the two hosts without the new props), the fixed walk as in ${baseVersion}`);
   const s = await hostPageScroll();
-  const ok = s.base.every((y) => y > 0) && s.head.every((y) => y === 0);
-  verdict('page', ok, `host page scrollY after page 30 with the thumbnails open, and after opening them at page 30: released ${s.base.join(', ')} (must be > 0), this build ${s.head.join(', ')} (must be 0)`);
+  // the released build must still scroll the host page only where it lacks the fix (0.5.0 has it): a base that has
+  // the fix shows nothing to compare with, so only this build is checked, and the text says so
+  const baseHasFix = baseVersion.split('.').map(Number).reduce((c, n, i) => c || Math.sign(n - [0, 5, 0][i]), 0) >= 0;
+  const ok = (baseHasFix || s.base.every((y) => y > 0)) && s.head.every((y) => y === 0);
+  verdict('page', ok, `host page scrollY after page 30 with the thumbnails open, and after opening them at page 30: released ${s.base.join(', ')} (${baseHasFix ? `${baseVersion} has the fix: not required to scroll` : 'must be > 0'}), this build ${s.head.join(', ')} (must be 0)`);
 }
 if (ONLY?.includes('fit-page boundary')) {
   const r = await fitPageBoundary();
