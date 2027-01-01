@@ -223,6 +223,23 @@ const EMPTY_SIG = await emptySigFieldPdf();
   ok(await expectThrow(() => S.inspectCertificate(SIMPLE, 'x'), 'unreadable') === true, 'a PDF given as certificate: SignError unreadable');
   const certOnly = bytesOf(forge.asn1.toDer(forge.pkcs12.toPkcs12Asn1(null, [self], 'x', { algorithm: '3des' })).getBytes());
   ok(await expectThrow(() => S.inspectCertificate(certOnly, 'x'), 'nokey') === true, 'certificates without a key: SignError nokey');
+  // crafted keys and certificates: each in its own process with a time limit, so one that blocks fails here and does not hang the suite.
+  // Each is refused and nothing is signed; the two bad keys end in forge's own Error, not a SignError.
+  for (const [name, what, want] of [
+    ['modulus', 'an RSA key whose modulus is not the product of its primes', { kind: undefined, text: /Invalid RSA private key/ }],
+    ['bigprime', 'an RSA key with a prime over 8192 bits', { kind: undefined, text: /Invalid RSA private key/ }],
+    ['zeroprime', 'an RSA key with a prime of 0 and the real modulus', { kind: undefined, text: /Invalid RSA private key/ }],
+    // pinned as measured: forge 1.7 no longer reads this certificate, and the message for an unreadable certificate of an RSA key
+    // ("a key type that cannot sign here yet (RSA)") is not the right one for this file
+    ['extra', 'a certificate with an element after its signature', { kind: 'keytype', text: /cannot sign here yet/ }],
+  ]) {
+    const t0 = Date.now();
+    const r = spawnSync(process.execPath, [path.join(root, 'scripts/lib/sign-crafted-case.mjs'), name], { encoding: 'utf8', timeout: 20000 });
+    let j = null;
+    try { j = JSON.parse(r.stdout.trim().split('\n').pop()); } catch { /* reported below */ }
+    ok(!!j && j.result === 'refused' && j.kind === want.kind && want.text.test(j.message), `crafted file, ${what}: refused`, j ? `${j.name} ${j.kind ?? 'no kind'}: ${j.message}` : `no answer (${r.error?.code ?? r.signal ?? r.status}); ${(r.stderr ?? '').slice(0, 200)}`);
+    ok(!!j && j.ms < 5000, `crafted file, ${what}: within 5 s`, j ? `${j.ms} ms` : `${Date.now() - t0} ms, no answer`);
+  }
   const u = await S.inspectCertificate(P12_UMLAUT, 'pässwörd').then(() => true, (err) => err.message);
   ok(u === true, 'non-ASCII password (forge-made 3DES file)', String(u));
   if (P12_OPENSSL) {

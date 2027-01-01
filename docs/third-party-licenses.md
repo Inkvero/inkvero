@@ -15,7 +15,7 @@ The versions are the ones the packages are currently built and tested with. The 
 | [tesseract.js-core](https://github.com/naptha/tesseract.js-core) | 7.0 | Apache-2.0 | OCR: the Tesseract engine compiled to WebAssembly | Editor assets (`ocr/core/`) |
 | [@tesseract.js-data/eng](https://github.com/naptha/tessdata) | 1.0 | MIT (package); data Apache-2.0 | English language model | **Optional peer dependency** of the editor; assets (`ocr/lang/eng.traineddata.gz`) when installed |
 | [@tesseract.js-data/deu](https://github.com/naptha/tessdata) | 1.0 | MIT (package); data Apache-2.0 | German language model | **Optional peer dependency** of the editor; assets (`ocr/lang/deu.traineddata.gz`) when installed |
-| [node-forge](https://github.com/digitalbazaar/forge) | 1.4 | BSD-3-Clause OR GPL-2.0, **used under BSD-3-Clause** | Digital signatures: reading .p12 / .pfx, X.509, ASN.1, RSA signing and checking | Editor bundle, as a separate chunk loaded only when signing or checking a signature |
+| [node-forge](https://github.com/digitalbazaar/forge) | 1.7 | BSD-3-Clause OR GPL-2.0, **used under BSD-3-Clause** | Digital signatures: reading .p12 / .pfx, X.509, ASN.1, RSA signing and checking | Editor bundle, as a separate chunk loaded only when signing or checking a signature |
 | [react](https://react.dev), [react-dom](https://react.dev) | 18 or later | MIT | UI | **Peer dependency**: installed by your app, not bundled |
 
 ### Notes
