@@ -478,6 +478,44 @@ jobs:
             node_modules/.tmp/sidebar-fresh/report.json
           retention-days: 30
 
+  # A sidebar change 120 ms into a search in 'fit-page' (scripts/sidebar-check.mjs, "fit-page search window"): on d3 the
+  # search moves to the turned third page and the sidebar narrows the area. Every report must be the fit of the current page
+  # at the area's size, as many as the changes of that fit, with no page back. This build ten times; the released 0.4.1,
+  # which reported it eight times, must fail it ten times.
+  fit-page-window:
+    name: Viewer fit-page search window (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page search window" --no-compare --window-tries 10 --work node_modules/.tmp/fit-page-window
+
+      - name: Check that the released build fails the case
+        run: npm run check:sidebar -- --only "fit-page search window" --window-on base --base 0.4.1 --window-tries 10 --work node_modules/.tmp/fit-page-window-base
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-window
+          path: |
+            node_modules/.tmp/fit-page-window/log.txt
+            node_modules/.tmp/fit-page-window-base/log.txt
+          retention-days: 30
+
   # Pins the Node line contributors use (.nvmrc) and checks the packed tarballs.
   pack:
     name: Pack
