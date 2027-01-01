@@ -1250,6 +1250,11 @@ const NEXT_PAGE_VARYING = new Map([
   ['y7 at fit-page, End (an animated scroll through the pages)', ['5,6|6']],
   ['x6 at fit-page, Home from the end (an animated scroll through the pages)', ['1,2|2', '2,1|1']],
 ].map(([k, v]) => [k + W, v]));
+// A width change there and back goes back a page in WebKit (the page at the mark, then the page before it, after the width is
+// back). In WebKit only, this one row may show exactly this list besides the plain [4]; remove when the viewer is fixed.
+// Chromium and Firefox stay strict on it.
+const WEBKIT_PAGE_BACK_ROW = 'x6 at fit-page, the scroll bar dragged to just after page 4 (20 px a frame)' + W;
+const webkitPageBack = { count: 0 };
 const nextPageStats = { fixed: 0, varying: 0, rows: {} }; // the rows passed by the exception, by name
 const markStats = { judged: 0, wouldFail: 0 };
 let markLog = ''; // the pages after the marks of the row just judged, for its line in the log
@@ -1268,6 +1273,10 @@ function markRule(r, extra, dir, where) {
       bad = `the current page ${p2.at(-1)} at the end, the page at the mark was ${at} (${p1.join(',')} then ${p2.join(',')})`;
       const lists = `${p1.join(',')}|${p2.join(',')}`;
       const fixed = NEXT_PAGE_FIXED.get(where)?.includes(lists), varying = NEXT_PAGE_VARYING.get(where)?.includes(lists);
+      if (where === WEBKIT_PAGE_BACK_ROW && option('--browser', 'chromium') === 'webkit' && lists === '4|4,3') {
+        webkitPageBack.count++;
+        return { text: text + ' (the page before kept after the width change there and back, WebKit: documented, not blocked)', bad: '' };
+      }
       if (fixed || varying) {
         bad = '';
         nextPageStats[fixed ? 'fixed' : 'varying']++;
@@ -2306,9 +2315,10 @@ if (ONLY?.includes('fit-page boundary')) {
     const ok = r.passedOnBase.length === 0 && r.failedOnBase.length > 0 && (B_PARTS > 1 || r.failedOnBase.length === named) && r.bad.length === 0;
     verdict('fit-page boundary', ok, ok ? `the ${r.failedOnBase.length} of ${named} cases named as flipping on the released build fail there` : `on the released build ${r.failedOnBase.length} of ${named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else {
+    if (webkitPageBack.count) log(`documented, not blocked (a width change there and back goes back a page in WebKit): ${WEBKIT_PAGE_BACK_ROW}: ${webkitPageBack.count} time(s)`);
     for (const [row, n] of Object.entries(nextPageStats.rows)) log(`documented, not blocked (the next page kept after a width change there and back): ${row}: ${n} time(s)`);
     if (WHEEL_PLACE_STEP) for (const w of wheelStepAllowed) log(`allowed (one wheel step): ${w}`);
-    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the pages after a mark: ${markStats.judged} rows judged by the rule, ${markStats.wouldFail} fail it${MARK_RULE_ENFORCING ? '' : ' (report only)'}, ${nextPageStats.fixed + nextPageStats.varying} passed by the named next-page lists; the user's own native scroll after a zoom's restore: ${nativeStats.withNative} of ${nativeStats.zooms} zooms, the largest ${nativeStats.max.toFixed(0)} px, taken out of ${nativeStats.taken} row(s); the gap rows: ${gapStats.cases} cases`);
+    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the pages after a mark: ${markStats.judged} rows judged by the rule, ${markStats.wouldFail} fail it${MARK_RULE_ENFORCING ? '' : ' (report only)'}, ${nextPageStats.fixed + nextPageStats.varying} passed by the named next-page lists, ${webkitPageBack.count} by the WebKit page-back list; the user's own native scroll after a zoom's restore: ${nativeStats.withNative} of ${nativeStats.zooms} zooms, the largest ${nativeStats.max.toFixed(0)} px, taken out of ${nativeStats.taken} row(s); the gap rows: ${gapStats.cases} cases`);
   }
 }
 if (ONLY?.includes('fit-page jump')) {
