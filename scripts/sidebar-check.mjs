@@ -1923,11 +1923,16 @@ function judgeJump(row, r) {
 }
 
 /** Fixed rows of a jump in 'fit-page' (see "fit-page jump" above). */
+for (const [v, ids] of Object.entries(MUST_FAIL_366)) {
+  const unknown = ids.filter((id) => !jumpRows.some((r) => r.id === id));
+  if (unknown.length) throw new Error(`fit-page jump: rows named as failing on ${v} do not exist: ${unknown.join(', ')}`);
+}
+
 async function fitPageJump() {
   const onBase = JUMP_ON === 'base', named = MUST_FAIL_366[baseVersion] ?? [];
   const rows = jumpRows.filter((r, i) => i % J_PARTS === J_PART - 1 && (!JUMP_ROWS || JUMP_ROWS.some((t) => r.id.includes(t)))
     && (onBase ? named.includes(r.id) : r.judge === 'rule' || sites.base));
-  const bad = [], failedOnBase = [], passedOnBase = [], groups = {};
+  const bad = [], failedOnBase = [], passedOnBase = [], brokenOnBase = [], groups = {};
   for (const row of rows) {
     for (let t = 1; t <= JUMP_TRIES; t++) {
       const where = `${row.id}${JUMP_TRIES > 1 ? ` (try ${t})` : ''}`;
@@ -1941,12 +1946,13 @@ async function fitPageJump() {
         } else { const r = await jumpRun(onBase ? 'base' : 'head', row); problems = judgeJump(row, r); detail = r.detail; }
       } catch (e) { problems = [`error: ${String(e).split('\n')[0]}`]; }
       groups[row.group] = (groups[row.group] ?? 0) + 1;
-      if (onBase) (problems.length ? failedOnBase : passedOnBase).push(where);
+      const broken = problems.some((x) => x.startsWith('error:') || x.startsWith('page errors:'));
+      if (onBase) (broken ? brokenOnBase : problems.length ? failedOnBase : passedOnBase).push(where);
       else if (problems.length) bad.push(`${where}: ${problems.join('; ')}`);
       log(`  ${problems.length ? (onBase ? 'fails (as named)' : 'FAIL') : (onBase ? 'PASSES (named as failing)' : 'ok')}  ${where}${problems.length ? `: ${problems.join('; ')}` : ''}${detail ? ` [${detail}]` : ''}`);
     }
   }
-  return { bad, failedOnBase, passedOnBase, groups, named: named.filter((id) => rows.some((r) => r.id === id)).length * JUMP_TRIES, cases: rows.length * JUMP_TRIES };
+  return { bad, failedOnBase, passedOnBase, brokenOnBase, groups, named: named.filter((id) => rows.some((r) => r.id === id)).length * JUMP_TRIES, cases: rows.length * JUMP_TRIES };
 }
 
 // ---- run ----------------------------------------------------------------------------------------------------------
@@ -2020,8 +2026,8 @@ if (ONLY?.includes('fit-page jump')) {
   const r = await fitPageJump();
   const counts = Object.entries(r.groups).map(([g, n]) => `${n} ${g}`).join(', ');
   if (JUMP_ON === 'base') {
-    const ok = r.passedOnBase.length === 0 && r.failedOnBase.length > 0 && r.failedOnBase.length === r.named;
-    verdict('fit-page jump', ok, ok ? `the ${r.failedOnBase.length} of ${r.named} cases named as failing on ${baseVersion} fail there` : `on ${baseVersion} ${r.failedOnBase.length} of ${r.named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}`);
+    const ok = r.passedOnBase.length === 0 && r.brokenOnBase.length === 0 && r.failedOnBase.length > 0 && r.failedOnBase.length === r.named;
+    verdict('fit-page jump', ok, ok ? `the ${r.failedOnBase.length} of ${r.named} cases named as failing on ${baseVersion} fail there` : `on ${baseVersion} ${r.failedOnBase.length} of ${r.named} named cases fail; these do not: ${r.passedOnBase.join('; ') || 'none'}${r.brokenOnBase.length ? `; these ended in an error, not a failure of the rule: ${r.brokenOnBase.join('; ')}` : ''}`);
   } else {
     const skipped = sites.base ? '' : '; the rows in other modes need the released build and were not run (--no-compare)';
     verdict('fit-page jump', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases (${counts}): the page jumped to current at once and kept, its fit, no other page reported, settled${skipped}`);

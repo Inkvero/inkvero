@@ -57,7 +57,7 @@ the viewer's size). See the [package README](../packages/pdf-viewer/README.md#yo
 The current page (`onPageChange`, `getCurrentPage()`) is the page under the reading line, about a third down the view.
 In `"fit-page"` a jump (a search match, a bookmark, a link, `goToPage`, a thumbnail, the page number field or the arrow
 keys) makes the page jumped to current and fits it, also when the place is low on its page, and that page stays current
-until the reader scrolls; the first scroll of 1 px or more goes back to the reading line. A jump followed by a change of
+until the reader scrolls (or, once the search is cleared or the zoom is set again, until the viewer's size changes); the first scroll of 1 px or more goes back to the reading line. A jump followed by a change of
 zoom mode can report a page in between before the page jumped to, so treat each `onPageChange` call as "the current page
 is now N" rather than counting or logging the calls.
 
