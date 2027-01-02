@@ -2649,7 +2649,7 @@ async function fitPageEnd() {
   return { bad, failedOnBase, passedOnBase, brokenOnBase, tests, named: rows.length * END_TRIES, cases: rows.length * END_TRIES };
 }
 
-/** The fixed case of INK-355's window: d3 at 'fit-page', search('zigzag'), the sidebar button 120 ms later, through the
+/** The fixed case of the search window: d3 at 'fit-page', search('zigzag'), the sidebar button 120 ms later, through the
  *  same sampler and rule as the sequences' event, n times on `build`. */
 async function windowCase(build, tries) {
   const results = [];
