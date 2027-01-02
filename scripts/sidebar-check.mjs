@@ -1257,9 +1257,10 @@ function placeClause(r, sizes, dir, slow, where, later) {
     }
     if (was.rl !== after.rl || Math.abs(was.frac - after.frac) >= 0.01) {
       // the wheel rows (slow) only, with the option: one wheel step (40 px at the new zoom, as a fraction of the
-      // page's height there) the way the wheel goes, on the same page, is allowed and printed
+      // page's height there) the way the wheel goes, on the same page, is allowed and printed. A whole step can land
+      // on top of a restore that is itself within the 0.01 allowed above, so the two are added
       const step = 40 / (sizes[b.rl - 1][1] * (b.w / sizes[0][0]));
-      if (WHEEL_PLACE_STEP && slow && was.rl === after.rl && (after.frac - was.frac) * dir > 0 && Math.abs(after.frac - was.frac) <= step) {
+      if (WHEEL_PLACE_STEP && slow && was.rl === after.rl && (after.frac - was.frac) * dir > 0 && Math.abs(after.frac - was.frac) < step + 0.01) {
         if (later) wheelStepAllowed.push(`${where}: across the zoom (page 1 ${was.w} to ${b.w} px wide) the reading line moved from page ${was.rl} at ${was.frac.toFixed(3)} to page ${after.rl} at ${after.frac.toFixed(3)}, within one wheel step (${step.toFixed(3)})`);
         continue;
       }
