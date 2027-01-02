@@ -1376,8 +1376,8 @@ async function knownRowShown(P) {
   log(`      named row: ${JSON.stringify(g)}`);
   if (!g) return ['named: no current hit is drawn'];
   return [
-    ...(g.top >= -EDGE && g.bottom <= g.h + EDGE ? [] : [`named: the hit is not wholly inside the view's height (${Math.round(g.top)}..${Math.round(g.bottom)} of ${g.h})`]),
-    ...(g.left >= g.w - EDGE ? [] : [`named: the hit is not wholly outside the view across (left ${Math.round(g.left)}, width ${g.w})`]),
+    ...(g.top >= 0 && g.bottom <= g.h ? [] : [`named: the hit is not wholly inside the view's height (${Math.round(g.top)}..${Math.round(g.bottom)} of ${g.h})`]),
+    ...(g.left >= g.w ? [] : [`named: the hit is not wholly outside the view across (left ${Math.round(g.left)}, width ${g.w})`]),
     ...(g.scrollLeft === 0 ? [] : [`named: scrollLeft is ${g.scrollLeft}, not 0`]),
   ];
 }
@@ -1460,10 +1460,9 @@ async function zoomAfterJump(build) {
   const taskRow = (key, id, target, c, extra, mustFail) => {
     const what = PLACE_ROWS.includes(key) ? 'place' : 'target';
     let bad = [...target.map((b) => `${what}: ${b.replace(/^: /, '')}`), ...c.bad, ...extra];
-    // a row named in KNOWN_TASK_ROWS must fail with exactly the output of the released builds, nothing else
     // a named row on the build under test is judged by its own form (c.named), the count as any row
     const named = KNOWN_TASK_ROWS.has(id) && build === 'head';
-    if (named) bad = [...c.named, ...c.bad, ...extra];
+    if (named) bad = [...(c.named ?? ['named: not measured']), ...c.bad, ...extra];
     rows.push({ id, ok: !bad.length, bad, mustFail, gap: false, task: key, named, targetOk: !target.length, countOk: !c.bad.length, n: c.n, bound: c.bound });
     log(`  ${bad.length ? 'fail' : 'ok  '} ${id} [${c.n} onZoomChange call(s), 0.5.0: ${c.bound ?? '?'}]${bad.length ? ': ' + bad.join('; ') : ''}`);
   };
