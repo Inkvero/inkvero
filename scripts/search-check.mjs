@@ -1323,8 +1323,8 @@ const ZOOM_PATHS = [
   ['Ctrl+- six times, then Ctrl+= six times, from fit-width', 'fit-width', [...times(6, ['key', KEY_OUT]), ...times(6, ['key', KEY_IN])], false, all],
   ['Zoom out six times, then Zoom in eight times, from fit-width', 'fit-width', [...times(6, ['button', L.zoomOut]), ...times(8, ['button', L.zoomIn])], false, all],
   ['Ctrl+wheel down four times, then up six times, from fit-width', 'fit-width', [...times(4, ['wheel', 100]), ...times(6, ['wheel', -100])], false, all],
-  // a zoom call that changes nothing (a host re-applying the zoom shown) between the jump and the zooms: a known gap,
-  // see KNOWN_GAP
+  // a zoom call that changes nothing (a host re-applying the zoom shown) between the jump and the zooms: the target is
+  // kept. These two rows also run on the released 0.5.0 and 0.5.1, where they fail (they lose the target)
   ["setZoom('fit-width') (no change), then setZoom(0.5), then setZoom(4), from fit-width", 'fit-width', [['set', 'fit-width'], ['set', 0.5], ['set', 4]], false, all],
   ['setZoom(0.5) (no change), then setZoom(4), from 0.5', 0.5, [['set', 0.5], ['set', 4]], false, all],
   // zooms that cannot fail on 0.4.2 (regression rows)
@@ -1333,12 +1333,7 @@ const ZOOM_PATHS = [
   ['Ctrl+- once, from fit-width (zoom down)', 'fit-width', [['key', KEY_OUT]], false, never],
   ['Ctrl+wheel down once, from fit-width (zoom down)', 'fit-width', [['wheel', 100]], false, never],
 ];
-// Known gap, kept out of the must-pass rows by name: setZoom() with the zoom already shown forgets the target, as any
-// zoom call that changes nothing (a toolbar or key step at a limit is not made at all). Keeping the target across it
-// would also keep it for a later width change, where "scroll during resize" requires the reading place. These rows
-// fail on the released build as well; they are run and listed, not counted.
-const KNOWN_GAP = '(no change), then setZoom(';
-const isGap = (id) => !id.startsWith('reading place') && !id.startsWith('target kept') && id.includes(KNOWN_GAP);
+const NO_CHANGE = '(no change), then setZoom(';
 // Several zooms in one task right after the jump, then zooms later. The viewer reports the zoom changes of one task once,
 // with the last factor, so these rows have two checks, each with its own message: the target (or the reading place) as
 // for the rows above, and the count of onZoomChange calls, which may be lower than the released 0.5.0's count for the
@@ -1354,15 +1349,20 @@ const TASK_PATHS = [
   ['iii', 'setZoom(0.5); setZoom(2); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 2], ['set', 0.33], ['set', 4]], 3, all],
   ['iv', 'two Ctrl+wheel up events in one task, then Ctrl+wheel up three times, from fit-width', 'fit-width', [['dwheel', -100], ['dwheel', -100], ...times(3, ['wheel', -100])], 2, (j) => !pageJump(j)],
   ['vi', 'the user scrolls up 4000 px, then setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['up', 4000], ['set', 0.5], ['set', 0.33], ['set', 4]], 3, never],
+  // (vi-w), (vi-n), (vi-wn): a scroll by the user, then the zooms by two Ctrl+wheel events (one zoom step: both start from
+  // the zoom drawn), by a no-change call and a zoom, or by a no-change call and two wheel events
+  ['viw', 'the user scrolls up 4000 px, then two Ctrl+wheel down events in one task, then setZoom(4), from fit-width', 'fit-width', [['up', 4000], ['dwheel', 100], ['dwheel', 100], ['set', 4]], 3, never],
+  ['vin', "the user scrolls up 4000 px, then setZoom('fit-width') (no change); setZoom(0.5) in one task, then setZoom(4), from fit-width", 'fit-width', [['up', 4000], ['set', 'fit-width'], ['set', 0.5], ['set', 4]], 3, never],
+  ['viwn', "the user scrolls up 4000 px, then setZoom('fit-width') (no change) and two Ctrl+wheel down events in one task, then setZoom(4), from fit-width", 'fit-width', [['up', 4000], ['set', 'fit-width'], ['dwheel', 100], ['dwheel', 100], ['set', 4]], 4, never],
   // (vi-e): a short scroll, so that the zooms in the task end at the end of the range, where a target the user scrolled
   // away from would be shown if it were kept; judged by the place after that task
   ['vie', 'the user scrolls up 200 px, then setZoom(0.5); setZoom(0.33) in one task (ending at the end), then setZoom(4), from fit-width', 'fit-width', [['up', 200], ['set', 0.5], ['set', 0.33], ['set', 4]], 3, never],
 ];
 // onZoomChange calls on the released 0.5.0 for each path, the same for every jump ((v): since before the sidebar is
 // toggled; (vii): goToPage(25); setZoom(0.5); setZoom(4) in one task)
-const TASK_COUNT_050 = { i: 2, ii: 2, iii: 2, iv: 4, v: 2, vi: 2, vie: 2, vii: 1, ix: 1 };
+const TASK_COUNT_050 = { i: 2, ii: 2, iii: 2, iv: 4, v: 2, vi: 2, vie: 2, viw: 2, vin: 2, viwn: 2, vii: 1, ix: 1 };
 // the rows judged by the reading place (their message says "place:")
-const PLACE_ROWS = ['vi', 'vie', 'vii'];
+const PLACE_ROWS = ['vi', 'vie', 'viw', 'vin', 'viwn', 'vii'];
 // Two rows that still lose the hit. After the zooms in the jump's task have brought the hit into view away from the end
 // of the range, the next zoom keeps the reading place, which restores the hit's height in the view but not its place
 // across, so at zoom 4 the hit is out of view sideways. On the build under test each row must show exactly that, read
@@ -1456,7 +1456,7 @@ async function reportsPerChange(P, from, scales, sameChanged) {
 }
 async function zoomAfterJump(build) {
   const rows = [];
-  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail, gap: isGap(id) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
+  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
   // zooms in one task right after the jump: two checks per row, the target and the count (see TASK_PATHS)
   const taskRow = (key, id, target, c, extra, mustFail) => {
     const what = PLACE_ROWS.includes(key) ? 'place' : 'target';
@@ -1464,14 +1464,15 @@ async function zoomAfterJump(build) {
     // a named row on the build under test is judged by its own form (c.named), the count as any row
     const named = KNOWN_TASK_ROWS.has(id) && build === 'head';
     if (named) bad = [...(c.named ?? ['named: not measured']), ...c.bad, ...extra];
-    rows.push({ id, ok: !bad.length, bad, mustFail, gap: false, task: key, named, targetOk: !target.length, countOk: !c.bad.length, n: c.n, bound: c.bound });
+    rows.push({ id, ok: !bad.length, bad, mustFail, task: key, named, targetOk: !target.length, countOk: !c.bad.length, n: c.n, bound: c.bound });
     log(`  ${bad.length ? 'fail' : 'ok  '} ${id} [${c.n} onZoomChange call(s), 0.5.0: ${c.bound ?? '?'}]${bad.length ? ': ' + bad.join('; ') : ''}`);
   };
   for (const j of TASK_ROWS ? JUMPS : []) for (const [key, zid, start, steps, same, mustFail] of TASK_PATHS) {
     const id = `${j.id}, ${zid}`;
     if (!pickJump(id)) continue;
-    // (vi) is not run on the thumbnail jump: on the CI runner the released 0.5.0 and 0.5.1 and the head all end at the same
-    // place there (a reading place re-keyed across a page gap at small zoom), so the row cannot tell the builds apart
+    // The rows with a scroll by the user (vi, vie, viw, vin, viwn) are not run on the thumbnail jump: on the CI runner the
+    // released 0.5.0 and 0.5.1 and the head all end at the same place there, a shift that depends on the width (a reading
+    // place re-keyed across a page gap), so these rows cannot tell the builds apart
     if (key.startsWith('vi') && j === JUMPS[1]) continue;
     let P;
     try {
@@ -1555,9 +1556,10 @@ async function zoomAfterJump(build) {
       } catch (e) { taskRow('vii', id, [], { n: -1, bound: TASK_COUNT_050.vii, bad: [] }, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
     }
   }
-  for (const j of OLD_ROWS ? JUMPS : []) for (const [zid, start, steps, same, mustFail] of ZOOM_PATHS) {
+  for (const j of JUMPS) for (const [zid, start, steps, same, mustFail] of ZOOM_PATHS) {
     const id = `${j.id}, ${zid}`;
-    if (!pickJump(id) || (j.extra && steps.some((s) => s[0] === 'button'))) continue; // the toolbar's zoom buttons are not drawn beside an open sidebar at this width
+    // the rows with a no-change call also run on the released 0.5.0 and later, where they fail
+    if (!(OLD_ROWS || (TASK_ROWS && zid.includes(NO_CHANGE))) || !pickJump(id) || (j.extra && steps.some((s) => s[0] === 'button'))) continue; // the toolbar's zoom buttons are not drawn beside an open sidebar at this width
     let P;
     try {
       const x = await jumpAndZoom(build, j, start, steps, same);
@@ -1783,15 +1785,14 @@ if (target === 'head') {
         ? `${wrong.length} of ${all.length} case run(s) on ${baseVersion} not as measured:\n    ${wrong.slice(0, 20).map((x) => `${x.id}: ${x.ok ? 'passes, expected to fail' : x.bad.join('; ')}`).join('\n    ')}`
         : `${all.length} case runs on ${baseVersion}: the ${all.filter((x) => x.mustFail).length} marked fail, the others pass`);
     } else {
-      const bad = all.filter((x) => !x.ok && !x.gap), gap = all.filter((x) => x.gap);
-      log(`zoom after a jump: ${gap.length} known-gap row(s) run, not counted (${gap.filter((x) => !x.ok).length} failing): setZoom() with the zoom shown, then a zoom out and in`);
+      const bad = all.filter((x) => !x.ok);
       const named = all.filter((x) => x.named);
       log(`zoom after a jump: ${named.length} named row(s) run, as named (the hit at its height, out of view across): ${named.filter((x) => x.ok).length}`);
       const fewer = all.filter((x) => x.task && x.bound !== undefined && x.n >= 0 && x.n < x.bound);
       log(`zoom after a jump: ${fewer.length} row(s) with zooms in one task report fewer zoom changes than 0.5.0${fewer.length ? ':\n    ' + fewer.map((x) => `${x.id}: ${x.n} of ${x.bound}`).join('\n    ') : ''}`);
       verdict('zoom after a jump', bad.length === 0, bad.length
         ? `${bad.length} of ${all.length} case run(s) failed:\n    ${bad.slice(0, 20).map((x) => `${x.id}: ${x.bad.join('; ')}`).join('\n    ')}`
-        : `${all.length} case runs${JUMP_ROUNDS > 1 ? ` (${JUMP_ROUNDS} rounds)` : ''}: a jump to page 50, a thumbnail, a bookmark or a search hit near the end, then a zoom by setZoom, the toolbar, the keys or Ctrl+wheel (also out and back in, also several in one task): the target in view, one zoom report per change; the reading place kept after a scroll by the user, after a jump that did not stop at the end, a zoom call that changes nothing, or a new document`);
+        : `${all.length} case runs${JUMP_ROUNDS > 1 ? ` (${JUMP_ROUNDS} rounds)` : ''}: a jump to page 50, a thumbnail, a bookmark or a search hit near the end, then a zoom by setZoom, the toolbar, the keys or Ctrl+wheel (also out and back in, also several in one task): the target in view, one zoom report per change; the reading place kept after a scroll by the user (also after a zoom call that changes nothing), after a jump that did not stop at the end, or a new document; the target kept across a zoom call that changes nothing`);
     }
   }
   if (compare && wanted('compare')) {
