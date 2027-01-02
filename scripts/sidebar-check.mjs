@@ -30,6 +30,10 @@
 //                        --boundary-rows select, and their count; opens no browser
 //   --boundary-partition <file>  check that the released-build jobs in the file (a list of { docs, name, rows }, as in
 //                        scripts/boundary-released-jobs.json) hold every named row exactly once; opens no browser
+//   --end-probe          fit-page boundary, with --boundary-on base only: run only the probe row "y7 at fit-page, End (an
+//                        animated scroll through the pages), then the sidebar button during End's animation" (the button
+//                        clicked as soon as the scroll reaches the end, not after it has been still for two frames);
+//                        every try must fail, and fail by the rule after the mark
 //   --boundary-sweep     fit-page boundary: run only the gap sweep (every boundary of d3, m5, x6 and y7, both ways,
 //                        every reading line in the gap and short scrolls on), with --boundary-part for parallel jobs
 //   --jump-rows <t>      fit-page jump: run only the rows whose name contains one of these texts, separated by |
@@ -186,6 +190,9 @@ const BOUNDARY_TRIES = Number(option('--boundary-tries', 1));
 const BOUNDARY_SEED = Number(option('--boundary-seed', 0));
 const [B_PART, B_PARTS] = option('--boundary-part', '1/1').split('/').map(Number);
 const BOUNDARY_SWEEP = argv.includes('--boundary-sweep');
+const END_PROBE = argv.includes('--end-probe');
+const PROBE_NAME = "End (an animated scroll through the pages), then the sidebar button during End's animation";
+if (END_PROBE && BOUNDARY_ON !== 'base') { console.error('--end-probe runs only with --boundary-on base'); process.exit(2); }
 // --wheel-place-step (off by default; set only for Linux WebKit, which applies each 40 px wheel step over several
 // frames): in the wheel rows, a reading place across a zoom that moved by at most one wheel step (40 px at the new
 // zoom), the way the wheel goes and on the same page, is printed as allowed and counted instead of failing the row.
@@ -1296,6 +1303,7 @@ const webkitPageBack = { count: 0 };
 const nextPageStats = { fixed: 0, varying: 0, rows: {} }; // the rows passed by the exception, by name
 const markStats = { judged: 0, wouldFail: 0 };
 let markLog = ''; // the pages after the marks of the row just judged, for its line in the log
+let markBad = ''; // what the rule after the mark found in the row just judged ('' when it holds)
 function markRule(r, extra, dir, where) {
   if (r.mark === undefined) return { text: '', bad: '' };
   const fs = r.frames, pagesOf = (a) => a.map((x) => x.cur).filter((c, i, l) => i === 0 || c !== l[i - 1]);
@@ -1372,6 +1380,7 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow, where) {
   // the pages after each mark are printed in the row's line; the rule below is in addition to the cap above
   const mark = markRule(r, extra, dir, where);
   markLog = mark.text;
+  markBad = mark.bad;
   if (mark.bad) {
     markStats.judged++;
     markStats.wouldFail++;
@@ -1659,7 +1668,7 @@ if (argv.includes('--boundary-partition')) {
 const placedText = () => `${placed.compared} compared${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} allowed within one wheel step)` : ''}, not compared: ${placed.end} at the end of the range (the end kept), ${placed.top} at its top, ${placed.gap} with the reading line between two pages, ${placed.moved} with the current page changed in the same frame`;
 /** Fixed cases at the boundaries between pages of different sizes (see "fit-page boundary" above). */
 async function fitPageBoundary() {
-  const bad = [], failedOnBase = [], passedOnBase = [];
+  const bad = [], failedOnBase = [], passedOnBase = [], probeTries = [];
   let cases = 0, index = 0;
   const onBase = BOUNDARY_ON === 'base';
   const sizesOf = { ...MIXED, d3: null };
@@ -1745,7 +1754,9 @@ async function fitPageBoundary() {
     for (const doc of BOUNDARY_DOCS) {
       const run = async (name, { dir = 0, extra = 0, params = '', fromEnd = false, start = 0, place = false, slow = false }, act) => {
         const where = `${doc} at ${mode}, ${name}`;
-        if (BOUNDARY_SWEEP || !rowWanted(where) || (onBase && !ALL_ON_BASE && !boundaryNamed().includes(where))) return;
+        const probe = name === PROBE_NAME; // run only by --end-probe, and then alone
+        if (END_PROBE !== probe) return;
+        if (BOUNDARY_SWEEP || !rowWanted(where) || (onBase && !ALL_ON_BASE && !probe && !boundaryNamed().includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
           const rowStart = Date.now();
@@ -1774,7 +1785,11 @@ async function fitPageBoundary() {
             if (typeof miss === 'string' && miss) found.push(miss);
             const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
             writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}, own native scroll after the restore on ${nativeStats.withNative - wasN.withNative} of ${nativeStats.zooms - wasN.zooms} zooms, largest ${nativeStats.max.toFixed(0)} px` : ''}${markLog}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
-            if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
+            if (probe) {
+              const rule = markBad && found.includes(markBad) ? markBad : '';
+              probeTries.push({ pages: markLog, rule, found });
+              log(`  ${where} (try ${t + 1}): ${rule ? `caught by the rule after the mark: ${rule}` : found.length ? `failed, not by the rule after the mark: ${found.join('; ')}` : 'passed'}${markLog}`);
+            } else if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
             else bad.push(...found.map((b) => `${where}${t ? ` (try ${t + 1})` : ''}: ${b}`));
             bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
             cases++;
@@ -1789,7 +1804,7 @@ async function fitPageBoundary() {
       // the gap rows (in 'fit-page' only): the fixed ones, or with --boundary-sweep the sweep
       const gapRow = async (k, dir, sweep) => {
         const where = `${doc} at fit-page, the gap ${sweep ? 'sweep' : 'rows'} ${dir > 0 ? `down to page ${k + 1}` : `up to page ${k}`}`;
-        if (!rowWanted(where) || (onBase && !ALL_ON_BASE && !boundaryNamed().includes(where))) return;
+        if (END_PROBE || !rowWanted(where) || (onBase && !ALL_ON_BASE && !boundaryNamed().includes(where))) return;
         if (!turn()) return;
         for (let t = 0; t < BOUNDARY_TRIES; t++) {
           const rowStart = Date.now();
@@ -1874,6 +1889,9 @@ async function fitPageBoundary() {
           await act(P);
         });
         await run(`End (an animated scroll through the pages), then ${then}`, { dir: 1, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('End'); await until(P, atEnd); await still(P); await act(P); });
+        // the probe (--end-probe, on the released build 0.4.2 only): the same row without the wait for a still scroll, so
+        // that the button is clicked while End's animation may still move the current page (7,6,7 after the mark on 0.4.2)
+        if (doc === 'y7' && mode === 'fit-page' && extra === 1) await run(PROBE_NAME, { dir: 1, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('End'); await until(P, atEnd); await act(P); });
         await run(`Home from the end (an animated scroll through the pages), then ${then}`, { dir: -1, fromEnd: true, extra }, async (P) => { await P.page.focus('.ui-viewer-scroll'); await P.page.keyboard.press('Home'); await until(P, atTop); await act(P); });
       }
       if (doc === 'd3') {
@@ -1930,7 +1948,7 @@ async function fitPageBoundary() {
       }
     }
   }
-  return { bad, cases, failedOnBase, passedOnBase };
+  return { bad, cases, failedOnBase, passedOnBase, probeTries };
 }
 
 // ---- fit-page jump ------------------------------------------------------------------------------------------------
@@ -2735,7 +2753,10 @@ if (ONLY?.includes('fit-page search window')) {
   const on = option('--window-on', 'head'), tries = Number(option('--window-tries', 10));
   const r = await windowCase(on === 'base' ? 'base' : 'head', tries);
   const failing = r.filter((b) => b.length).length;
-  if (on === 'base') verdict('fit-page search window', failing === tries && r.every((b) => !b.some((x) => x.startsWith('error:'))), `the case fails on the released build ${baseVersion} in ${failing} of ${tries} tries (all ${tries} wanted)`);
+  // on the released build each try must fail by the case's own rule (the fit, the number of reports, getZoom()): an
+  // error, a page error or a zoom still changing after 15 s is a problem of the try, not the expected failure
+  const broken = (b) => b.some((x) => x.startsWith('error:') || x.startsWith('page error') || x.startsWith('still changing'));
+  if (on === 'base') verdict('fit-page search window', failing === tries && !r.some(broken), `the case fails on the released build ${baseVersion} in ${failing} of ${tries} tries (all ${tries} wanted)${r.some(broken) ? `; tries with a problem of their own: ${r.filter(broken).map((b) => b.find((x) => x.startsWith('error:') || x.startsWith('page error') || x.startsWith('still changing'))).join('; ')}` : ''}`);
   else verdict('fit-page search window', failing === 0, failing ? `${failing} of ${tries} tries failed: ${r.find((b) => b.length).slice(0, 4).join('; ')}` : `${tries} of ${tries} tries: two reports or fewer, each the fit of the current page at the area's size, as many as the changes of that fit, the page never back without a change of size, getZoom() the last report and the current page's fit`);
 }
 if (wanted('sidebar during search')) {
@@ -2754,7 +2775,11 @@ if (compare && wanted('compare')) {
 }
 if (ONLY?.includes('fit-page boundary')) {
   const r = await fitPageBoundary();
-  if (BOUNDARY_ON === 'base' && ALL_ON_BASE) {
+  if (END_PROBE) {
+    const caught = r.probeTries.filter((x) => x.rule).length;
+    const ok = r.probeTries.length > 0 && caught === r.probeTries.length && r.bad.length === 0;
+    verdict('fit-page boundary', ok, `the probe row y7 at fit-page, ${PROBE_NAME}, on ${baseVersion}: ${caught} of ${r.probeTries.length} tries fail by the rule after the mark${r.probeTries.map((x, i) => `; try ${i + 1}${x.pages}${x.rule ? '' : x.found.length ? `, failed otherwise: ${x.found[0].slice(0, 160)}` : ', passed'}`).join('')}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
+  } else if (BOUNDARY_ON === 'base' && ALL_ON_BASE) {
     verdict('fit-page boundary', r.bad.length === 0, `on ${baseVersion} (every row asked for, not judged by name): ${r.failedOnBase.length} of ${r.cases} cases fail: ${r.failedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else if (BOUNDARY_ON === 'base') {
     // every named row of the documents and rows asked for, in every try (with --boundary-part, the rows of this part)

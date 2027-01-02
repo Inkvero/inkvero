@@ -1456,7 +1456,8 @@ async function reportsPerChange(P, from, scales, sameChanged) {
 }
 async function zoomAfterJump(build) {
   const rows = [];
-  const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
+  // `parts`: for a row judged by its target, how many of `bad` are the target's problems and how many are other ones
+  const row = (id, bad, mustFail, parts) => { rows.push({ id, ok: !bad.length, bad, mustFail, ...(parts && { targetOk: !parts.target, other: parts.other }) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
   // zooms in one task right after the jump: two checks per row, the target and the count (see TASK_PATHS)
   const taskRow = (key, id, target, c, extra, mustFail) => {
     const what = PLACE_ROWS.includes(key) ? 'place' : 'target';
@@ -1567,8 +1568,9 @@ async function zoomAfterJump(build) {
       // one zoom after a jump that did not stop at the end keeps the reading place (as E12 and E13); the target is
       // what a zoom shows once the scroll has stopped at the end, also on the way back from one
       const shown = !x.r.end && steps.length === 1 ? await placeKept(P, x.r.place, '') : await jumpTargetShown(P, j);
-      row(id, [...shown, ...await reportsPerChange(P, x.from, x.scales, x.r.sameChanged), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail(j));
-    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail(j)); } finally { await P?.context.close(); }
+      const other = [...await reportsPerChange(P, x.from, x.scales, x.r.sameChanged), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])];
+      row(id, [...shown, ...other].map((b) => b.replace(/^: /, '')), mustFail(j), { target: shown.length, other: other.length });
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail(j), { target: 0, other: 1 }); } finally { await P?.context.close(); }
   }
   // after a jump, setZoom() with the zoom shown (no change), then a scroll by the user in a later task, then setZoom(4):
   // the reading place after the scroll (the no-change call must not leave the target pending for a later zoom)
@@ -1681,8 +1683,9 @@ async function zoomAfterJump(build) {
     try {
       const x = await jumpAndZoom(build, j, 'fit-page', steps, false, between);
       P = x.P;
-      row(id, [...await jumpTargetShown(P, j), ...await reportsPerChange(P, x.from, x.scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail);
-    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail); } finally { await P?.context.close(); }
+      const shown = await jumpTargetShown(P, j), other = [...await reportsPerChange(P, x.from, x.scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])];
+      row(id, [...shown, ...other].map((b) => b.replace(/^: /, '')), mustFail, { target: shown.length, other: other.length });
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail, { target: 0, other: 1 }); } finally { await P?.context.close(); }
   }
   // a zoom call that changes nothing keeps the target; a new document forgets it (the reading place)
   for (const [id, j, act, keeps] of [
@@ -1780,9 +1783,13 @@ if (target === 'head') {
     if (JUMP_ON === 'base') {
       // the released build must fail exactly the rows marked as failing on it, and pass the others
       // a row with zooms in one task: the target decides, and the count must be the table's (no other problem)
-      const wrong = all.filter((x) => (x.task ? x.targetOk : x.ok) === x.mustFail || (x.task && x.bad.some((b) => !b.startsWith('target: '))));
+      // a row judged by its target (the zoom paths, the no-change rows among them, and the two known rows) and marked
+      // as failing fails by its target assertion alone: a timeout, a page error or a count of reports is not the
+      // expected failure
+      const wrong = all.filter((x) => (x.task ? x.targetOk : x.ok) === x.mustFail || (x.task && x.bad.some((b) => !b.startsWith('target: ')))
+        || (!x.task && x.mustFail && x.targetOk !== undefined && (x.targetOk || x.other > 0)));
       verdict('zoom after a jump', wrong.length === 0, wrong.length
-        ? `${wrong.length} of ${all.length} case run(s) on ${baseVersion} not as measured:\n    ${wrong.slice(0, 20).map((x) => `${x.id}: ${x.ok ? 'passes, expected to fail' : x.bad.join('; ')}`).join('\n    ')}`
+        ? `${wrong.length} of ${all.length} case run(s) on ${baseVersion} not as measured:\n    ${wrong.slice(0, 20).map((x) => `${x.id}: ${x.ok ? 'passes, expected to fail' : x.targetOk === true ? `fails, but not by its target: ${x.bad.join('; ')}` : x.bad.join('; ')}`).join('\n    ')}`
         : `${all.length} case runs on ${baseVersion}: the ${all.filter((x) => x.mustFail).length} marked fail, the others pass`);
     } else {
       const bad = all.filter((x) => !x.ok);
