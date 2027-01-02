@@ -62,7 +62,7 @@ The viewer fills the element it is placed in: give that element a height.
 | `onPageChange` | `(page: number) => void` | | 1-based. |
 | `onSearchChange` | `(state: SearchState) => void` | | Every change of the search, from the built-in box or the handle, in order (see [Your own search field](#your-own-search-field)). |
 | `onSidebarChange` | `(state: SidebarState) => void` | | The sidebar changed (or, with `sidebarState`, is asked to change) from the built-in button and tabs or the handle (see [Your own sidebar button](#your-own-sidebar-button)). |
-| `onZoomChange` | `(zoom: ViewerZoom, scale: number) => void` | | The zoom mode (a number or `"fit-width"` / `"fit-page"`) or the factor pages are drawn at changed, from any source: once per change. |
+| `onZoomChange` | `(zoom: ViewerZoom, scale: number) => void` | | The zoom mode (a number or `"fit-width"` / `"fit-page"`) or the factor pages are drawn at changed, from any source: once per change. Several changes in one task are reported once, with the last factor. |
 | `onError` | `(error: ViewerError) => void` | | Failures, each with a stable `code` (see [Errors](#errors)). A document that cannot be opened also shows its message in the viewer. |
 | `labels` | `Partial<ViewerLabels>` | English | The viewer's texts, for another language (see [Texts and languages](#texts-and-languages)). A missing key shows the English default. |
 | `className`, `style` | | | On the root element. |
@@ -89,7 +89,7 @@ viewer.current?.getCurrentPage(); viewer.current?.getPageCount();
 | Method | Returns | |
 | --- | --- | --- |
 | `goToPage(page)` | | Scroll to a page (1-based). |
-| `setZoom(zoom)` | | A number (1 = 100%, from 0.25 to 4) or `"fit-width"` / `"fit-page"`. |
+| `setZoom(zoom)` | | A number (1 = 100%, from 0.25 to 4) or `"fit-width"` / `"fit-page"`. With the zoom already shown (the same mode and factor) it changes nothing. |
 | `search(query)` | `Promise<number>` | Search and show the first match on or after the current page (else the first); resolves with the number of matches. |
 | `searchNext()` | `number` | Show the next match, after the last the first; the new 0-based index, or -1 without matches. |
 | `searchPrevious()` | `number` | Show the previous match, before the first the last; the new index, or -1. |

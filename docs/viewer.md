@@ -52,7 +52,8 @@ again. Without the box, Ctrl/⌘ F is left to your page and the browser.
 
 For zoom controls, `getZoom()` gives the mode and the factor pages are drawn at, and `onZoomChange(zoom, scale)` is
 called once per change, whatever caused it (the toolbar, `setZoom`, the keys, Ctrl/⌘ + wheel, or a fit mode following
-the viewer's size). See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
+the viewer's size). Several zoom changes made in one task (two `setZoom` calls in a row, say, or wheel events that come
+faster than the viewer draws) are reported once, with the last factor. See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
 
 The current page (`onPageChange`, `getCurrentPage()`) is the page under the reading line, about a third down the view.
 In `"fit-page"` a jump (a search match, a bookmark, a link, `goToPage`, a thumbnail, the page number field or the arrow
@@ -60,6 +61,13 @@ keys) makes the page jumped to current and fits it, also when the place is low o
 until the reader scrolls (or, once the search is cleared or the zoom is set again, until the viewer's size changes); the first scroll of 1 px or more goes back to the reading line. A jump followed by a change of
 zoom mode can report a page in between before the page jumped to, so treat each `onPageChange` call as "the current page
 is now N" rather than counting or logging the calls.
+
+At the end of a document whose last page is low (a strip), the last page becomes current when the scroll reaches the
+end. In `"fit-page"`, when a scroll up from there makes the page before it current and that page's zoom leaves the
+scroll at the very end, that page stays current while the reading line lies on it. The last page is then in view but not
+current, until a scroll moves the reading line off that page (back at the end, the last page is current again) or a jump
+goes to the last page (`goToPage`, a thumbnail, the page number field, the arrow keys). In the other zoom modes the last
+page is current whenever the scroll is at the end.
 
 For a sidebar button of your own, `getSidebar()` and `setSidebar()` on the handle drive the sidebar, and `onSidebarChange` reports every change; or hold the state in your own code with the controlled `sidebarState` prop. The rules, and two full examples, are in the package README section [Your own sidebar button](../packages/pdf-viewer/README.md#your-own-sidebar-button).
 

@@ -59,6 +59,11 @@ jobs:
       - name: Bundle check
         run: npm run check:bundle
 
+      # The released-build jobs of the fit-page check (below) hold every named row exactly once.
+      - name: Partition of the released-build jobs
+        if: matrix.node == 26
+        run: node scripts/sidebar-check.mjs --boundary-partition scripts/boundary-released-jobs.json
+
   # Opens the built viewer and editor in real browsers on a page served with a strict content security policy:
   # with the prop that turns WebAssembly off, no violation and no attempt to use it; without it, the documents
   # that need it show an attempt; the same pixels as without the policy (scripts/csp-check.mjs).
@@ -140,6 +145,34 @@ jobs:
 
       - name: Check
         run: npm run check:search
+
+  # Several zooms in one task after a jump, on the released builds: the rows that lose the target there must fail by
+  # the target, the others pass, and every row's zoom reports must be as many as measured there.
+  search-jump-released:
+    name: Viewer zooms in one task on the released build ${{ matrix.base }} (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ['0.5.0', '0.5.1']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check
+        run: node scripts/search-check.mjs --only "zoom after a jump" --jump-on base --base ${{ matrix.base }} --jump-rounds 3 --no-compare --work node_modules/.tmp/search-jump-base
 
   # The same for the sidebar: the handle, the controlled prop, the built-in button and tabs, focus and the host page's
   # scroll, and a host that uses none of it against the released build (scripts/sidebar-check.mjs).
@@ -241,22 +274,31 @@ jobs:
             node_modules/.tmp/fit-page/report.json
           retention-days: 30
 
-  # The released build 0.4.2 fails every row named as failing there (the count is asserted), in six jobs by document
-  # and input.
+  # The released build 0.4.2 fails every row named as failing there (the count is asserted), in nine jobs by document
+  # and input. The jobs are listed in scripts/boundary-released-jobs.json; the Node 26 job checks that together they hold
+  # every named row exactly once. Each job stays under 25 minutes: a job over 22 minutes is split once more by page
+  # number in its row text ("page 2|page 3").
+  fit-page-released-plan:
+    name: Viewer fit-page boundary on the released build, the jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      jobs: ${{ steps.jobs.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: jobs
+        run: echo "jobs=$(jq -c . scripts/boundary-released-jobs.json)" >> "$GITHUB_OUTPUT"
+
   fit-page-released:
     name: Viewer fit-page boundary on the released build, ${{ matrix.docs }}, ${{ matrix.name }} (Chromium)
+    needs: fit-page-released-plan
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { docs: 'd3,m5', name: 'every row', rows: 'at fit-page' }
-          - { docs: 'x6', name: 'the wheel', rows: 'wheel' }
-          - { docs: 'x6', name: 'the other inputs', rows: 'the scroll bar|the gap|Page Down|End (an|thumbnail' }
-          - { docs: 'y7', name: 'the wheel up', rows: 'the wheel up' }
-          - { docs: 'y7', name: 'the wheel down', rows: 'the wheel down|slow wheel|the wheel to' }
-          - { docs: 'y7', name: 'the other inputs', rows: 'the scroll bar|the gap|Page Down|End (an|thumbnail' }
+        include: ${{ fromJSON(needs.fit-page-released-plan.outputs.jobs) }}
     steps:
       - uses: actions/checkout@v7
 
@@ -282,6 +324,41 @@ jobs:
           path: |
             node_modules/.tmp/fit-page-base/log.txt
             node_modules/.tmp/fit-page-base/report.json
+          retention-days: 30
+
+  # The probe row on the released build 0.4.2: y7 at 'fit-page', End, then the sidebar button as soon as the scroll
+  # reaches the end, while End's animation may still move the current page. Each of 3 tries must fail by the rule
+  # after the mark (at most one change and no return to a page left after it) or by the check before the mark (the
+  # current page went back during the scroll); the log names which in each try. It is not one of the named rows above.
+  fit-page-released-probe:
+    name: Viewer fit-page boundary on the released build, the probe row after End (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check that the released build fails the probe row by the check before the mark or the rule after it
+        run: npm run check:sidebar -- --only "fit-page boundary" --boundary-on base --base 0.4.2 --boundary-docs y7 --end-probe --boundary-tries 3 --work node_modules/.tmp/fit-page-probe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-released-probe
+          path: |
+            node_modules/.tmp/fit-page-probe/log.txt
+            node_modules/.tmp/fit-page-probe/report.json
           retention-days: 30
 
   # The fit-page jump check (scripts/sidebar-check.mjs): in 'fit-page', a search match, bookmark, link or page jump to
@@ -358,6 +435,127 @@ jobs:
           path: |
             node_modules/.tmp/fit-page-jump-base/log.txt
             node_modules/.tmp/fit-page-jump-base/report.json
+          retention-days: 30
+
+  # The fit-page end check (scripts/sidebar-check.mjs): at the end of documents whose last page is low, no flip of page
+  # and zoom on small scrolls, from the last page current and from the page before it held at the end, also after a
+  # jump; jumps at the end, the walk up from the end, the hold kept by a scroll that keeps the reading line on its page,
+  # and the hold ended by another zoom mode. Every row once, in 3 parts.
+  fit-page-end:
+    name: Viewer fit-page end, part ${{ matrix.part }} of 3 (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page end" --no-compare --end-part ${{ matrix.part }}/3 --work node_modules/.tmp/fit-page-end
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-end-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page-end/log.txt
+            node_modules/.tmp/fit-page-end/report.json
+          retention-days: 30
+
+  # The fit-page boundary rows on the same documents: the arrival at the end (the slow wheel, 200 px wheel steps, Page
+  # Down, End, the scroll bar dragged), and the sidebar button and a width change at the end and after a scroll up from
+  # it. The gap sweep on them is in fit-page.yml.
+  fit-page-end-boundary:
+    name: Viewer fit-page boundary at a low last page, part ${{ matrix.part }} of 2 (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page boundary" --no-compare --boundary-docs s100,s300,s560,s600,ss4,ll4 --boundary-rows "at fit-page, a slow wheel scroll to the end|at fit-page, the wheel to the end (200 px steps)|at fit-page, Page Down to the end|at fit-page, End (an animated scroll through the pages)|at fit-page, the scroll bar dragged to the end (20 px a frame)|at fit-page, the slow wheel to the end, then|at fit-page, the wheel up from the end to just" --boundary-part ${{ matrix.part }}/2 --work node_modules/.tmp/fit-page-end-boundary
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-end-boundary-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page-end-boundary/log.txt
+            node_modules/.tmp/fit-page-end-boundary/report.json
+          retention-days: 30
+
+  # The released builds 0.5.0 and 0.5.1 fail every fit-page end row named as failing there, in three tries each (the
+  # count is asserted), in two parts each; and the gap sweep's row named there.
+  fit-page-end-released:
+    name: Viewer fit-page end on the released build ${{ matrix.base }}, part ${{ matrix.part }} of 2 (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ['0.5.0', '0.5.1']
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check that the released build fails the named rows
+        run: npm run check:sidebar -- --only "fit-page end" --end-on base --base ${{ matrix.base }} --end-tries 3 --end-part ${{ matrix.part }}/2 --work node_modules/.tmp/fit-page-end-base
+
+      - name: Check that the released build fails the named gap sweep rows
+        if: matrix.part == 1
+        run: npm run check:sidebar -- --only "fit-page boundary" --boundary-on base --base ${{ matrix.base }} --boundary-sweep --boundary-docs s560 --boundary-tries 3 --work node_modules/.tmp/fit-page-end-sweep-base
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-end-released-${{ matrix.base }}-${{ matrix.part }}
+          path: |
+            node_modules/.tmp/fit-page-end-base/log.txt
+            node_modules/.tmp/fit-page-end-base/report.json
+            node_modules/.tmp/fit-page-end-sweep-base/log.txt
+            node_modules/.tmp/fit-page-end-sweep-base/report.json
           retention-days: 30
 
   # The random sequences of the search and sidebar checks at full length: 200 of each, in four parallel blocks of 50
@@ -461,6 +659,44 @@ jobs:
             node_modules/.tmp/sidebar-fixed/report.json
             node_modules/.tmp/sidebar-fresh/log.txt
             node_modules/.tmp/sidebar-fresh/report.json
+          retention-days: 30
+
+  # A sidebar change 120 ms into a search in 'fit-page' (scripts/sidebar-check.mjs, "fit-page search window"): on d3 the
+  # search moves to the turned third page and the sidebar narrows the area. Every report must be the fit of the current page
+  # at the area's size, as many as the changes of that fit, with no page back. This build ten times; the released 0.4.1,
+  # which reported it eight times, must fail it ten times.
+  fit-page-window:
+    name: Viewer fit-page search window (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check this build
+        run: npm run check:sidebar -- --only "fit-page search window" --no-compare --window-tries 10 --work node_modules/.tmp/fit-page-window
+
+      - name: Check that the released build fails the case
+        run: npm run check:sidebar -- --only "fit-page search window" --window-on base --base 0.4.1 --window-tries 10 --work node_modules/.tmp/fit-page-window-base
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fit-page-window
+          path: |
+            node_modules/.tmp/fit-page-window/log.txt
+            node_modules/.tmp/fit-page-window-base/log.txt
           retention-days: 30
 
   # Pins the Node line contributors use (.nvmrc) and checks the packed tarballs.
