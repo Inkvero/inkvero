@@ -27,7 +27,8 @@
 //   --resize-cases <t>   run only the cases of "scroll during resize" whose name contains <t> (alternatives: a|b)
 //   --jump-rounds <n>    run the cases of "zoom after a jump" n times (default 1)
 //   --jump-on base       run "zoom after a jump" on the released build (--base): the rows marked as failing there must
-//                        fail, the others pass
+//                        fail, the others pass (on 0.4.2 the rows with one zoom in the jump's task; on 0.5.0 and later
+//                        the rows with several, whose zoom reports must also be as many as measured there)
 //   --jump-cases <t>     run only the cases of "zoom after a jump" whose name contains <t> (alternatives: a|b)
 //   --work <dir>         working folder (default node_modules/.tmp/search-check); the report is report.json in it
 //
@@ -92,8 +93,10 @@
 //             later, Zoom in and out, Ctrl/Cmd + and -, Ctrl/Cmd + wheel; one step, several, out and back in, past the
 //             smallest zoom) leaves the jump's target in view: a page at the top or the scroll at the end with it in
 //             view, a place or a hit inside the area; one onZoomChange per change. A scroll by the user before the
-//             zoom, a jump that did not stop at the end, and a document change keep the reading place. With
-//             --jump-on base, the rows that fail on the released build must fail there and the rest pass.
+//             zoom, a jump that did not stop at the end, and a document change keep the reading place. Several
+//             zooms in one task (setZoom calls, Ctrl+wheel events, a call while a resize is pending) keep the target
+//             as well, with at most as many zoom reports as the released 0.5.0 made. With --jump-on base, the rows
+//             that fail on the released build must fail there and the rest pass.
 import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -1287,6 +1290,9 @@ async function zoomSequence() {
 // the page, as for any zoom).
 const JUMP_ROUNDS = Number(option('--jump-rounds', 1));
 const JUMP_ON = option('--jump-on', 'head');
+// on a released build, the rows with zooms in one task are run on 0.5.0 and later (their lists are measured there), the
+// others on 0.4.2
+const OLD_ROWS = JUMP_ON !== 'base' || baseVersion === '0.4.2', TASK_ROWS = JUMP_ON !== 'base' || baseVersion !== '0.4.2';
 const JUMP_PICK = option('--jump-cases', '') ? option('--jump-cases').split('|') : null;
 const pickJump = (id) => !JUMP_PICK || JUMP_PICK.some((t) => id.includes(t));
 const JUMPS = [
@@ -1335,21 +1341,59 @@ const ZOOM_PATHS = [
 // would also keep it for a later width change, where "scroll during resize" requires the reading place. These rows
 // fail on the released build as well; they are run and listed, not counted.
 const KNOWN_GAP = '(no change), then setZoom(';
-// A second known gap, by the same rule: two zoom changes in one moment forget the target as well, so a later zoom keeps
-// the reading place (the viewer's changeset names it). Like the older rows, they are expected to fail on the
-// released build, and are run and listed on the head, not counted.
-const KNOWN_GAP_TWO = ', setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width';
-const isGap = (id) => !id.startsWith('reading place') && (id.includes(KNOWN_GAP) || (id.endsWith(KNOWN_GAP_TWO) && (id.startsWith(JUMPS[0].id) || id.startsWith(JUMPS[4].id))));
-// two zooms in one task right after the jump (the second argument of `same` counts them), then one more zoom later
-const GAP_PATHS = [
-  ['setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 0.33], ['set', 4]], 2, all],
+const isGap = (id) => !id.startsWith('reading place') && id.includes(KNOWN_GAP);
+// Several zooms in one task right after the jump, then zooms later. The viewer reports the zoom changes of one task once,
+// with the last factor, so these rows have two checks, each with its own message: the target (or the reading place) as
+// for the rows above, and the count of onZoomChange calls, which may be lower than the released 0.5.0's count for the
+// row, never higher (TASK_COUNT_050, measured there). On a released build the target decides whether a row fails, and
+// the count must equal the table's.
+// [key, id, start zoom, steps, the steps made in the jump's task, must fail on 0.5.0 and 0.5.1: (jump) => boolean]. A
+// step in the jump's task: ['set', z], ['dwheel', deltaY] (a Ctrl+wheel event dispatched in the task), ['up', px] (a
+// scroll up by the user, before the zooms).
+const pageJump = (j) => j.id === JUMPS[0].id || j.id === JUMPS[1].id;
+const TASK_PATHS = [
+  ['i', 'setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 0.33], ['set', 4]], 2, all],
+  ['ii', 'setZoom(2); setZoom(1) in one task, then setZoom(4), from fit-page', 'fit-page', [['set', 2], ['set', 1], ['set', 4]], 2, (j) => !pageJump(j)],
+  ['iii', 'setZoom(0.5); setZoom(2); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 2], ['set', 0.33], ['set', 4]], 3, all],
+  ['iv', 'two Ctrl+wheel up events in one task, then Ctrl+wheel up three times, from fit-width', 'fit-width', [['dwheel', -100], ['dwheel', -100], ...times(3, ['wheel', -100])], 2, (j) => !pageJump(j)],
+  ['vi', 'the user scrolls up 4000 px, then setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['up', 4000], ['set', 0.5], ['set', 0.33], ['set', 4]], 3, never],
 ];
+// onZoomChange calls on the released 0.5.0 for each path, the same for every jump ((v): since before the sidebar is
+// toggled; (vii): goToPage(25); setZoom(0.5); setZoom(4) in one task)
+const TASK_COUNT_050 = { i: 2, ii: 2, iii: 2, iv: 4, v: 2, vi: 2, vii: 1, ix: 1 };
+// the rows judged by the reading place (their message says "place:")
+const PLACE_ROWS = ['vi', 'vii'];
+// Two rows that still lose the hit, named with the released builds' output. After the zooms in the jump's task have
+// brought the hit into view away from the end of the range, the next zoom keeps the reading place, which restores the
+// hit's height in the view but not its place across, so at zoom 4 the hit is out of view sideways. On the build under
+// test each row must fail with exactly this output (the px figures within 1 px) and nothing else; a row that passes, or
+// fails otherwise, fails the check, so the entry is removed when the case is fixed.
+const KNOWN_TASK_ROWS = {
+  [`${JUMPS[3].id}, ${TASK_PATHS[1][1]}`]: 'the hit is at 32..76 px of 654, 1669..1729 px of 1000 across',
+  [`${JUMPS[3].id}, ${TASK_PATHS[3][1]}`]: 'the hit is at 18..46 px of 654, 1059..1097 px of 1000 across',
+};
+/** The problems of a named row: none when its only problem is the target message with the measured figures. */
+function knownRowAsMeasured(known, bad) {
+  const nums = (t) => (t.match(/-?\d+/g) || []).map(Number);
+  if (bad.length !== 1 || !bad[0].startsWith('target: the hit is at ')) return [`named as failing with "${known}", got: ${bad.join('; ') || 'a pass'}`];
+  const a = nums(bad[0]), b = nums(`target: ${known}`);
+  return a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1) ? [] : [`named as failing with "${known}", got: ${bad[0]}`];
+}
+/** The count check of a row with zooms in one task: at most the released build's count, none repeating, the last one
+ *  equal to getZoom(); on a released build exactly the table's count. */
+async function taskCount(P, from, key, build) {
+  const bound = TASK_COUNT_050[key], z = await evalIn(P, (from) => window.__rec.zoom.slice(from), from);
+  const bad = bound === undefined ? [`count: ${z.length} onZoomChange call(s), no count measured on 0.5.0`]
+    : build === 'base' ? (z.length === bound ? [] : [`count: ${z.length} onZoomChange call(s), the table has ${bound}`])
+    : z.length > bound ? [`count: ${z.length} onZoomChange call(s), 0.5.0 made ${bound}`] : [];
+  return { n: z.length, bound, bad: [...bad, ...(await zoomReports(P, from, '')).map((b) => `count: ${b.replace(/^: /, '')}`)] };
+}
 /** The jump's target in view: a page by Z1's rule, a place inside the area, a hit wholly inside the area. */
 async function jumpTargetShown(P, j) {
   if (j.want.hit) {
     const h = await evalIn(P, () => { const a = window.__geo.area(), e = document.querySelector('.search-hit.on'); if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - a.top, bottom: b.bottom - a.top, left: b.left - a.left, right: b.right - a.left, h: a.h, w: a.right - a.left }; });
     if (!h) return ['no current hit is drawn (its page is out of view)'];
-    return h.top >= -EDGE && h.bottom <= h.h + EDGE && h.left >= -EDGE && h.right <= h.w + EDGE ? [] : [`the hit is at ${Math.round(h.top)}..${Math.round(h.bottom)} px of ${h.h}`];
+    return h.top >= -EDGE && h.bottom <= h.h + EDGE && h.left >= -EDGE && h.right <= h.w + EDGE ? [] : [`the hit is at ${Math.round(h.top)}..${Math.round(h.bottom)} px of ${h.h}, ${Math.round(h.left)}..${Math.round(h.right)} px of ${h.w} across`];
   }
   return j.want.top !== undefined ? placeShown(P, j.want.page, j.want.top, '') : pageShown(P, j.want.page, '');
 }
@@ -1376,19 +1420,24 @@ async function jumpAndZoom(build, j, start, steps, same, between) {
   let from = await evalIn(P, () => window.__rec.zoom.length);
   const z0 = await evalIn(P, () => window.__viewer.getZoom().scale);
   const n = same === true ? 1 : same || 0; // the zoom steps made in the jump's own task
-  const firsts = steps.slice(0, n).map((x) => x[1]);
+  const firsts = steps.slice(0, n);
   const r = await evalIn(P, ([act, zs]) => {
     const v = window.__viewer, s = document.querySelector('.ui-viewer-scroll');
     if (act[0] === 'goTo') v.goToPage(act[1]);
     else if (act[0] === 'previous') v.searchPrevious();
     else if (act[0] === 'search') { /* made and settled above */ }
     else document.querySelectorAll(act[1])[act[2]].click();
-    const o = { end: s.scrollTop >= s.scrollHeight - s.clientHeight - 1, place: window.__geo.place() };
-    for (const z of zs) v.setZoom(z);
+    const o = { end: s.scrollTop >= s.scrollHeight - s.clientHeight - 1 };
+    for (const [how, a] of zs) if (how === 'up') s.scrollTop -= a; // a scroll by the user comes first
+    o.place = window.__geo.place();
+    for (const [how, a] of zs) {
+      if (how === 'set') v.setZoom(a);
+      else if (how === 'dwheel') s.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: a, cancelable: true, bubbles: true }));
+    }
     return o;
   }, [j.act, firsts]);
   await settle(P, { hit: !!j.want.hit }); await P.page.waitForTimeout(150);
-  r.sameChanged = n && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale) ? (n > 1 ? firsts.filter((z, i) => z !== (i ? firsts[i - 1] : z0)).length : 1) : 0;
+  r.sameChanged = n && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale) ? 1 : 0; // one step in the task (the rows with more use taskCount)
   if (between) { r.place = await between(P); from = await evalIn(P, () => window.__rec.zoom.length); }
   const scales = [];
   for (const s of steps.slice(n)) { const z0 = await evalIn(P, () => window.__viewer.getZoom().scale); await zoomStepBy(P, s); scales.push([z0, await evalIn(P, () => window.__viewer.getZoom().scale)]); }
@@ -1405,7 +1454,98 @@ async function reportsPerChange(P, from, scales, sameChanged) {
 async function zoomAfterJump(build) {
   const rows = [];
   const row = (id, bad, mustFail) => { rows.push({ id, ok: !bad.length, bad, mustFail, gap: isGap(id) }); log(`  ${bad.length ? 'fail' : 'ok  '} ${id}${bad.length ? ': ' + bad.join('; ') : ''}`); };
-  for (const [jumps, paths] of [[JUMPS, ZOOM_PATHS], [[JUMPS[0], JUMPS[4]], GAP_PATHS]]) for (const j of jumps) for (const [zid, start, steps, same, mustFail] of paths) {
+  // zooms in one task right after the jump: two checks per row, the target and the count (see TASK_PATHS)
+  const taskRow = (key, id, target, c, extra, mustFail) => {
+    const what = PLACE_ROWS.includes(key) ? 'place' : 'target';
+    let bad = [...target.map((b) => `${what}: ${b.replace(/^: /, '')}`), ...c.bad, ...extra];
+    // a row named in KNOWN_TASK_ROWS must fail with exactly the output of the released builds, nothing else
+    const known = KNOWN_TASK_ROWS[id], named = known && build === 'head';
+    if (named) bad = knownRowAsMeasured(known, bad);
+    rows.push({ id, ok: !bad.length, bad, mustFail, gap: false, task: key, named, targetOk: !target.length, countOk: !c.bad.length, n: c.n, bound: c.bound });
+    log(`  ${bad.length ? 'fail' : 'ok  '} ${id} [${c.n} onZoomChange call(s), 0.5.0: ${c.bound ?? '?'}]${bad.length ? ': ' + bad.join('; ') : ''}`);
+  };
+  for (const j of TASK_ROWS ? JUMPS : []) for (const [key, zid, start, steps, same, mustFail] of TASK_PATHS) {
+    const id = `${j.id}, ${zid}`;
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, start, steps, same);
+      P = x.P;
+      // (vi): the user scrolled in the jump's task, so the zooms keep the reading place
+      const target = key === 'vi' ? await placeKept(P, x.r.place, '') : await jumpTargetShown(P, j);
+      taskRow(key, id, target, await taskCount(P, x.from, key, build), P.errors.length ? [`page errors: ${P.errors[0]}`] : [], mustFail(j));
+    } catch (e) { taskRow(key, id, [], { n: -1, bound: TASK_COUNT_050[key], bad: [] }, [`error: ${String(e).split('\n')[0]}`], mustFail(j)); } finally { await P?.context.close(); }
+  }
+  // (v): a zoom call while the resize anchor is pending. After the jump, a ResizeObserver of the check on the scroll
+  // area (registered after the viewer's) calls setZoom(0.5) on the first resize after the sidebar is toggled (opened,
+  // or closed where the jump needs it open); then setZoom(4)
+  for (const j of TASK_ROWS ? JUMPS : []) {
+    const id = `${j.id}, setZoom(0.5) from a ResizeObserver after the sidebar is toggled, then setZoom(4), from fit-width`;
+    if (!pickJump(id)) continue;
+    let P, from0;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-width', [['set', 4]], false, async (P) => {
+        from0 = await evalIn(P, () => window.__rec.zoom.length);
+        P.called = await evalIn(P, () => new Promise((resolve) => {
+          const s = document.querySelector('.ui-viewer-scroll'); let armed = false, done = false;
+          const ro = new ResizeObserver(() => {
+            if (!armed || done) return;
+            done = true; ro.disconnect();
+            window.__viewer.setZoom(0.5);
+            resolve(true);
+          });
+          ro.observe(s);
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            armed = true;
+            window.__viewer.setSidebar(!window.__viewer.getSidebar().open);
+            setTimeout(() => { if (!done) { done = true; ro.disconnect(); resolve(false); } }, 2000);
+          }));
+        }));
+        await zoomQuiet(P);
+        return undefined;
+      });
+      P = x.P;
+      taskRow('v', id, await jumpTargetShown(P, j), await taskCount(P, from0, 'v', build), [...(P.called ? [] : ['setup: the observer was not called']), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])], true);
+    } catch (e) { taskRow('v', id, [], { n: -1, bound: TASK_COUNT_050.v, bad: [] }, [`error: ${String(e).split('\n')[0]}`], true); } finally { await P?.context.close(); }
+  }
+  // (ix): for the bookmark and the 'zigzag' hit, setZoom(2); setZoom(1) in the jump's task draws the target at the end
+  // of the range; the user's wheel to the end in a later task moves nothing, so the target stays and setZoom(4) shows it
+  for (const j of TASK_ROWS ? [JUMPS[2], JUMPS[4]] : []) {
+    const key = 'ix';
+    const id = `${j.id}, setZoom(2); setZoom(1) in one task, the user scrolls to the end (already there), then setZoom(4), from fit-page`;
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-page', [['set', 2], ['set', 1], ['set', 4]], 2, async (P) => {
+        const top0 = await evalIn(P, () => document.querySelector('.ui-viewer-scroll').scrollTop);
+        const b = await P.page.locator('.ui-viewer-scroll').boundingBox();
+        await P.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        for (let k = 0; k < 20 && !(await evalIn(P, () => { const s = document.querySelector('.ui-viewer-scroll'); return s.scrollTop >= s.scrollHeight - s.clientHeight - 1; })); k++) { await P.page.mouse.wheel(0, 2000); await P.page.waitForTimeout(100); }
+        await P.page.mouse.wheel(0, 2000); // one more at the end
+        await settle(P); await P.page.waitForTimeout(300);
+        P.moved = await evalIn(P, (top0) => document.querySelector('.ui-viewer-scroll').scrollTop - top0, top0);
+        P.atEnd = await evalIn(P, () => { const s = document.querySelector('.ui-viewer-scroll'); return s.scrollTop >= s.scrollHeight - s.clientHeight - 1; });
+        return placeNow(P);
+      });
+      P = x.P;
+      const setup = [...(P.atEnd ? [] : ['setup: the scroll is not at the end']),
+        ...(Math.abs(P.moved) >= 1 ? [`setup: the user's scroll moved ${P.moved} px, the case needs none`] : [])];
+      taskRow(key, id, await jumpTargetShown(P, j), await taskCount(P, x.from, key, build), [...setup, ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])], true);
+    } catch (e) { taskRow(key, id, [], { n: -1, bound: TASK_COUNT_050[key], bad: [] }, [`error: ${String(e).split('\n')[0]}`], true); } finally { await P?.context.close(); }
+  }
+  // (vii): a jump that did not stop at the end, then two zooms in its task: the reading place (D1)
+  {
+    const id = 'reading place: goToPage(25) (not at the end), setZoom(0.5); setZoom(4) in the same task, from fit-width';
+    if (TASK_ROWS && pickJump(id)) {
+      let P;
+      try {
+        const x = await jumpAndZoom(build, { ...JUMPS[0], act: ['goTo', 25] }, 'fit-width', [['set', 0.5], ['set', 4]], 2);
+        P = x.P;
+        taskRow('vii', id, [...(x.r.end ? ['setup: the jump stopped at the end'] : []), ...await placeKept(P, x.r.place, '')], await taskCount(P, x.from, 'vii', build), P.errors.length ? [`page errors: ${P.errors[0]}`] : [], false);
+      } catch (e) { taskRow('vii', id, [], { n: -1, bound: TASK_COUNT_050.vii, bad: [] }, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+    }
+  }
+  for (const j of OLD_ROWS ? JUMPS : []) for (const [zid, start, steps, same, mustFail] of ZOOM_PATHS) {
     const id = `${j.id}, ${zid}`;
     if (!pickJump(id) || (j.extra && steps.some((s) => s[0] === 'button'))) continue; // the toolbar's zoom buttons are not drawn beside an open sidebar at this width
     let P;
@@ -1418,6 +1558,7 @@ async function zoomAfterJump(build) {
       row(id, [...shown, ...await reportsPerChange(P, x.from, x.scales, x.r.sameChanged), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail(j));
     } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail(j)); } finally { await P?.context.close(); }
   }
+  if (!OLD_ROWS) return rows;
   // the reading place kept: a scroll by the user between the jump and the zoom
   for (const j of JUMPS) for (const [zid, steps] of [['setZoom(4)', [['set', 4]]], ['Ctrl+= three times', times(3, ['key', KEY_IN])]]) {
     const id = `reading place: ${j.id}, the user scrolls up 200 px, then ${zid}, from fit-page`;
@@ -1551,16 +1692,21 @@ if (target === 'head') {
     report.jumps = all;
     if (JUMP_ON === 'base') {
       // the released build must fail exactly the rows marked as failing on it, and pass the others
-      const wrong = all.filter((x) => x.ok === x.mustFail);
+      // a row with zooms in one task: the target decides, and the count must be the table's (no other problem)
+      const wrong = all.filter((x) => (x.task ? x.targetOk : x.ok) === x.mustFail || (x.task && x.bad.some((b) => !b.startsWith('target: '))));
       verdict('zoom after a jump', wrong.length === 0, wrong.length
         ? `${wrong.length} of ${all.length} case run(s) on ${baseVersion} not as measured:\n    ${wrong.slice(0, 20).map((x) => `${x.id}: ${x.ok ? 'passes, expected to fail' : x.bad.join('; ')}`).join('\n    ')}`
         : `${all.length} case runs on ${baseVersion}: the ${all.filter((x) => x.mustFail).length} marked fail, the others pass`);
     } else {
       const bad = all.filter((x) => !x.ok && !x.gap), gap = all.filter((x) => x.gap);
       log(`zoom after a jump: ${gap.length} known-gap row(s) run, not counted (${gap.filter((x) => !x.ok).length} failing): setZoom() with the zoom shown, then a zoom out and in`);
+      const named = all.filter((x) => x.named);
+      log(`zoom after a jump: ${named.length} named row(s) run, as measured on the released builds: ${named.filter((x) => x.ok).length}`);
+      const fewer = all.filter((x) => x.task && x.bound !== undefined && x.n >= 0 && x.n < x.bound);
+      log(`zoom after a jump: ${fewer.length} row(s) with zooms in one task report fewer zoom changes than 0.5.0${fewer.length ? ':\n    ' + fewer.map((x) => `${x.id}: ${x.n} of ${x.bound}`).join('\n    ') : ''}`);
       verdict('zoom after a jump', bad.length === 0, bad.length
         ? `${bad.length} of ${all.length} case run(s) failed:\n    ${bad.slice(0, 20).map((x) => `${x.id}: ${x.bad.join('; ')}`).join('\n    ')}`
-        : `${all.length} case runs${JUMP_ROUNDS > 1 ? ` (${JUMP_ROUNDS} rounds)` : ''}: a jump to page 50, a thumbnail, a bookmark or a search hit near the end, then a zoom by setZoom, the toolbar, the keys or Ctrl+wheel (also out and back in): the target in view, one zoom report per change; the reading place kept after a scroll by the user, after a jump that did not stop at the end, a zoom call that changes nothing, or a new document`);
+        : `${all.length} case runs${JUMP_ROUNDS > 1 ? ` (${JUMP_ROUNDS} rounds)` : ''}: a jump to page 50, a thumbnail, a bookmark or a search hit near the end, then a zoom by setZoom, the toolbar, the keys or Ctrl+wheel (also out and back in, also several in one task): the target in view, one zoom report per change; the reading place kept after a scroll by the user, after a jump that did not stop at the end, a zoom call that changes nothing, or a new document`);
     }
   }
   if (compare && wanted('compare')) {

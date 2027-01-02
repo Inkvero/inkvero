@@ -62,7 +62,7 @@ The viewer fills the element it is placed in: give that element a height.
 | `onPageChange` | `(page: number) => void` | | 1-based. |
 | `onSearchChange` | `(state: SearchState) => void` | | Every change of the search, from the built-in box or the handle, in order (see [Your own search field](#your-own-search-field)). |
 | `onSidebarChange` | `(state: SidebarState) => void` | | The sidebar changed (or, with `sidebarState`, is asked to change) from the built-in button and tabs or the handle (see [Your own sidebar button](#your-own-sidebar-button)). |
-| `onZoomChange` | `(zoom: ViewerZoom, scale: number) => void` | | The zoom mode (a number or `"fit-width"` / `"fit-page"`) or the factor pages are drawn at changed, from any source: once per change. |
+| `onZoomChange` | `(zoom: ViewerZoom, scale: number) => void` | | The zoom mode (a number or `"fit-width"` / `"fit-page"`) or the factor pages are drawn at changed, from any source: once per change. Several changes in one task are reported once, with the last factor. |
 | `onError` | `(error: ViewerError) => void` | | Failures, each with a stable `code` (see [Errors](#errors)). A document that cannot be opened also shows its message in the viewer. |
 | `labels` | `Partial<ViewerLabels>` | English | The viewer's texts, for another language (see [Texts and languages](#texts-and-languages)). A missing key shows the English default. |
 | `className`, `style` | | | On the root element. |

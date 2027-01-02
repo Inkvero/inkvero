@@ -263,8 +263,9 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
   }, []);
 
   // A zoom call: the target stays while nothing has scrolled since it, and is shown if the scroll stopped at the end.
+  // Several calls in one task keep it too; the first one decides what the next draw restores.
   const keepTarget = (t: Place | null, el: HTMLElement | null) => {
-    if (t && el && !anchor.current && Math.abs(el.scrollTop - t.at!) < 1) { target.current = t; if (atEnd(el)) anchor.current = t; }
+    if (t && el && Math.abs(el.scrollTop - t.at!) < 1) { target.current = t; if (!anchor.current && atEnd(el)) anchor.current = t; }
   };
 
   const applyZoom = useCallback((z: ViewerZoom) => {

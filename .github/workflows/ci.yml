@@ -141,6 +141,34 @@ jobs:
       - name: Check
         run: npm run check:search
 
+  # Several zooms in one task after a jump, on the released builds: the rows that lose the target there must fail by
+  # the target, the others pass, and every row's zoom reports must be as many as measured there.
+  search-jump-released:
+    name: Viewer zooms in one task on the released build ${{ matrix.base }} (Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        base: ['0.5.0', '0.5.1']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build:packages
+
+      - name: Install the browser
+        run: npx playwright-core install --with-deps chromium-headless-shell
+
+      - name: Check
+        run: node scripts/search-check.mjs --only "zoom after a jump" --jump-on base --base ${{ matrix.base }} --jump-rounds 3 --no-compare --work node_modules/.tmp/search-jump-base
+
   # The same for the sidebar: the handle, the controlled prop, the built-in button and tabs, focus and the host page's
   # scroll, and a host that uses none of it against the released build (scripts/sidebar-check.mjs).
   sidebar:

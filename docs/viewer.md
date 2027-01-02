@@ -52,7 +52,8 @@ again. Without the box, Ctrl/⌘ F is left to your page and the browser.
 
 For zoom controls, `getZoom()` gives the mode and the factor pages are drawn at, and `onZoomChange(zoom, scale)` is
 called once per change, whatever caused it (the toolbar, `setZoom`, the keys, Ctrl/⌘ + wheel, or a fit mode following
-the viewer's size). See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
+the viewer's size). Several zoom changes made in one task (two `setZoom` calls in a row, say, or wheel events that come
+faster than the viewer draws) are reported once, with the last factor. See the [package README](../packages/pdf-viewer/README.md#your-own-search-field) for a full example.
 
 The current page (`onPageChange`, `getCurrentPage()`) is the page under the reading line, about a third down the view.
 In `"fit-page"` a jump (a search match, a bookmark, a link, `goToPage`, a thumbnail, the page number field or the arrow
