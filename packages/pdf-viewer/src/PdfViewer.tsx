@@ -262,18 +262,20 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
     anchor.current = { index, frac: (el.scrollTop + (r || 0) - p.offsetTop) / Math.max(1, p.offsetHeight), r, end: r >= 0 && atEnd(el) };
   }, []);
 
-  // A zoom call: the target stays while nothing has scrolled since it, and is shown if the scroll stopped at the end.
-  // Several calls in one task keep it too; the first one decides what the next draw restores.
-  const keepTarget = (t: Place | null, el: HTMLElement | null) => {
-    if (t && el && Math.abs(el.scrollTop - t.at!) < 1) { target.current = t; if (!anchor.current && atEnd(el)) anchor.current = t; }
+  // A zoom call: the target stays while nothing has scrolled since it, and a call that changes the zoom (`use`) shows it
+  // if the scroll stopped at the end. Several calls in one task keep it too; the first change decides what the next
+  // draw restores.
+  const keepTarget = (t: Place | null, el: HTMLElement | null, use: boolean) => {
+    if (t && el && Math.abs(el.scrollTop - t.at!) < 1) { target.current = t; if (use && !anchor.current && atEnd(el)) anchor.current = t; }
   };
 
   const applyZoom = useCallback((z: ViewerZoom) => {
     const t = target.current, el = scroller.current;
-    target.current = null;
+    target.current = null; // on every call: kept again only if nothing has scrolled since the target
     setMode(z);
     const next = zoomFor(z);
-    if (next !== zoom) { keepTarget(t, el); holdPosition(); setZoomState(next); }
+    keepTarget(t, el, next !== zoom);
+    if (next !== zoom) { holdPosition(); setZoomState(next); }
   }, [zoomFor, zoom, holdPosition]);
 
   // After the first layout of a document and after every zoom change: settle a fit mode's zoom for the current size
@@ -329,7 +331,7 @@ export const PdfViewer: ForwardRefExoticComponent<PdfViewerProps & RefAttributes
       const t = target.current;
       target.current = null;
       setMode(next);
-      keepTarget(t, el);
+      keepTarget(t, el, true);
       holdPosition();
       setZoomState(next);
     };

@@ -331,7 +331,6 @@ async function sequence(build, seed, big) {
   // clears it. The sequences make no scroll by hand. A zoom with the scroll at the end of its range shows it.
   let tgt = null;
   const dropHit = () => { if (tgt?.hit) tgt = null; };
-  const scaleNow = () => P.page.evaluate(() => window.__viewer.getZoom().scale);
   let writesSeen = await P.page.evaluate(() => window.__rec.writes.length);
   let searchSeen = await P.page.evaluate(() => window.__rec.search.length);
   status = (await view(P)).regions[0] ?? '';
@@ -521,7 +520,6 @@ async function sequence(build, seed, big) {
         const zoomFirst = r() < 0.5, nextTask = zoomFirst && r() < 0.5;
         const name = what === 'search' ? `search(${JSON.stringify(arg.slice(0, 12))})` : what === 'goTo' ? `goToPage(${arg})` : what === 'next' ? 'searchNext()' : 'searchPrevious()';
         label = zoomFirst ? `setZoom(${JSON.stringify(z)}) then ${name}${nextTask ? ' in the next task' : ' in one task'}` : `${name} then setZoom(${JSON.stringify(z)}) in one task`;
-        const s0 = await scaleNow();
         const res = await twoCalls(P, zoomFirst ? [['setZoom', z], [what, arg]] : [[what, arg], ['place'], ['setZoom', z]], nextTask);
         const want = what === 'search' ? m.search(arg, res.start - 1) : what === 'next' ? m.step(1) : what === 'previous' ? m.step(-1) : null;
         const hit = what === 'search' ? want > 0 : what !== 'goTo' && want >= 0;
@@ -537,9 +535,8 @@ async function sequence(build, seed, big) {
           log(`  seed ${seed}, event ${e + 1} (${label}): judged by the ${t.hit ? 'hit' : `page ${t.page}`}, the scroll at the end`);
           if (t.hit) hitCheck = true; else problems.push(...await pageShown(P, t.page, `event ${e + 1} (${label})`));
         } else { sequenceDecisions.place++; problems.push(...await placeKept(P, res.place, `event ${e + 1} (${label})`)); }
-        const unchanged = s0 === await scaleNow(); // a zoom call that changes no scale forgets the target
-        if (zoomFirst) { if (unchanged) tgt = null; t = what === 'goTo' ? { page: arg } : what === 'search' ? (hit ? { hit: true } : tgt?.hit ? null : tgt) : want >= 0 ? { hit: true } : tgt; }
-        else if (unchanged) t = null;
+        // a zoom call keeps the target, whether it changes the zoom or not (only a scroll ends it)
+        if (zoomFirst) t = what === 'goTo' ? { page: arg } : what === 'search' ? (hit ? { hit: true } : tgt?.hit ? null : tgt) : want >= 0 ? { hit: true } : tgt;
         tgt = what === 'search' && hit && !zoomFirst ? { hit: true } : t;
       } else if (k >= 0.95 && m.doc && build === 'head') {
         const q = pick(VOCAB.filter((x) => x.trim() && x.length <= 1000));
@@ -547,14 +544,12 @@ async function sequence(build, seed, big) {
         const delay = pick([0, 30, 30, 120]);
         label = `search(${JSON.stringify(q.slice(0, 12))}) and setZoom(${JSON.stringify(z)}) ${delay} ms later`;
         const want = m.search(q, start);
-        const s0 = await scaleNow();
         const res = await zoomDuring(P, q, z, delay);
         promises.push({ k: res.k, want, label });
         await settle(P, { hit: want > 0 });
         hitCheck = want > 0 && res.running; // a zoom after the search ended keeps the place, not the hit
         dropHit(); // the search call drops a hit's target; then the zoom and the new hit come in either order
-        const unchanged = s0 === await scaleNow();
-        if (res.running) { if (unchanged) tgt = null; if (want > 0) tgt = { hit: true }; } else { if (want > 0) tgt = { hit: true }; if (unchanged) tgt = null; }
+        if (want > 0) tgt = { hit: true }; // a zoom call, changing the zoom or not, keeps the target
       } else {
         label = 'wait';
         await settle(P);
@@ -1045,8 +1040,9 @@ async function resizeCase(build, zoom, src, t, steps = 1) {
   } finally { await P.context.close(); }
 }
 
-/** The reading place kept: a width change with no explicit scroll since the last one, or after a user scroll, a
- *  setZoom or a document change following an explicit scroll. The explicit scrolls are ones whose target the reading
+/** The reading place kept: a width change with no explicit scroll since the last one, or after a user scroll or a
+ *  document change following an explicit scroll (after a setZoom that changes nothing, the explicit scroll's target
+ *  is kept instead, and judged). The explicit scrolls are ones whose target the reading
  *  place would not show (a hit or a place low on the last page, at the end of the scroll range), so that showing the
  *  old target instead of the reading place fails. Fit-width, the sidebar open, the host's container 820 px, then 1000
  *  (in one step, and in 8 steps over 200 ms). */
@@ -1057,7 +1053,8 @@ async function readingPlaceCases(build) {
     await P.page.waitForTimeout(25 * steps);
     await zoomQuiet(P);
   };
-  const run = async (id, doc, view, prepare, steps) => {
+  // want: the jump's target instead of the reading place (a zoom call that changed nothing keeps it)
+  const run = async (id, doc, view, prepare, steps, want) => {
     if (!pickCase(`reading place: ${id}`)) return;
     const P = await open(build, doc, 'all', `&width=820&sidebar=${view}`);
     try {
@@ -1069,9 +1066,9 @@ async function readingPlaceCases(build) {
       const place = await evalIn(P, () => window.__geo.place());
       const from = await evalIn(P, () => window.__rec.zoom.length);
       await widen(P, steps);
-      const bad = [...await placeKept(P, place, ''), ...await zoomReports(P, from, '')].map((b) => b.replace(/^: /, ''));
+      const bad = [...(want ? await targetShown(P, want, '') : await placeKept(P, place, '')), ...await zoomReports(P, from, '')].map((b) => b.replace(/^: /, ''));
       if (P.errors.length) bad.push(`page errors: ${P.errors.slice(0, 2).join('; ')}`);
-      rows.push({ id, ok: !bad.length, bad });
+      rows.push({ id, ok: !bad.length, bad, target: !!want });
     } finally { await P.context.close(); }
   };
   const zigzag = async (P) => { await warmUp(P); await evalIn(P, () => window.__viewer.search('zigzag')); await settle(P, { hit: true }); };
@@ -1088,7 +1085,7 @@ async function readingPlaceCases(build) {
   await run("search('zigzag') to the hit on page 50, then setZoom('fit-width') (no change)", 'd50', 'thumbnails', async (P) => {
     await zigzag(P);
     await evalIn(P, () => window.__viewer.setZoom('fit-width'));
-  }, 1);
+  }, 1, { hit: true });
   await run(`the bookmark to page 50 (top ${Math.round(END.bookmark)}) on e50, then another document (n50) opened`, 'e50', 'bookmarks', async (P) => {
     await bookmark(P);
     await evalIn(P, () => window.__open('n50')); await loaded(P, 2); await settle(P);
@@ -1154,7 +1151,7 @@ async function scrollDuringResize(build) {
     for (const src of widthChanges('fit-width').slice(2)) {
       for (const t of RESIZE_TARGETS.slice(0, 3)) await one(`fit-width, ${src.name} in 8 steps + ${t.name}`, () => resizeCase(build, 'fit-width', src, t, 8));
     }
-    for (const x of await readingPlaceCases(build)) row(`reading place: ${x.id}`, x.bad);
+    for (const x of await readingPlaceCases(build)) row(`${x.target ? 'target kept' : 'reading place'}: ${x.id}`, x.bad);
   }
   return rows;
 }
@@ -1341,7 +1338,7 @@ const ZOOM_PATHS = [
 // would also keep it for a later width change, where "scroll during resize" requires the reading place. These rows
 // fail on the released build as well; they are run and listed, not counted.
 const KNOWN_GAP = '(no change), then setZoom(';
-const isGap = (id) => !id.startsWith('reading place') && id.includes(KNOWN_GAP);
+const isGap = (id) => !id.startsWith('reading place') && !id.startsWith('target kept') && id.includes(KNOWN_GAP);
 // Several zooms in one task right after the jump, then zooms later. The viewer reports the zoom changes of one task once,
 // with the last factor, so these rows have two checks, each with its own message: the target (or the reading place) as
 // for the rows above, and the count of onZoomChange calls, which may be lower than the released 0.5.0's count for the
@@ -1357,12 +1354,15 @@ const TASK_PATHS = [
   ['iii', 'setZoom(0.5); setZoom(2); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['set', 0.5], ['set', 2], ['set', 0.33], ['set', 4]], 3, all],
   ['iv', 'two Ctrl+wheel up events in one task, then Ctrl+wheel up three times, from fit-width', 'fit-width', [['dwheel', -100], ['dwheel', -100], ...times(3, ['wheel', -100])], 2, (j) => !pageJump(j)],
   ['vi', 'the user scrolls up 4000 px, then setZoom(0.5); setZoom(0.33) in one task, then setZoom(4), from fit-width', 'fit-width', [['up', 4000], ['set', 0.5], ['set', 0.33], ['set', 4]], 3, never],
+  // (vi-e): a short scroll, so that the zooms in the task end at the end of the range, where a target the user scrolled
+  // away from would be shown if it were kept; judged by the place after that task
+  ['vie', 'the user scrolls up 200 px, then setZoom(0.5); setZoom(0.33) in one task (ending at the end), then setZoom(4), from fit-width', 'fit-width', [['up', 200], ['set', 0.5], ['set', 0.33], ['set', 4]], 3, never],
 ];
 // onZoomChange calls on the released 0.5.0 for each path, the same for every jump ((v): since before the sidebar is
 // toggled; (vii): goToPage(25); setZoom(0.5); setZoom(4) in one task)
-const TASK_COUNT_050 = { i: 2, ii: 2, iii: 2, iv: 4, v: 2, vi: 2, vii: 1, ix: 1 };
+const TASK_COUNT_050 = { i: 2, ii: 2, iii: 2, iv: 4, v: 2, vi: 2, vie: 2, vii: 1, ix: 1 };
 // the rows judged by the reading place (their message says "place:")
-const PLACE_ROWS = ['vi', 'vii'];
+const PLACE_ROWS = ['vi', 'vie', 'vii'];
 // Two rows that still lose the hit. After the zooms in the jump's task have brought the hit into view away from the end
 // of the range, the next zoom keeps the reading place, which restores the hit's height in the view but not its place
 // across, so at zoom 4 the hit is out of view sideways. On the build under test each row must show exactly that, read
@@ -1440,6 +1440,7 @@ async function jumpAndZoom(build, j, start, steps, same, between) {
   }, [j.act, firsts]);
   await settle(P, { hit: !!j.want.hit }); await P.page.waitForTimeout(150);
   r.sameChanged = n && z0 !== await evalIn(P, () => window.__viewer.getZoom().scale) ? 1 : 0; // one step in the task (the rows with more use taskCount)
+  r.from = from; // the count's start, before any step between the tasks
   if (between) { r.place = await between(P); from = await evalIn(P, () => window.__rec.zoom.length); }
   const scales = [];
   for (const s of steps.slice(n)) { const z0 = await evalIn(P, () => window.__viewer.getZoom().scale); await zoomStepBy(P, s); scales.push([z0, await evalIn(P, () => window.__viewer.getZoom().scale)]); }
@@ -1471,13 +1472,15 @@ async function zoomAfterJump(build) {
     if (!pickJump(id)) continue;
     // (vi) is not run on the thumbnail jump: on the CI runner the released 0.5.0 and 0.5.1 and the head all end at the same
     // place there (a reading place re-keyed across a page gap at small zoom), so the row cannot tell the builds apart
-    if (key === 'vi' && j === JUMPS[1]) continue;
+    if (key.startsWith('vi') && j === JUMPS[1]) continue;
     let P;
     try {
-      const x = await jumpAndZoom(build, j, start, steps, same);
+      // (vi-e): the place is read after the jump's task
+      const x = await jumpAndZoom(build, j, start, steps, same, key === 'vie' ? placeNow : undefined);
+      if (key === 'vie') x.from = x.r.from;
       P = x.P;
       // (vi): the user scrolled in the jump's task, so the zooms keep the reading place
-      const target = key === 'vi' ? await placeKept(P, x.r.place, '') : await jumpTargetShown(P, j);
+      const target = PLACE_ROWS.includes(key) ? await placeKept(P, x.r.place, '') : await jumpTargetShown(P, j);
       const count = await taskCount(P, x.from, key, build);
       if (KNOWN_TASK_ROWS.has(id) && build === 'head') count.named = await knownRowShown(P);
       taskRow(key, id, target, count, P.errors.length ? [`page errors: ${P.errors[0]}`] : [], mustFail(j));
@@ -1565,6 +1568,81 @@ async function zoomAfterJump(build) {
       row(id, [...shown, ...await reportsPerChange(P, x.from, x.scales, x.r.sameChanged), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail(j));
     } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail(j)); } finally { await P?.context.close(); }
   }
+  // after a jump, setZoom() with the zoom shown (no change), then a scroll by the user in a later task, then setZoom(4):
+  // the reading place after the scroll (the no-change call must not leave the target pending for a later zoom)
+  for (const j of TASK_ROWS ? JUMPS : []) for (const start of ['fit-page', 'fit-width', 0.5]) {
+    const id = `reading place: ${j.id}, setZoom(${typeof start === 'number' ? start : `'${start}'`}) (no change), then the user scrolls up 300 px, then setZoom(4), from ${start}`;
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, start, [['set', 4]], false, async (P) => {
+        await evalIn(P, (z) => window.__viewer.setZoom(z), start); await zoomQuiet(P);
+        await handScroll(P, await evalIn(P, () => document.querySelector('.ui-viewer-scroll').scrollTop) - 300); await settle(P);
+        return placeNow(P);
+      });
+      P = x.P;
+      row(id, [...await placeKept(P, x.r.place, ''), ...await reportsPerChange(P, x.r.from, x.scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), false);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
+  const fmt = (z) => (typeof z === 'number' ? String(z) : `'${z}'`);
+  const still = (P) => evalIn(P, () => ({ top: document.querySelector('.ui-viewer-scroll').scrollTop, page: window.__viewer.getCurrentPage(), n: window.__rec.zoom.length, zoom: window.__viewer.getZoom() }));
+  // a zoom call that changes nothing moves nothing: after each jump, setZoom() with the zoom shown
+  for (const j of TASK_ROWS ? JUMPS : []) for (const start of ['fit-width', 'fit-page', 0.5]) {
+    const id = `${j.id}, setZoom(${fmt(start)}) at ${start} (no change): nothing moves`;
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, start, [], false, async (P) => {
+        const b = await still(P);
+        await evalIn(P, (z) => window.__viewer.setZoom(z), start); await zoomQuiet(P); await P.page.waitForTimeout(150);
+        P.still = { b, a: await still(P), calls: await evalIn(P, (n) => window.__rec.zoom.slice(n), b.n) };
+        return placeNow(P);
+      });
+      P = x.P;
+      const { b, a, calls } = P.still;
+      row(id, [...(Math.abs(a.top - b.top) < 1 ? [] : [`scrollTop moved from ${b.top} to ${a.top}`]), ...(calls.length ? [`${calls.length} onZoomChange call(s) for no change (${JSON.stringify(calls)})`] : []),
+        ...(a.page === b.page ? [] : [`the current page changed from ${b.page} to ${a.page}`]), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])], false);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
+  // a host that mirrors the zoom: after each toolbar step it calls setZoom() with the zoom reported; three steps in after
+  // the jump keep the target, one report per step (the toolbar's buttons are not drawn beside an open sidebar)
+  for (const j of build === 'head' ? JUMPS.filter((j) => !j.extra) : []) {
+    const id = `${j.id}, Zoom in three times, the host calling setZoom() with the zoom shown after each, from fit-page`;
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-page', [], false);
+      P = x.P;
+      const from = await evalIn(P, () => window.__rec.zoom.length), scales = [];
+      for (let k = 0; k < 3; k++) {
+        const z0 = (await still(P)).zoom.scale;
+        await zoomStepBy(P, ['button', L.zoomIn]); await zoomQuiet(P);
+        scales.push([z0, (await still(P)).zoom.scale]);
+        await evalIn(P, () => window.__viewer.setZoom(window.__viewer.getZoom().zoom)); await zoomQuiet(P);
+      }
+      row(id, [...await jumpTargetShown(P, j), ...await reportsPerChange(P, from, scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), false);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
+  // a call that changes only the mode: at fit-width, setZoom(<the factor shown>) reports the number once and moves
+  // nothing; the target stays for the zooms after it
+  for (const j of build === 'head' ? JUMPS : []) {
+    const id = `${j.id}, setZoom(<the factor shown>) (the mode only), then setZoom(0.5), then setZoom(4), from fit-width`;
+    if (!pickJump(id)) continue;
+    let P;
+    try {
+      const x = await jumpAndZoom(build, j, 'fit-width', [['set', 0.5], ['set', 4]], false, async (P) => {
+        const b = await still(P);
+        await evalIn(P, (z) => window.__viewer.setZoom(z), b.zoom.scale); await zoomQuiet(P); await P.page.waitForTimeout(150);
+        P.mode = { b, a: await still(P), calls: await evalIn(P, (n) => window.__rec.zoom.slice(n), b.n) };
+        return placeNow(P);
+      });
+      P = x.P;
+      const { b, a, calls } = P.mode;
+      const mode = [...(calls.length === 1 && calls[0][0] === b.zoom.scale && calls[0][1] === b.zoom.scale ? [] : [`mode only: onZoomChange ${JSON.stringify(calls)}, one call [${b.zoom.scale}, ${b.zoom.scale}] wanted`]),
+        ...(Math.abs(a.top - b.top) < 1 ? [] : [`mode only: scrollTop moved from ${b.top} to ${a.top}`]), ...(a.page === b.page ? [] : [`mode only: the current page changed from ${b.page} to ${a.page}`])];
+      row(id, [...mode, ...await jumpTargetShown(P, j), ...await reportsPerChange(P, x.from, x.scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), false);
+    } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
+  }
   if (!OLD_ROWS) return rows;
   // the reading place kept: a scroll by the user between the jump and the zoom
   for (const j of JUMPS) for (const [zid, steps] of [['setZoom(4)', [['set', 4]]], ['Ctrl+= three times', times(3, ['key', KEY_IN])]]) {
@@ -1604,18 +1682,18 @@ async function zoomAfterJump(build) {
       row(id, [...await jumpTargetShown(P, j), ...await reportsPerChange(P, x.from, x.scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), mustFail);
     } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], mustFail); } finally { await P?.context.close(); }
   }
-  // the reading place kept: a zoom call that changes nothing forgets the target; so does a new document
-  for (const [id, j, act] of [
-    ["the 'zigzag' hit, setZoom('fit-width') (no change), then setZoom(4)", JUMPS[4], (P) => evalIn(P, () => window.__viewer.setZoom('fit-width'))],
-    [`the bookmark to page 50, then another document (n50) opened, then setZoom(4)`, JUMPS[2], async (P) => { await evalIn(P, () => window.__open('n50')); await P.page.waitForFunction(() => window.__rec.loads >= 2, null, { timeout: 30000 }); await settle(P); }],
+  // a zoom call that changes nothing keeps the target; a new document forgets it (the reading place)
+  for (const [id, j, act, keeps] of [
+    ["the 'zigzag' hit, setZoom('fit-width') (no change), then setZoom(4)", JUMPS[4], (P) => evalIn(P, () => window.__viewer.setZoom('fit-width')), true],
+    [`the bookmark to page 50, then another document (n50) opened, then setZoom(4)`, JUMPS[2], async (P) => { await evalIn(P, () => window.__open('n50')); await P.page.waitForFunction(() => window.__rec.loads >= 2, null, { timeout: 30000 }); await settle(P); }, false],
   ]) {
-    const rid = `reading place: ${id}, from fit-width`;
+    const rid = `${keeps ? 'target kept' : 'reading place'}: ${id}, from fit-width`;
     if (!pickJump(rid)) continue;
     let P;
     try {
       const x = await jumpAndZoom(build, j, 'fit-width', [['set', 4]], false, async (P) => { await act(P); await zoomQuiet(P); return placeNow(P); });
       P = x.P;
-      row(rid, [...await placeKept(P, x.r.place, ''), ...await reportsPerChange(P, x.from, x.scales, false)].map((b) => b.replace(/^: /, '')), false);
+      row(rid, [...(keeps ? await jumpTargetShown(P, j) : await placeKept(P, x.r.place, '')), ...await reportsPerChange(P, x.from, x.scales, false)].map((b) => b.replace(/^: /, '')), false);
     } catch (e) { row(rid, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
   }
   return rows;
