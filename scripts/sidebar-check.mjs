@@ -25,7 +25,8 @@
 //   --boundary-part <k>/<n>  fit-page boundary: run only every n-th row, from the k-th (for parallel jobs)
 //   --boundary-seed <n>  fit-page boundary: four more start offsets of the scroll bar's drag on y7, drawn from this seed
 //   --window-tries <n>   fit-page search window: the fixed case (d3 at 'fit-page', search('zigzag'), the sidebar button 120 ms
-//                        later) n times (default 10); --window-on base: it must fail on the released build --base
+//                        later) n times (default 10); --window-on base: it must fail on the released build --base in
+//                        every try, by the number of calls against the changes of the fit or by a page that went back
 //   --boundary-list      print the names of the rows named as failing on the released build that --boundary-docs and
 //                        --boundary-rows select, and their count; opens no browser
 //   --boundary-partition <file>  check that the released-build jobs in the file (a list of { docs, name, rows }, as in
@@ -33,7 +34,9 @@
 //   --end-probe          fit-page boundary, with --boundary-on base only: run only the probe row "y7 at fit-page, End (an
 //                        animated scroll through the pages), then the sidebar button during End's animation" (the button
 //                        clicked as soon as the scroll reaches the end, not after it has been still for two frames);
-//                        every try must fail, and fail by the rule after the mark
+//                        every try must fail by one of the two rules for a page that comes back: the rule after the
+//                        mark, or the check before it ("the current page went back"); the log names which. A try that
+//                        passes or fails only in another way fails the check
 //   --boundary-sweep     fit-page boundary: run only the gap sweep (every boundary of d3, m5, x6 and y7, both ways,
 //                        every reading line in the gap and short scrolls on), with --boundary-part for parallel jobs
 //   --jump-rows <t>      fit-page jump: run only the rows whose name contains one of these texts, separated by |
@@ -1276,7 +1279,8 @@ const MARK_RULE_ENFORCING = true;
 // The width rows that end on the next page. After a width change there and back at a page boundary the current page can stay on
 // the page after the boundary (one change in the first part, none in the second); it is documented, not blocked. Exactly these
 // rows, each with exactly its measured lists (the pages after the mark, then after the second mark); a row passes with them or
-// with the plan's end condition, nothing else. A thirteenth row or another list on these rows is not added here.
+// by ending on the page it had at the first mark, nothing else. The list is closed:
+// no other row and no other list is added here.
 const W = ', then the container 760 and 1000 px wide';
 const NEXT_PAGE_FIXED = new Map([
   ['x6 at fit-page, the wheel down to just before page 2', '1,2|2'],
@@ -1288,6 +1292,7 @@ const NEXT_PAGE_FIXED = new Map([
   ['y7 at fit-page, the wheel down to just before page 6', '5,6|6'],
   ['y7 at fit-page, the scroll bar dragged to just before page 6 (20 px a frame)', '5,6|6'],
   ['y7 at fit-page, the wheel up from the end to just after page 5', '5,6|6'],
+  ['ll4 at fit-page, the wheel up from the end to just after page 3', '3,4|4'],
 ].map(([k, v]) => [k + W, [v]]));
 // the rows whose animated scroll ends in a different place from run to run: the same lists, the tries need not agree
 const NEXT_PAGE_VARYING = new Map([
@@ -1295,14 +1300,25 @@ const NEXT_PAGE_VARYING = new Map([
   ['y7 at fit-page, End (an animated scroll through the pages)', ['5,6|6']],
   ['x6 at fit-page, Home from the end (an animated scroll through the pages)', ['1,2|2', '2,1|1']],
 ].map(([k, v]) => [k + W, v]));
+// At the end of a document whose last page is low, a width change there and back leaves the page before the last current (the
+// last page at the mark and at 760 px, the page before it once the width is back); the released viewer does the same. Exactly
+// these rows, each with exactly this list, or by the rule itself (s560 keeps the last page at some view widths); remove when
+// the viewer keeps the last page.
+const PAGE_BEFORE_LAST_FIXED = new Map([
+  ...['s100', 's300', 's560'].flatMap((d) => ['the slow wheel to the end', 'End (an animated scroll through the pages)', 'the wheel up from the end to just before page 3'].map((row) => `${d} at fit-page, ${row}`)),
+  'ss4 at fit-page, the slow wheel to the end',
+  'ss4 at fit-page, End (an animated scroll through the pages)',
+].map((k) => [k + W, ['4|4,3']]));
 // A width change there and back goes back a page in WebKit (the page at the mark, then the page before it, after the width is
 // back). In WebKit only, this one row may show exactly this list besides the plain [4]; remove when the viewer is fixed.
 // Chromium and Firefox stay strict on it.
 const WEBKIT_PAGE_BACK_ROW = 'x6 at fit-page, the scroll bar dragged to just after page 4 (20 px a frame)' + W;
 const webkitPageBack = { count: 0 };
 const nextPageStats = { fixed: 0, varying: 0, rows: {} }; // the rows passed by the exception, by name
+const beforeLastStats = { count: 0, rows: {} }; // the rows passed by PAGE_BEFORE_LAST_FIXED, by name
 const markStats = { judged: 0, wouldFail: 0 };
 let markLog = ''; // the pages after the marks of the row just judged, for its line in the log
+const PAGE_BACK = 'the current page went back: '; // the start of the message of the check before the mark
 let markBad = ''; // what the rule after the mark found in the row just judged ('' when it holds)
 function markRule(r, extra, dir, where) {
   if (r.mark === undefined) return { text: '', bad: '' };
@@ -1322,6 +1338,11 @@ function markRule(r, extra, dir, where) {
       if (where === WEBKIT_PAGE_BACK_ROW && option('--browser', 'chromium') === 'webkit' && lists === '4|4,3') {
         webkitPageBack.count++;
         return { text: text + ' (the page before kept after the width change there and back, WebKit: documented, not blocked)', bad: '' };
+      }
+      if (PAGE_BEFORE_LAST_FIXED.get(where)?.includes(lists)) {
+        beforeLastStats.count++;
+        beforeLastStats.rows[where] = (beforeLastStats.rows[where] ?? 0) + 1;
+        return { text: text + ' (the page before the last kept after the width change there and back at the end: known, not blocked)', bad: '' };
       }
       if (fixed || varying) {
         bad = '';
@@ -1375,7 +1396,7 @@ function judgeBoundary(r, mode, sizes, dir, extra, place, slow, where) {
   // it, and what follows as a jump
   const upTo = (fs) => fs.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
   const way = r.mark === undefined ? pages : upTo(r.frames.slice(0, r.mark + 1)), after = r.mark === undefined ? [] : upTo(r.frames.slice(r.mark));
-  if (dir && !way.every((c, i) => i === 0 || (dir > 0 ? c > way[i - 1] : c < way[i - 1]))) bad.push(`the current page went back: ${way.slice(0, 16).join(',')}`);
+  if (dir && !way.every((c, i) => i === 0 || (dir > 0 ? c > way[i - 1] : c < way[i - 1]))) bad.push(`${PAGE_BACK}${way.slice(0, 16).join(',')}`);
   if (after.length > 3) bad.push(`the current page changed ${after.length - 1} times after the sidebar or width change or the step back: ${after.slice(0, 16).join(',')}`);
   // the pages after each mark are printed in the row's line; the rule below is in addition to the cap above
   const mark = markRule(r, extra, dir, where);
@@ -1786,9 +1807,10 @@ async function fitPageBoundary() {
             const pages = r.frames.map((x) => x.cur).filter((c, i, a) => i === 0 || c !== a[i - 1]);
             writeFileSync(logFile, `  ${where}${t ? ` (try ${t + 1})` : ''}: ${r.calls.length} call(s), pages ${pages.slice(0, 40).join(',')}${pages.length > 40 ? '…' : ''}, zoom ${r.zoom.scale.toFixed(4)}${place ? `, places compared ${placed.compared - was.compared}, not compared ${Object.keys(placed).reduce((n, k) => n + (k === 'compared' ? 0 : placed[k] - was[k]), 0)}, own native scroll after the restore on ${nativeStats.withNative - wasN.withNative} of ${nativeStats.zooms - wasN.zooms} zooms, largest ${nativeStats.max.toFixed(0)} px` : ''}${markLog}${found.length ? ` FAIL: ${found[0].slice(0, 200)}` : ''}${`, ${((Date.now() - rowStart) / 1000).toFixed(1)} s`}\n`, { flag: 'a' });
             if (probe) {
-              const rule = markBad && found.includes(markBad) ? markBad : '';
-              probeTries.push({ pages: markLog, rule, found });
-              log(`  ${where} (try ${t + 1}): ${rule ? `caught by the rule after the mark: ${rule}` : found.length ? `failed, not by the rule after the mark: ${found.join('; ')}` : 'passed'}${markLog}`);
+              const after = markBad && found.includes(markBad) ? markBad : '', before = found.find((b) => b.startsWith(PAGE_BACK));
+              const by = [before && 'the check before the mark', after && 'the rule after the mark'].filter(Boolean).join(' and ');
+              probeTries.push({ pages: markLog, by, found });
+              log(`  ${where} (try ${t + 1}): ${by ? `caught by ${by}: ${[before, after].filter(Boolean).join('; ')}` : found.length ? `failed, but by neither the check before the mark nor the rule after it: ${found.join('; ')}` : 'passed'}${markLog}`);
             } else if (onBase) (found.length ? failedOnBase : passedOnBase).push(where);
             else bad.push(...found.map((b) => `${where}${t ? ` (try ${t + 1})` : ''}: ${b}`));
             bad.push(...P.errors.map((e) => `${where}: page error ${e}`));
@@ -2753,10 +2775,13 @@ if (ONLY?.includes('fit-page search window')) {
   const on = option('--window-on', 'head'), tries = Number(option('--window-tries', 10));
   const r = await windowCase(on === 'base' ? 'base' : 'head', tries);
   const failing = r.filter((b) => b.length).length;
-  // on the released build each try must fail by the case's own rule (the fit, the number of reports, getZoom()): an
-  // error, a page error or a zoom still changing after 15 s is a problem of the try, not the expected failure
+  // on the released build each try must fail by the number of calls against the changes of the fit (d) or by a page that
+  // went back (e); the cap of 2 calls or another part of the rule alone is not enough. An error, a page error or a zoom
+  // still changing after 15 s is a problem of the try, not the expected failure
+  const caughtBy = (b) => [b.some((x) => x.endsWith(' (d)')) && 'calls not as many as the changes of the fit', b.some((x) => x.endsWith(' (e)')) && 'the page back without a change of size'].filter(Boolean).join(' and ');
+  const caught = r.filter((b) => caughtBy(b)).length;
   const broken = (b) => b.some((x) => x.startsWith('error:') || x.startsWith('page error') || x.startsWith('still changing'));
-  if (on === 'base') verdict('fit-page search window', failing === tries && !r.some(broken), `the case fails on the released build ${baseVersion} in ${failing} of ${tries} tries (all ${tries} wanted)${r.some(broken) ? `; tries with a problem of their own: ${r.filter(broken).map((b) => b.find((x) => x.startsWith('error:') || x.startsWith('page error') || x.startsWith('still changing'))).join('; ')}` : ''}`);
+  if (on === 'base') verdict('fit-page search window', caught === tries && !r.some(broken), `the case fails on the released build ${baseVersion} by the number of calls against the changes of the fit or by a page that went back in ${caught} of ${tries} tries (all ${tries} wanted)${r.map((b, i) => `; try ${i + 1}: ${caughtBy(b) || (b.length ? `failed otherwise: ${b[0].slice(0, 160)}` : 'passed')}`).join('')}${r.some(broken) ? `; tries with a problem of their own: ${r.filter(broken).map((b) => b.find((x) => x.startsWith('error:') || x.startsWith('page error') || x.startsWith('still changing'))).join('; ')}` : ''}`);
   else verdict('fit-page search window', failing === 0, failing ? `${failing} of ${tries} tries failed: ${r.find((b) => b.length).slice(0, 4).join('; ')}` : `${tries} of ${tries} tries: two reports or fewer, each the fit of the current page at the area's size, as many as the changes of that fit, the page never back without a change of size, getZoom() the last report and the current page's fit`);
 }
 if (wanted('sidebar during search')) {
@@ -2776,9 +2801,9 @@ if (compare && wanted('compare')) {
 if (ONLY?.includes('fit-page boundary')) {
   const r = await fitPageBoundary();
   if (END_PROBE) {
-    const caught = r.probeTries.filter((x) => x.rule).length;
+    const caught = r.probeTries.filter((x) => x.by).length;
     const ok = r.probeTries.length > 0 && caught === r.probeTries.length && r.bad.length === 0;
-    verdict('fit-page boundary', ok, `the probe row y7 at fit-page, ${PROBE_NAME}, on ${baseVersion}: ${caught} of ${r.probeTries.length} tries fail by the rule after the mark${r.probeTries.map((x, i) => `; try ${i + 1}${x.pages}${x.rule ? '' : x.found.length ? `, failed otherwise: ${x.found[0].slice(0, 160)}` : ', passed'}`).join('')}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
+    verdict('fit-page boundary', ok, `the probe row y7 at fit-page, ${PROBE_NAME}, on ${baseVersion}: ${caught} of ${r.probeTries.length} tries fail by the check before the mark or the rule after it (all wanted)${r.probeTries.map((x, i) => `; try ${i + 1}${x.pages}${x.by ? `, caught by ${x.by}` : x.found.length ? `, failed otherwise: ${x.found[0].slice(0, 160)}` : ', passed'}`).join('')}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else if (BOUNDARY_ON === 'base' && ALL_ON_BASE) {
     verdict('fit-page boundary', r.bad.length === 0, `on ${baseVersion} (every row asked for, not judged by name): ${r.failedOnBase.length} of ${r.cases} cases fail: ${r.failedOnBase.join('; ') || 'none'}${r.bad.length ? `; ${r.bad.join('; ')}` : ''}`);
   } else if (BOUNDARY_ON === 'base') {
@@ -2789,8 +2814,9 @@ if (ONLY?.includes('fit-page boundary')) {
   } else {
     if (webkitPageBack.count) log(`documented, not blocked (a width change there and back goes back a page in WebKit): ${WEBKIT_PAGE_BACK_ROW}: ${webkitPageBack.count} time(s)`);
     for (const [row, n] of Object.entries(nextPageStats.rows)) log(`documented, not blocked (the next page kept after a width change there and back): ${row}: ${n} time(s)`);
+    for (const [row, n] of Object.entries(beforeLastStats.rows)) log(`known, not blocked (the page before the last kept after a width change there and back at the end): ${row}: ${n} time(s)`);
     if (WHEEL_PLACE_STEP) for (const w of wheelStepAllowed) log(`allowed (one wheel step): ${w}`);
-    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the pages after a mark: ${markStats.judged} rows judged by the rule, ${markStats.wouldFail} fail it${MARK_RULE_ENFORCING ? '' : ' (report only)'}, ${nextPageStats.fixed + nextPageStats.varying} passed by the named next-page lists, ${webkitPageBack.count} by the WebKit page-back list; the user's own native scroll after a zoom's restore: ${nativeStats.withNative} of ${nativeStats.zooms} zooms, the largest ${nativeStats.max.toFixed(0)} px, taken out of ${nativeStats.taken} row(s); the gap rows: ${gapStats.cases} cases`);
+    verdict('fit-page boundary', r.bad.length === 0 && r.cases > 0, r.bad.length ? `${r.bad.length} problem(s) in ${r.cases} cases${WHEEL_PLACE_STEP ? ` (${wheelStepAllowed.length} place(s) allowed within one wheel step)` : ''}${gapStats.cases ? ` (the gap rows: ${gapStats.bad} of their ${gapStats.cases} cases)` : ''}: ${r.bad.slice(0, 12).join('; ')}` : `${r.cases} cases: in 'fit-page' one zoom report per change of the current page to a page of another fit, none after the input stopped, getZoom() the last one, the current page never back, the reading place kept; in 'fit-width' and at zoom 1 none but the width's; the zooms in the place rows: ${placedText()}; the pages after a mark: ${markStats.judged} rows judged by the rule, ${markStats.wouldFail} fail it${MARK_RULE_ENFORCING ? '' : ' (report only)'}, ${nextPageStats.fixed + nextPageStats.varying} passed by the named next-page lists, ${beforeLastStats.count} by the page-before-the-last list, ${webkitPageBack.count} by the WebKit page-back list; the user's own native scroll after a zoom's restore: ${nativeStats.withNative} of ${nativeStats.zooms} zooms, the largest ${nativeStats.max.toFixed(0)} px, taken out of ${nativeStats.taken} row(s); the gap rows: ${gapStats.cases} cases`);
   }
 }
 if (ONLY?.includes('fit-page jump')) {

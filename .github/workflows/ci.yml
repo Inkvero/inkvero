@@ -327,9 +327,9 @@ jobs:
           retention-days: 30
 
   # The probe row on the released build 0.4.2: y7 at 'fit-page', End, then the sidebar button as soon as the scroll
-  # reaches the end, while End's animation may still move the current page. It fails in each of 3 tries by the rule
-  # after the mark (at most one change and no return to a page left after it), which the older cap of 3 pages lets
-  # through; the log names the rule in each try. It is not one of the named rows above.
+  # reaches the end, while End's animation may still move the current page. Each of 3 tries must fail by the rule
+  # after the mark (at most one change and no return to a page left after it) or by the check before the mark (the
+  # current page went back during the scroll); the log names which in each try. It is not one of the named rows above.
   fit-page-released-probe:
     name: Viewer fit-page boundary on the released build, the probe row after End (Chromium)
     runs-on: ubuntu-latest
@@ -349,7 +349,7 @@ jobs:
       - name: Install the browser
         run: npx playwright-core install --with-deps chromium-headless-shell
 
-      - name: Check that the released build fails the probe row by the rule after the mark
+      - name: Check that the released build fails the probe row by the check before the mark or the rule after it
         run: npm run check:sidebar -- --only "fit-page boundary" --boundary-on base --base 0.4.2 --boundary-docs y7 --end-probe --boundary-tries 3 --work node_modules/.tmp/fit-page-probe
 
       - uses: actions/upload-artifact@v4

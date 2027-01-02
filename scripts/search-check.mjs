@@ -1361,6 +1361,8 @@ const TASK_PATHS = [
 // onZoomChange calls on the released 0.5.0 for each path, the same for every jump ((v): since before the sidebar is
 // toggled; (vii): goToPage(25); setZoom(0.5); setZoom(4) in one task)
 const TASK_COUNT_050 = { i: 2, ii: 2, iii: 2, iv: 4, v: 2, vi: 2, vie: 2, viw: 2, vin: 2, viwn: 2, vii: 1, ix: 1 };
+// the rows marked as failing on each of these released builds, in one round of all the jumps
+const MUST_FAIL_COUNT = { '0.5.0': 33, '0.5.1': 33 };
 // the rows judged by the reading place (their message says "place:")
 const PLACE_ROWS = ['vi', 'vie', 'viw', 'vin', 'viwn', 'vii'];
 // Two rows that still lose the hit. After the zooms in the jump's task have brought the hit into view away from the end
@@ -1627,14 +1629,14 @@ async function zoomAfterJump(build) {
       row(id, [...await jumpTargetShown(P, j), ...await reportsPerChange(P, from, scales, false), ...(P.errors.length ? [`page errors: ${P.errors[0]}`] : [])].map((b) => b.replace(/^: /, '')), false);
     } catch (e) { row(id, [`error: ${String(e).split('\n')[0]}`], false); } finally { await P?.context.close(); }
   }
-  // a call that changes only the mode: at fit-width, setZoom(<the factor shown>) reports the number once and moves
-  // nothing; the target stays for the zooms after it
-  for (const j of build === 'head' ? JUMPS : []) {
-    const id = `${j.id}, setZoom(<the factor shown>) (the mode only), then setZoom(0.5), then setZoom(4), from fit-width`;
+  // a call that changes only the mode: at fit-width or fit-page, setZoom(<the factor shown>) reports the number once and
+  // moves nothing; the target stays for the zooms after it
+  for (const j of build === 'head' ? JUMPS : []) for (const start of ['fit-width', 'fit-page']) {
+    const id = `${j.id}, setZoom(<the factor shown>) (the mode only), then setZoom(0.5), then setZoom(4), from ${start}`;
     if (!pickJump(id)) continue;
     let P;
     try {
-      const x = await jumpAndZoom(build, j, 'fit-width', [['set', 0.5], ['set', 4]], false, async (P) => {
+      const x = await jumpAndZoom(build, j, start, [['set', 0.5], ['set', 4]], false, async (P) => {
         const b = await still(P);
         await evalIn(P, (z) => window.__viewer.setZoom(z), b.zoom.scale); await zoomQuiet(P); await P.page.waitForTimeout(150);
         P.mode = { b, a: await still(P), calls: await evalIn(P, (n) => window.__rec.zoom.slice(n), b.n) };
@@ -1788,9 +1790,12 @@ if (target === 'head') {
       // expected failure
       const wrong = all.filter((x) => (x.task ? x.targetOk : x.ok) === x.mustFail || (x.task && x.bad.some((b) => !b.startsWith('target: ')))
         || (!x.task && x.mustFail && x.targetOk !== undefined && (x.targetOk || x.other > 0)));
-      verdict('zoom after a jump', wrong.length === 0, wrong.length
-        ? `${wrong.length} of ${all.length} case run(s) on ${baseVersion} not as measured:\n    ${wrong.slice(0, 20).map((x) => `${x.id}: ${x.ok ? 'passes, expected to fail' : x.targetOk === true ? `fails, but not by its target: ${x.bad.join('; ')}` : x.bad.join('; ')}`).join('\n    ')}`
-        : `${all.length} case runs on ${baseVersion}: the ${all.filter((x) => x.mustFail).length} marked fail, the others pass`);
+      // and as many rows as named for this build are marked (not compared with --jump-cases, or on a build with no count)
+      const marked = all.filter((x) => x.mustFail).length, count = JUMP_PICK ? undefined : MUST_FAIL_COUNT[baseVersion];
+      const countBad = count !== undefined && marked !== count * JUMP_ROUNDS ? `${marked} case run(s) marked as failing on ${baseVersion}, ${count * JUMP_ROUNDS} wanted (${count} a round)` : '';
+      verdict('zoom after a jump', wrong.length === 0 && !countBad, countBad && !wrong.length ? countBad : wrong.length
+        ? `${countBad ? `${countBad}; ` : ''}${wrong.length} of ${all.length} case run(s) on ${baseVersion} not as measured:\n    ${wrong.slice(0, 20).map((x) => `${x.id}: ${x.ok ? 'passes, expected to fail' : x.targetOk === true ? `fails, but not by its target: ${x.bad.join('; ')}` : x.bad.join('; ')}`).join('\n    ')}`
+        : `${all.length} case runs on ${baseVersion}: the ${marked} marked fail, the others pass`);
     } else {
       const bad = all.filter((x) => !x.ok);
       const named = all.filter((x) => x.named);
