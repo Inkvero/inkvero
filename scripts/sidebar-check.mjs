@@ -2261,6 +2261,8 @@ async function endRun(build, row) {
   await v.ev(() => { window.__viewer.clearSearch?.(); window.__viewer.setZoom('fit-page'); });
   await v.settle(500);
   const bad = [], fitOf = (k, s) => Math.min(4, Math.max(0.25, Math.min((s.w - 48) / d.sizes[k - 1][0], (s.h - 40) / d.sizes[k - 1][1])));
+  // The first row after a fresh WebKit launch on Linux CI (end100-B2-N-up-1) has been seen to miss its start state, in about 1 of
+  // 20 launches and the same on the released build; the setup stays a hard failure on purpose.
   const start = async (what) => {
     const s = what === 'N' ? await v.toN() : what === 'N1' ? await v.toN1() : await v.jump(row);
     const want = what === 'N' ? s.n : s.n - 1;

@@ -1363,21 +1363,23 @@ const TASK_PATHS = [
 const TASK_COUNT_050 = { i: 2, ii: 2, iii: 2, iv: 4, v: 2, vi: 2, vii: 1, ix: 1 };
 // the rows judged by the reading place (their message says "place:")
 const PLACE_ROWS = ['vi', 'vii'];
-// Two rows that still lose the hit, named with the released builds' output. After the zooms in the jump's task have
-// brought the hit into view away from the end of the range, the next zoom keeps the reading place, which restores the
-// hit's height in the view but not its place across, so at zoom 4 the hit is out of view sideways. On the build under
-// test each row must fail with exactly this output (the px figures within 1 px) and nothing else; a row that passes, or
-// fails otherwise, fails the check, so the entry is removed when the case is fixed.
-const KNOWN_TASK_ROWS = {
-  [`${JUMPS[3].id}, ${TASK_PATHS[1][1]}`]: 'the hit is at 32..76 px of 654, 1669..1729 px of 1000 across',
-  [`${JUMPS[3].id}, ${TASK_PATHS[3][1]}`]: 'the hit is at 18..46 px of 654, 1059..1097 px of 1000 across',
-};
-/** The problems of a named row: none when its only problem is the target message with the measured figures. */
-function knownRowAsMeasured(known, bad) {
-  const nums = (t) => (t.match(/-?\d+/g) || []).map(Number);
-  if (bad.length !== 1 || !bad[0].startsWith('target: the hit is at ')) return [`named as failing with "${known}", got: ${bad.join('; ') || 'a pass'}`];
-  const a = nums(bad[0]), b = nums(`target: ${known}`);
-  return a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1) ? [] : [`named as failing with "${known}", got: ${bad[0]}`];
+// Two rows that still lose the hit. After the zooms in the jump's task have brought the hit into view away from the end
+// of the range, the next zoom keeps the reading place, which restores the hit's height in the view but not its place
+// across, so at zoom 4 the hit is out of view sideways. On the build under test each row must show exactly that, read
+// against the view's size at run time: the hit wholly inside the view's height, wholly outside it across (its left edge
+// at or beyond the view's width), and no horizontal scroll. The figures are logged, not compared. A row that shows the
+// hit, or fails otherwise, fails the check, so the entry is removed when the case is fixed.
+const KNOWN_TASK_ROWS = new Set([`${JUMPS[3].id}, ${TASK_PATHS[1][1]}`, `${JUMPS[3].id}, ${TASK_PATHS[3][1]}`]);
+/** The problems of a named row: none when the hit is inside the view's height, outside it across, with scrollLeft 0. */
+async function knownRowShown(P) {
+  const g = await evalIn(P, () => { const a = window.__geo.area(), s = document.querySelector('.ui-viewer-scroll'), e = document.querySelector('.search-hit.on'); if (!e) return null; const b = e.getBoundingClientRect(); return { top: b.top - a.top, bottom: b.bottom - a.top, left: b.left - a.left, right: b.right - a.left, h: a.h, w: a.right - a.left, scrollLeft: s.scrollLeft }; });
+  log(`      named row: ${JSON.stringify(g)}`);
+  if (!g) return ['named: no current hit is drawn'];
+  return [
+    ...(g.top >= -EDGE && g.bottom <= g.h + EDGE ? [] : [`named: the hit is not wholly inside the view's height (${Math.round(g.top)}..${Math.round(g.bottom)} of ${g.h})`]),
+    ...(g.left >= g.w - EDGE ? [] : [`named: the hit is not wholly outside the view across (left ${Math.round(g.left)}, width ${g.w})`]),
+    ...(g.scrollLeft === 0 ? [] : [`named: scrollLeft is ${g.scrollLeft}, not 0`]),
+  ];
 }
 /** The count check of a row with zooms in one task: at most the released build's count, none repeating, the last one
  *  equal to getZoom(); on a released build exactly the table's count. */
@@ -1459,21 +1461,27 @@ async function zoomAfterJump(build) {
     const what = PLACE_ROWS.includes(key) ? 'place' : 'target';
     let bad = [...target.map((b) => `${what}: ${b.replace(/^: /, '')}`), ...c.bad, ...extra];
     // a row named in KNOWN_TASK_ROWS must fail with exactly the output of the released builds, nothing else
-    const known = KNOWN_TASK_ROWS[id], named = known && build === 'head';
-    if (named) bad = knownRowAsMeasured(known, bad);
+    // a named row on the build under test is judged by its own form (c.named), the count as any row
+    const named = KNOWN_TASK_ROWS.has(id) && build === 'head';
+    if (named) bad = [...c.named, ...c.bad, ...extra];
     rows.push({ id, ok: !bad.length, bad, mustFail, gap: false, task: key, named, targetOk: !target.length, countOk: !c.bad.length, n: c.n, bound: c.bound });
     log(`  ${bad.length ? 'fail' : 'ok  '} ${id} [${c.n} onZoomChange call(s), 0.5.0: ${c.bound ?? '?'}]${bad.length ? ': ' + bad.join('; ') : ''}`);
   };
   for (const j of TASK_ROWS ? JUMPS : []) for (const [key, zid, start, steps, same, mustFail] of TASK_PATHS) {
     const id = `${j.id}, ${zid}`;
     if (!pickJump(id)) continue;
+    // (vi) is not run on the thumbnail jump: on the CI runner the released 0.5.0 and 0.5.1 and the head all end at the same
+    // place there (a reading place re-keyed across a page gap at small zoom), so the row cannot tell the builds apart
+    if (key === 'vi' && j === JUMPS[1]) continue;
     let P;
     try {
       const x = await jumpAndZoom(build, j, start, steps, same);
       P = x.P;
       // (vi): the user scrolled in the jump's task, so the zooms keep the reading place
       const target = key === 'vi' ? await placeKept(P, x.r.place, '') : await jumpTargetShown(P, j);
-      taskRow(key, id, target, await taskCount(P, x.from, key, build), P.errors.length ? [`page errors: ${P.errors[0]}`] : [], mustFail(j));
+      const count = await taskCount(P, x.from, key, build);
+      if (KNOWN_TASK_ROWS.has(id) && build === 'head') count.named = await knownRowShown(P);
+      taskRow(key, id, target, count, P.errors.length ? [`page errors: ${P.errors[0]}`] : [], mustFail(j));
     } catch (e) { taskRow(key, id, [], { n: -1, bound: TASK_COUNT_050[key], bad: [] }, [`error: ${String(e).split('\n')[0]}`], mustFail(j)); } finally { await P?.context.close(); }
   }
   // (v): a zoom call while the resize anchor is pending. After the jump, a ResizeObserver of the check on the scroll
@@ -1701,7 +1709,7 @@ if (target === 'head') {
       const bad = all.filter((x) => !x.ok && !x.gap), gap = all.filter((x) => x.gap);
       log(`zoom after a jump: ${gap.length} known-gap row(s) run, not counted (${gap.filter((x) => !x.ok).length} failing): setZoom() with the zoom shown, then a zoom out and in`);
       const named = all.filter((x) => x.named);
-      log(`zoom after a jump: ${named.length} named row(s) run, as measured on the released builds: ${named.filter((x) => x.ok).length}`);
+      log(`zoom after a jump: ${named.length} named row(s) run, as named (the hit at its height, out of view across): ${named.filter((x) => x.ok).length}`);
       const fewer = all.filter((x) => x.task && x.bound !== undefined && x.n >= 0 && x.n < x.bound);
       log(`zoom after a jump: ${fewer.length} row(s) with zooms in one task report fewer zoom changes than 0.5.0${fewer.length ? ':\n    ' + fewer.map((x) => `${x.id}: ${x.n} of ${x.bound}`).join('\n    ') : ''}`);
       verdict('zoom after a jump', bad.length === 0, bad.length
