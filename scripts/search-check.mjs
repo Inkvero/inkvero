@@ -594,12 +594,12 @@ async function sequence(build, seed, big) {
           const next = path[i + 1] && mr[path[i + 1].j];
           if (t === L.searching && next && !next.searching && next.query) {
             // the window ends at the result's write; only a result that is unchanged, and so not written, ends it at its
-            // onSearchChange call (M2, 29 Dec 15:07)
+            // onSearchChange call
             const resultWrite = ws.slice(wi).find((x) => x.text === path[i + 1].t);
             const sameCalls = got && JSON.stringify(got.s) === JSON.stringify(mr);
             const end = resultWrite ? resultWrite.t : sameCalls ? got.t[path[i + 1].j] : await P.page.evaluate(() => performance.now());
-            // a page text counts as the search's only if that page's text was not read before in this document (M2, 29 Dec
-            // 16:42); the viewer's own state is not used
+            // a page text counts as the search's only if that page's text was not read before in this document; the viewer's
+            // own state is not used
             const reads = await P.page.evaluate(([a, b]) => {
               const { reads, opens } = window.__rec;
               const docStart = (t) => Math.max(...opens.filter((o) => o <= t));
@@ -608,7 +608,7 @@ async function sequence(build, seed, big) {
             if (reads) problems.push(`${ev}: announce: "Searching…" not written, though the search asked the worker for ${reads} page text(s) not read before in this document, before its result`);
             continue;
           }
-          // (1a) a search replaced before any render showed it owes no "Searching…" (M2, 29 Dec 16:42): the replacing call
+          // (1a) a search replaced before any render showed it owes no "Searching…": the replacing call
           // came before the first render after the replaced one; the final state is still checked below
           if (t === L.searching && replacedUnseen && next && !next.searching) continue;
           if (t !== L.searching && i < path.length - 1) continue; // (b) an intermediate status, skipped
